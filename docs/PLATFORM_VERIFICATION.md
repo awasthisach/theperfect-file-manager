@@ -27,19 +27,20 @@ This repository is a clean-slate rebuild where `"Trims"` was used strictly as a 
 
 ## 3. Phase 1 Dependency Compatibility & License Inventory
 
-> **STOP Notice (`OD-07`):** The table below records upstream license declarations for informational engineering review only. **No license or binary SDK entry is approved by AI Studio.** A human legal reviewer must complete `OD-07` (including the 28 binary-only Google SDK entries once later phases add Play Services / ML Kit / Drive artifacts) before Phase 8 release.
+> **STOP Notice (`OD-07` — `PENDING-HUMAN-LEGAL`):** The table below records upstream license declarations for informational engineering review only. **No license or binary SDK entry is approved by AI Studio.** A human legal reviewer must complete `OD-07`, and the **28 binary-only Google SDK entries** remain strictly **`PENDING-HUMAN-LEGAL`**.
 
 | Dependency (Pinned) | Module | Purpose | Declared Upstream License | Legal Approval (`OD-07`) |
 |---|---|---|---|---|
-| `androidx.room:room-runtime:2.7.0` | `:core-data` | Local SQLite ORM runtime | Apache-2.0 | Pending human review (`OD-07`) |
-| `androidx.room:room-ktx:2.7.0` | `:core-data` | Room Coroutines & Flow extensions | Apache-2.0 | Pending human review (`OD-07`) |
-| `androidx.room:room-compiler:2.7.0` | `:core-data` (`ksp`) | Compile-time SQL verification & schema export | Apache-2.0 | Pending human review (`OD-07`) |
-| `androidx.sqlite:sqlite:2.5.0` | `:core-data` | SupportSQLite abstraction required by Room + SQLCipher | Apache-2.0 | Pending human review (`OD-07`) |
-| `androidx.sqlite:sqlite-bundled:2.5.0` | `:core-data` (`testImplementation` only) | Native SQLite driver for JVM migration/FK unit tests | Apache-2.0 (SQLite C core: Public Domain) | Pending human review (`OD-07`) |
-| `net.zetetic:sqlcipher-android:4.6.1` | `:core-data` | AES-256 encrypted SQLite engine (`libsqlcipher.so`, 16 KB page aligned, API 23+) | BSD-style 3-clause (SQLCipher Community Edition) + OpenSSL/Apache-2.0 notice obligations | Pending human review (`OD-07`) |
-| `org.jetbrains.kotlinx:kotlinx-coroutines-core:1.10.2` | `:core-model`, `:core-data` | Coroutines & reactive `Flow` | Apache-2.0 | Pending human review (`OD-07`) |
-| `org.jetbrains.kotlinx:kotlinx-coroutines-test:1.10.2` | `:core-data` (`testImplementation`) | Deterministic coroutine testing | Apache-2.0 | Pending human review (`OD-07`) |
-| AndroidX Core / Lifecycle / Compose UI / Material 3 | `:app` | App shell UI framework | Apache-2.0 | Pending human review (`OD-07`) |
+| `androidx.room:room-runtime:2.7.0` | `:core-data` | Local SQLite ORM runtime | Apache-2.0 | `PENDING-HUMAN-LEGAL` (`OD-07`) |
+| `androidx.room:room-ktx:2.7.0` | `:core-data` | Room Coroutines & Flow extensions | Apache-2.0 | `PENDING-HUMAN-LEGAL` (`OD-07`) |
+| `androidx.room:room-compiler:2.7.0` | `:core-data` (`ksp`) | Compile-time SQL verification & schema export | Apache-2.0 | `PENDING-HUMAN-LEGAL` (`OD-07`) |
+| `androidx.sqlite:sqlite:2.5.0` | `:core-data` | SupportSQLite abstraction required by Room + SQLCipher | Apache-2.0 | `PENDING-HUMAN-LEGAL` (`OD-07`) |
+| `androidx.sqlite:sqlite-bundled-jvm:2.5.0` | `:core-data` (`testImplementation` only) | Native SQLite driver for JVM migration/FK unit tests | Apache-2.0 (SQLite C core: Public Domain) | `PENDING-HUMAN-LEGAL` (`OD-07`) |
+| `net.zetetic:sqlcipher-android:4.6.1` | `:core-data` | AES-256 encrypted SQLite engine (`libsqlcipher.so`, 16 KB page aligned, API 23+) | BSD-style 3-clause (SQLCipher Community Edition) + OpenSSL/Apache-2.0 notice obligations | `PENDING-HUMAN-LEGAL` (`OD-07`) |
+| `org.jetbrains.kotlinx:kotlinx-coroutines-core:1.10.2` | `:core-model`, `:core-data` | Coroutines & reactive `Flow` | Apache-2.0 | `PENDING-HUMAN-LEGAL` (`OD-07`) |
+| `org.jetbrains.kotlinx:kotlinx-coroutines-test:1.10.2` | `:core-data` (`testImplementation`) | Deterministic coroutine testing | Apache-2.0 | `PENDING-HUMAN-LEGAL` (`OD-07`) |
+| AndroidX Core / Lifecycle / Compose UI / Material 3 | `:app` | App shell UI framework | Apache-2.0 | `PENDING-HUMAN-LEGAL` (`OD-07`) |
+| 28 binary-only Google SDK entries (planned Play Services / ML Kit / Drive artifacts) | Future phases | Planned optional SDKs | Proprietary / Google Android SDK binary terms | **`PENDING-HUMAN-LEGAL`** |
 
 ---
 

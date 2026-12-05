@@ -14,8 +14,8 @@
    - **Honest Wording Constraint:** Never claim "military-grade secure delete" or "hardware flash zeroization", because Android F2FS/ext4 wear-leveling prevents app-level overwrite guarantees.
 3. **Temporary Staging & Cache Files:**
    - Proposal: Import/export/backup/restore/OCR staging files live exclusively in app-private cache/staging folders, are deleted in `finally` blocks, and are swept on app cold start.
-4. **Google Drive Backup Retention (Phase 6, `drive.file`):**
-   - Proposal: Backups created by The Perfect in Google Drive remain under the user's Google account until the user deletes them via the app or Google Drive directly. Disconnecting locally clears local OAuth tokens; revoking access calls Google's OAuth revoke endpoint without silently deleting existing Drive backup files unless the user explicitly chooses to delete them.
+4. **Google Drive Backup Retention (Phase 6, `drive.appdata`):**
+   - Proposal: Backups created by The Perfect in Google Drive's hidden app-private `appDataFolder` (`drive.appdata`) remain under the user's Google account until the user deletes them via the app or disconnects/clears app data in Google Drive settings. Disconnecting locally clears local OAuth tokens; revoking access calls Google's OAuth revoke endpoint without silently deleting existing Drive backup files unless the user explicitly chooses to delete them.
 5. **App Uninstall:**
    - All app-private databases, encrypted vault blobs, Keystore keys, and staging files are removed by Android OS upon uninstall (`allowBackup="false"` ensures zero silent cloud copies).
 
@@ -24,4 +24,4 @@
 ## 2. Questions Deferred to Phase 5 / Phase 6 Owner Sign-Off
 - Should Trash auto-purge after N days (e.g., 30 days) or be strictly manual permanent delete?
 - Should OCR extracted text be deleted immediately when a vault item is moved to Trash, or only on permanent delete?
-- How many prior encrypted backups (if any) should the app suggest keeping in Google Drive under `drive.file`?
+- How many prior encrypted backups (if any) should the app suggest keeping in Google Drive under `drive.appdata`?

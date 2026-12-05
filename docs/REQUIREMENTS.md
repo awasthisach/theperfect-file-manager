@@ -78,7 +78,7 @@ Status definitions:
 
 | ID | Requirement | Acceptance Criteria | Status |
 |---|---|---|---|
-| REQ-P6-01 | `drive.file` + Picker only (`OD-09`, `OD-13`) | Google Drive only; uses `drive.file` with Picker; never implies whole-Drive browsing; no restricted scopes | PLANNED |
+| REQ-P6-01 | `drive.appdata` only (`OD-09`, `OD-13`) | Google Drive only; uses least-privilege `drive.appdata` hidden app folder for encrypted backups (`drive.file` not used); never accesses unrelated user Drive files; no restricted scopes | PLANNED |
 | REQ-P6-02 | Token lifecycle & explicit revocation | Handles refresh/expiry and distinguishes local disconnect from OAuth grant revocation | PLANNED |
 | REQ-P6-03 | Resumable upload & staged download | Verified against deterministic HTTP fakes; downloads stage before atomic rename | PLANNED |
 
@@ -98,5 +98,5 @@ Status definitions:
 
 | ID | Requirement | Acceptance Criteria | Status |
 |---|---|---|---|
-| REQ-P8-01 | Signed release build, SBOM, exact-SHA license/ORT gate & human approvals (`OD-07`, `OD-11`) | Human legal review of licenses (including 28 binary-only Google SDK entries) + human Play Console declaration | PLANNED (`STOP` human gates) |
+| REQ-P8-01 | Signed release build, SBOM, exact-SHA license/ORT gate & human approvals (`OD-07`, `OD-11`) | Human legal review of licenses (28 binary-only Google SDK entries: `PENDING-HUMAN-LEGAL`) + human Play Console declaration (`TBD`) | PLANNED (`STOP` / `PENDING-HUMAN-LEGAL`) |
 | REQ-P8-02 | Real-device journeys, on-device SQLCipher/Keystore verification & performance (`OD-17`) | Executed on physical Android hardware (never synthetic/Robolectric benchmarks) | PLANNED |
