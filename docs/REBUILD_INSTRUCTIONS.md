@@ -33,7 +33,7 @@
    - No fake performance numbers (Robolectric cold-start, sub-millisecond search claims).
    - No Hilt plugin without an actual DI graph (use manual composition root only).
    - No hardcoded OCR confidence (`1.0`) or fake `isModelReady = true`.
-   - No Drive whole-browse implication under `drive.file` without Picker.
+   - No Drive whole-browse implication; provisional scope is hidden app-private `drive.appdata` (pending written owner confirmation of `OD-09`).
    - No treating "Disconnect" as OAuth grant revocation.
    - No direct write to final destination path on download (stage then atomic move).
    - No auto-select all-but-oldest in duplicate cleaner.

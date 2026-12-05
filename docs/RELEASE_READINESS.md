@@ -17,7 +17,7 @@
 | P3 | File browser, staged import/export, SAF + MediaStore only (`OD-04`) | NOT VERIFIED | — | PLANNED |
 | P4 | Write-barrier snapshot backup & staged integrity-checked restore + crash-injection tests | NOT VERIFIED | — | PLANNED (`OD-14`: scheduled cloud backup disabled) |
 | P5 | On-device ML Kit OCR (Latin + Devanagari, honest readiness) & paged normalized search | NOT VERIFIED | — | PLANNED (`OD-12`: no AI/neural/full-OCR-body claims) |
-| P6 | Google Drive only (`OD-09`: `drive.appdata` only, `drive.file` not used), token lifecycle/revocation, resumable upload with fakes | NOT VERIFIED | — | PLANNED (`OD-09` = `drive.appdata`, `OD-13`) |
+| P6 | Google Drive only (`OD-09` provisional default: `drive.appdata`, pending written owner confirmation), token lifecycle/revocation, resumable upload with fakes | NOT VERIFIED | — | PLANNED (`OD-09` PENDING OWNER CONFIRMATION, `OD-13`) |
 | P7 | Settings, exact `DATA_MAP.md` parity in-app Privacy Policy (email/URL/distribution `TBD`), accessibility | NOT VERIFIED | — | PLANNED |
 | P8 | Human legal/license review (`OD-07` `TBD`, 28 binary-only Google SDK entries: `PENDING-HUMAN-LEGAL`) & Play declaration (`OD-11` `TBD`) | NOT VERIFIED | — | **STOP — `PENDING-HUMAN-LEGAL` / HUMAN OWNER REQUIRED** |
 | P8 | Signed release build, SBOM, exact-SHA ORT gate, physical-device journeys & real benchmarks (`OD-17`) | NOT VERIFIED | — | PLANNED (requires physical Android hardware + GitHub CI) |

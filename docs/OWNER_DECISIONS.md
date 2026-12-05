@@ -16,7 +16,6 @@
 | **OD-05** | Vault Security & Recovery | Threat model **includes a compromised process**. Vault data key **must be bound to user authentication** (biometric or device credential). PIN alone is forbidden. Must offer a passphrase option, enforce lockout after repeated failures, and document recovery policy (`docs/VAULT_RECOVERY_POLICY.md`). | Phase 2 |
 | **OD-06** | Foreign Keys & Migrations | Enforce `PRAGMA foreign_keys = ON` in Room on every connection and test every schema migration. | Phase 1+ |
 | **OD-08** | Secrets | Zero secrets in the repository. Secret rotation policy is deferred and does not block Phase 1. | All phases |
-| **OD-09** | Google Drive Scope | **`drive.appdata` ONLY** (`drive.file` not used). Least-privilege app-private Drive folder for encrypted backup only; never touches unrelated user Drive files. | Phase 6 |
 | **OD-10** | Retention & Deletion | Proposal written in `docs/RETENTION_AND_DELETION_PROPOSAL.md` only. **Not decided**; deferred to Phase 5 and Phase 6. | Deferred (P5–P6) |
 | **OD-12** | Product Claims Discipline | Do **NOT** claim AI or neural search, multi-cloud, scheduled cloud backup, full OCR body search, or on-demand delivery. Describe the app strictly by what is implemented and verified. | All phases |
 | **OD-13** | Cloud Providers | Google Drive only (zero stubs for Dropbox/OneDrive/S3/others). | Phase 6 |
@@ -34,6 +33,7 @@
 | ID | Topic | Status | Blocker Scope |
 |---|---|---|---|
 | **OD-07** | Repository `LICENSE` & Legal Review (Proprietary / Apache-2.0 / MIT / GPL; copyleft policy) + **28 binary-only Google SDK entries** | **TBD / `PENDING-HUMAN-LEGAL` (STOP — UNAPPROVED)** | Human owner & legal reviewer must decide; do not add `LICENSE` or approve SDK entries autonomously |
+| **OD-09** | Google Drive Scope (Phase 6): `drive.appdata` vs `drive.file` | **PROVISIONAL DEFAULT (`drive.appdata`) — PENDING WRITTEN OWNER CONFIRMATION (NOT APPROVED)** | Owner must confirm `drive.appdata` or `drive.file` in writing before Phase 6 |
 | **OD-PRIV** | Privacy Policy Contact & Distribution: support email (`TBD`), public Privacy Policy URL (`TBD`), and distribution channel | **TBD / PENDING** | Owner must provide real values; keep placeholder `TBD` only |
 | **OD-11** | Google Play Declaration & Approval | **TBD / PENDING (STOP — UNAPPROVED)** | Human owner only; builder must not fill or approve |
 | **OD-META** | Root `metadata.json` (`MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API`): keep unchanged as-is inside AI Studio (ignored by Android OS, Gradle, and APK; zero Gemini SDK/API calls exist in Android code). Owner to decide later whether to keep or remove `metadata.json` in standalone GitHub repo. | **KEEP AS-IS IN AI STUDIO / PENDING FINAL OWNER DECISION** | Do not modify or delete `metadata.json` inside AI Studio |
