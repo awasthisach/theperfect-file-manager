@@ -1,0 +1,26 @@
+# Permissions Register — Trims (Working Name)
+
+Every Android permission declared in `AndroidManifest.xml` must be listed here with a written justification and phase status. Broad storage permissions (`READ_EXTERNAL_STORAGE`, `WRITE_EXTERNAL_STORAGE`, `READ_MEDIA_IMAGES`, `READ_MEDIA_VIDEO`) are prohibited where zero-permission Android Photo Picker (`PickVisualMedia`) or Storage Access Framework (`OpenDocument` / `OpenDocumentTree`) suffice.
+
+## Currently Declared Permissions (Phase 0)
+
+| Permission | Protection Level | Declared In Manifest? | Justification | Status |
+|---|---|---|---|---|
+| *(None)* | N/A | No | Phase 0 skeleton declares zero permissions. | REAL (`ManifestSecurityPolicyTest`, `docs/PHASE_0_EVIDENCE.md`) |
+
+---
+
+## Planned Permissions (Pending Owner Decisions & Future Phases)
+
+| Permission | Target Phase | Protection Level | Justification | Owner Decision Dependency |
+|---|---|---|---|---|
+| `android.permission.USE_BIOMETRIC` | Phase 2 (`core-security`) | Normal (install-time) | Required for `BiometricPrompt` hardware-backed vault unlock. | `OD-05` |
+| `android.permission.INTERNET` | Phase 6 (`core-drive`) | Normal (install-time) | Required **only** if owner enables optional Google Drive backup/sync. Not declared in Phases 0–5 so the app remains strictly offline-only until Drive is implemented. | `OD-08` |
+| `android.permission.ACCESS_NETWORK_STATE` | Phase 6 (`core-drive`) | Normal (install-time) | Check connectivity before starting/resuming Google Drive uploads. Only declared if Drive is enabled. | `OD-08` |
+| `android.permission.POST_NOTIFICATIONS` | Phase 4/5/6 (optional) | Dangerous (runtime, API 33+) | Optional progress notification for long-running backup/OCR/Drive jobs; only declared if foreground work notifications are implemented. | — |
+| `android.permission.MANAGE_EXTERNAL_STORAGE` | Phase 3 (`core-storage`) | Special App Access | **NOT DECLARED BY DEFAULT.** Default design uses zero-permission SAF + Photo Picker. Only considered if owner explicitly chooses Option B in `OD-06` and accepts Google Play All-Files-Access review requirements. | `OD-06` |
+
+## Explicitly Prohibited Permissions
+- `READ_EXTERNAL_STORAGE`, `WRITE_EXTERNAL_STORAGE`, `READ_MEDIA_IMAGES`, `READ_MEDIA_VIDEO`, `READ_MEDIA_AUDIO` (use Photo Picker / SAF instead).
+- `ACCESS_FINE_LOCATION`, `ACCESS_COARSE_LOCATION`, `ACCESS_BACKGROUND_LOCATION` (not needed by a file manager/vault).
+- `QUERY_ALL_PACKAGES`, `REQUEST_INSTALL_PACKAGES`, `SYSTEM_ALERT_WINDOW` (not needed; Play Policy restricted).

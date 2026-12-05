@@ -1,0 +1,6 @@
+{
+  "name": "The Perfect",
+  "description": "Privacy-focused offline Android file manager, encrypted vault, on-device OCR, local search, and optional Google Drive app.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

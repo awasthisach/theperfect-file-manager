@@ -1,0 +1,34 @@
+package com.theperfect.core.data.db
+
+import androidx.room.Database
+import androidx.room.RoomDatabase
+import com.theperfect.core.data.dao.FolderDao
+import com.theperfect.core.data.dao.TagDao
+import com.theperfect.core.data.dao.VaultItemDao
+import com.theperfect.core.data.entity.FolderEntity
+import com.theperfect.core.data.entity.ItemTagCrossRefEntity
+import com.theperfect.core.data.entity.TagEntity
+import com.theperfect.core.data.entity.VaultItemEntity
+
+@Database(
+  entities = [
+    FolderEntity::class,
+    VaultItemEntity::class,
+    TagEntity::class,
+    ItemTagCrossRefEntity::class,
+  ],
+  version = ThePerfectDatabase.SCHEMA_VERSION,
+  exportSchema = true,
+)
+abstract class ThePerfectDatabase : RoomDatabase() {
+  abstract fun folderDao(): FolderDao
+
+  abstract fun vaultItemDao(): VaultItemDao
+
+  abstract fun tagDao(): TagDao
+
+  companion object {
+    const val DATABASE_NAME: String = "the_perfect_vault.db"
+    const val SCHEMA_VERSION: Int = 2
+  }
+}

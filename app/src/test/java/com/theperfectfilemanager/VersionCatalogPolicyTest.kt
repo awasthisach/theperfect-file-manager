@@ -1,0 +1,145 @@
+package com.theperfectfilemanager
+
+import java.io.File
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/**
+ * Static governance checks enforcing version catalog, minSdk 26, and OD-03 package rules:
+ * - No dynamic versions, no Hilt, zero unused catalog aliases
+ * - Approved :app namespace & applicationId == "com.theperfectfilemanager"
+ * - Zero legacy or template package prefixes in Kotlin sources or Gradle scripts
+ */
+class VersionCatalogPolicyTest {
+
+  private fun repoRoot(): File {
+    val cwd = File(System.getProperty("user.dir") ?: ".")
+    return if (File(cwd, "gradle/libs.versions.toml").exists()) cwd else cwd.parentFile
+  }
+
+  @Test
+  fun staticCheck_versionCatalog_hasNoDynamicVersionsAndNoHilt() {
+    val toml = File(repoRoot(), "gradle/libs.versions.toml").readText()
+    val dynamicPattern = Regex("""["'](\+|.*\.\+|latest\.release|latest\.integration|[\[\(].*[\]\)])["']""")
+    assertFalse("Dynamic versions are forbidden in libs.versions.toml", dynamicPattern.containsMatchIn(toml))
+    assertFalse("Hilt is forbidden by ADR-0001 (manual DI only)", toml.contains("hilt", ignoreCase = true))
+  }
+
+  @Test
+  fun staticCheck_versionCatalog_hasZeroUnusedAliases() {
+    val root = repoRoot()
+    val tomlLines = File(root, "gradle/libs.versions.toml").readLines()
+    val versions = mutableListOf<String>()
+    val libraries = mutableListOf<String>()
+    val plugins = mutableListOf<String>()
+    var section = ""
+
+    for (raw in tomlLines) {
+      val line = raw.trim()
+      if (line.isEmpty() || line.startsWith("#")) continue
+      when (line) {
+        "[versions]" -> section = "versions"
+        "[libraries]" -> section = "libraries"
+        "[plugins]" -> section = "plugins"
+        else -> {
+          val key = line.substringBefore("=").trim()
+          when (section) {
+            "versions" -> versions.add(key)
+            "libraries" -> libraries.add(key)
+            "plugins" -> plugins.add(key)
+          }
+        }
+      }
+    }
+
+    val tomlBody = tomlLines.joinToString("\n")
+    for (v in versions) {
+      assertTrue(
+        "Unused version key in libs.versions.toml: $v",
+        tomlBody.contains("""version.ref = "$v""""),
+      )
+    }
+
+    val gradleScripts = root
+      .walkTopDown()
+      .filter { it.isFile && it.name == "build.gradle.kts" }
+      .joinToString("\n") { it.readText() }
+
+    for (lib in libraries) {
+      val accessor = "libs." + lib.replace("-", ".")
+      assertTrue(
+        "Unused library alias in libs.versions.toml: $lib ($accessor)",
+        gradleScripts.contains(accessor),
+      )
+    }
+
+    for (plugin in plugins) {
+      val accessor = "libs.plugins." + plugin.replace("-", ".")
+      assertTrue(
+        "Unused plugin alias in libs.versions.toml: $plugin ($accessor)",
+        gradleScripts.contains(accessor),
+      )
+    }
+  }
+
+  @Test
+  fun staticCheck_buildScriptsAndSources_enforceMinSdk26ApprovedPackageAndNoOldPackages() {
+    val root = repoRoot()
+    val appBuild = File(root, "app/build.gradle.kts").readText()
+    assertTrue(
+      ":app namespace must be com.theperfectfilemanager per OD-03",
+      appBuild.contains("""namespace = "com.theperfectfilemanager""""),
+    )
+    assertTrue(
+      "applicationId must be com.theperfectfilemanager per OD-03",
+      appBuild.contains("""applicationId = "com.theperfectfilemanager""""),
+    )
+
+    val forbiddenPrefixes = listOf(
+      listOf("com", "vvf").joinToString("."),
+      listOf("com", "trims").joinToString("."),
+      listOf("com", "example").joinToString("."),
+    )
+
+    val moduleBuilds = root
+      .walkTopDown()
+      .filter { it.isFile && it.name == "build.gradle.kts" && it.parentFile != root }
+      .toList()
+
+    assertTrue("Expected 14 module build files", moduleBuilds.size == 14)
+    for (buildFile in moduleBuilds) {
+      val text = buildFile.readText()
+      assertTrue(
+        "${buildFile.path} must declare minSdk = 26 per OD-16",
+        text.contains("minSdk = 26"),
+      )
+      for (prefix in forbiddenPrefixes) {
+        assertFalse(
+          "${buildFile.path} must never reference forbidden package prefix $prefix",
+          text.contains(prefix, ignoreCase = true),
+        )
+      }
+    }
+
+    val kotlinSources = root
+      .walkTopDown()
+      .filter {
+        it.isFile &&
+          it.extension == "kt" &&
+          !it.path.contains("/build/") &&
+          !it.path.contains("/.gradle/")
+      }
+      .toList()
+
+    for (src in kotlinSources) {
+      val text = src.readText()
+      for (prefix in forbiddenPrefixes) {
+        assertFalse(
+          "${src.path} must never reference forbidden package prefix $prefix",
+          text.contains(prefix, ignoreCase = true),
+        )
+      }
+    }
+  }
+}

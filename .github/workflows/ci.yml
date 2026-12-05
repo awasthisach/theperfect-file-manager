@@ -1,0 +1,56 @@
+name: Android CI (Lint & Unit Tests)
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Build, Lint & Unit Tests
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Set up Gradle 9.3.1
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "9.3.1"
+
+      - name: Verify no dynamic dependency versions
+        run: |
+          if grep -nE '"\+|[0-9]\.\+|latest\.release|latest\.integration' gradle/libs.versions.toml; then
+            echo "ERROR: Dynamic dependency versions are forbidden."
+            exit 1
+          fi
+
+      - name: Run unit tests across all modules
+        run: gradle testDebugUnitTest --stacktrace
+
+      - name: Run Android Lint across all modules
+        run: gradle lintDebug --stacktrace
+
+      - name: Assemble debug APK
+        run: gradle :app:assembleDebug --stacktrace
+
+      - name: Upload Lint & Test Reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ci-reports
+          path: |
+            **/build/reports/lint-results-*.html
+            **/build/reports/lint-results-*.xml
+            **/build/reports/tests/testDebugUnitTest/**
