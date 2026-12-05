@@ -48,6 +48,10 @@ jobs:
             exit 1
           fi
 
+      - name: Create CI debug keystore (not committed)
+        run: |
+          keytool -genkeypair -v -keystore debug.keystore -storepass android -keypass android -alias androiddebugkey -dname "CN=Android Debug,O=Android,C=US" -keyalg RSA -keysize 2048 -validity 10000
+
       - name: Run unit tests across all modules
         run: ./gradlew testDebugUnitTest --stacktrace --console=plain
 
