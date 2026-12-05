@@ -96,8 +96,5 @@ dependencies {
   testImplementation(project(":core-testing"))
   testImplementation(libs.junit)
 
-  androidTestImplementation(libs.androidx.junit)
-  androidTestImplementation(libs.junit)
-
   debugImplementation(libs.androidx.compose.ui.tooling)
 }

@@ -98,74 +98,96 @@ grep -rI --exclude-dir=.gradle --exclude-dir=build "com\.trims\|com\.vvf\|com\.e
 
 ---
 
-## 5. Unit Tests Across All 14 Modules (Post-`com.theperfectfilemanager` Migration)
+## 5. Fresh Unit Tests & JUnit XML Counts Across All 14 Modules (Post-Template-Test Removal)
 
-**Command:**
+- **Hygiene Cleanup Applied:** Deleted `ExampleUnitTest.kt`, `ExampleInstrumentedTest.kt`, and unused `androidx-junit` / `junitVersion` from `app/build.gradle.kts` and `gradle/libs.versions.toml`.
+- **CI Wrapper Update:** Updated `.github/workflows/ci.yml` to run `./gradlew` (matching `gradle/wrapper/gradle-wrapper.properties` pinned at `9.3.1`), print JUnit XML `<testsuite>` counts, and upload `**/build/test-results/testDebugUnitTest/*.xml`. (Note: Inside the AI Studio sandbox itself, the platform requires `gradle` rather than `./gradlew`.)
+
+**Command (Fresh non-UP-TO-DATE execution in AI Studio sandbox):**
 ```bash
-gradle testDebugUnitTest --console=plain
+gradle testDebugUnitTest --rerun --console=plain
 ```
 
-**Captured Output (Exit Code `0`):**
+**Captured Output (Exit Code `0` — all 14 module test tasks executed fresh):**
 ```text
-> Task :core-backup:testDebugUnitTest UP-TO-DATE
-> Task :core-drive:testDebugUnitTest UP-TO-DATE
-> Task :core-model:testDebugUnitTest UP-TO-DATE
-> Task :core-ocr:testDebugUnitTest UP-TO-DATE
-> Task :core-data:testDebugUnitTest UP-TO-DATE
-> Task :core-search:testDebugUnitTest UP-TO-DATE
-> Task :core-security:testDebugUnitTest UP-TO-DATE
-> Task :core-storage:testDebugUnitTest UP-TO-DATE
-> Task :core-testing:testDebugUnitTest UP-TO-DATE
-> Task :feature-browser:testDebugUnitTest UP-TO-DATE
-> Task :feature-search:testDebugUnitTest UP-TO-DATE
-> Task :feature-settings:testDebugUnitTest UP-TO-DATE
-> Task :feature-vault:testDebugUnitTest UP-TO-DATE
-> Task :app:compileDebugUnitTestKotlin
-> Task :app:compileDebugUnitTestJavaWithJavac NO-SOURCE
-> Task :app:processDebugUnitTestJavaRes
+> Task :core-model:testDebugUnitTest
+> Task :core-security:testDebugUnitTest
+> Task :core-ocr:testDebugUnitTest
+> Task :feature-browser:testDebugUnitTest
+> Task :core-testing:testDebugUnitTest
+> Task :core-storage:testDebugUnitTest
+> Task :core-drive:testDebugUnitTest
+> Task :core-backup:testDebugUnitTest
+> Task :core-search:testDebugUnitTest
+> Task :feature-search:testDebugUnitTest
+> Task :core-data:testDebugUnitTest
+> Task :feature-vault:testDebugUnitTest
+> Task :feature-settings:testDebugUnitTest
 > Task :app:testDebugUnitTest
 
-BUILD SUCCESSFUL in 9s
-261 actionable tasks: 5 executed, 256 up-to-date
+BUILD SUCCESSFUL in 1m 9s
+261 actionable tasks: 182 executed, 79 from cache
 Configuration cache entry stored.
 ```
 
-### Breakdown by Test Type (`0 skipped`, `0 failures`, `0 errors`)
+**JUnit XML Counts (`grep -H '<testsuite ' */build/test-results/testDebugUnitTest/TEST-*.xml`):**
+```xml
+app/build/test-results/testDebugUnitTest/TEST-com.theperfectfilemanager.ManifestSecurityPolicyTest.xml:<testsuite name="com.theperfectfilemanager.ManifestSecurityPolicyTest" tests="5" skipped="0" failures="0" errors="0" timestamp="2026-12-05T18:22:05.658Z" hostname="localhost" time="0.087">
+app/build/test-results/testDebugUnitTest/TEST-com.theperfectfilemanager.VersionCatalogPolicyTest.xml:<testsuite name="com.theperfectfilemanager.VersionCatalogPolicyTest" tests="3" skipped="0" failures="0" errors="0" timestamp="2026-12-05T18:22:05.749Z" hostname="localhost" time="0.973">
+core-backup/build/test-results/testDebugUnitTest/TEST-com.theperfect.core.backup.CoreBackupSkeletonTest.xml:<testsuite name="com.theperfect.core.backup.CoreBackupSkeletonTest" tests="1" skipped="0" failures="0" errors="0" timestamp="2026-12-05T18:21:57.105Z" hostname="localhost" time="0.013">
+core-data/build/test-results/testDebugUnitTest/TEST-com.theperfect.core.data.DatabaseMigrationAndForeignKeyTest.xml:<testsuite name="com.theperfect.core.data.DatabaseMigrationAndForeignKeyTest" tests="4" skipped="0" failures="0" errors="0" timestamp="2026-12-05T18:22:01.330Z" hostname="localhost" time="0.487">
+core-data/build/test-results/testDebugUnitTest/TEST-com.theperfect.core.data.EncryptedDatabasePolicyTest.xml:<testsuite name="com.theperfect.core.data.EncryptedDatabasePolicyTest" tests="5" skipped="0" failures="0" errors="0" timestamp="2026-12-05T18:22:01.823Z" hostname="localhost" time="0.405">
+core-drive/build/test-results/testDebugUnitTest/TEST-com.theperfect.core.drive.CoreDriveSkeletonTest.xml:<testsuite name="com.theperfect.core.drive.CoreDriveSkeletonTest" tests="1" skipped="0" failures="0" errors="0" timestamp="2026-12-05T18:21:56.921Z" hostname="localhost" time="0.012">
+core-model/build/test-results/testDebugUnitTest/TEST-com.theperfect.core.model.CoreModelSkeletonTest.xml:<testsuite name="com.theperfect.core.model.CoreModelSkeletonTest" tests="1" skipped="0" failures="0" errors="0" timestamp="2026-12-05T18:21:40.221Z" hostname="localhost" time="0.013">
+core-ocr/build/test-results/testDebugUnitTest/TEST-com.theperfect.core.ocr.CoreOcrSkeletonTest.xml:<testsuite name="com.theperfect.core.ocr.CoreOcrSkeletonTest" tests="1" skipped="0" failures="0" errors="0" timestamp="2026-12-05T18:21:40.325Z" hostname="localhost" time="0.028">
+core-search/build/test-results/testDebugUnitTest/TEST-com.theperfect.core.search.CoreSearchSkeletonTest.xml:<testsuite name="com.theperfect.core.search.CoreSearchSkeletonTest" tests="1" skipped="0" failures="0" errors="0" timestamp="2026-12-05T18:22:00.008Z" hostname="localhost" time="0.016">
+core-security/build/test-results/testDebugUnitTest/TEST-com.theperfect.core.security.CoreSecuritySkeletonTest.xml:<testsuite name="com.theperfect.core.security.CoreSecuritySkeletonTest" tests="1" skipped="0" failures="0" errors="0" timestamp="2026-12-05T18:21:40.209Z" hostname="localhost" time="0.016">
+core-storage/build/test-results/testDebugUnitTest/TEST-com.theperfect.core.storage.CoreStorageSkeletonTest.xml:<testsuite name="com.theperfect.core.storage.CoreStorageSkeletonTest" tests="1" skipped="0" failures="0" errors="0" timestamp="2026-12-05T18:21:44.101Z" hostname="localhost" time="0.009">
+core-testing/build/test-results/testDebugUnitTest/TEST-com.theperfect.core.testing.CoreTestingSkeletonTest.xml:<testsuite name="com.theperfect.core.testing.CoreTestingSkeletonTest" tests="1" skipped="0" failures="0" errors="0" timestamp="2026-12-05T18:21:43.919Z" hostname="localhost" time="0.014">
+feature-browser/build/test-results/testDebugUnitTest/TEST-com.theperfect.feature.browser.FeatureBrowserSkeletonTest.xml:<testsuite name="com.theperfect.feature.browser.FeatureBrowserSkeletonTest" tests="1" skipped="0" failures="0" errors="0" timestamp="2026-12-05T18:21:43.923Z" hostname="localhost" time="0.013">
+feature-search/build/test-results/testDebugUnitTest/TEST-com.theperfect.feature.search.FeatureSearchSkeletonTest.xml:<testsuite name="com.theperfect.feature.search.FeatureSearchSkeletonTest" tests="1" skipped="0" failures="0" errors="0" timestamp="2026-12-05T18:22:00.134Z" hostname="localhost" time="0.068">
+feature-settings/build/test-results/testDebugUnitTest/TEST-com.theperfect.feature.settings.FeatureSettingsSkeletonTest.xml:<testsuite name="com.theperfect.feature.settings.FeatureSettingsSkeletonTest" tests="1" skipped="0" failures="0" errors="0" timestamp="2026-12-05T18:22:03.215Z" hostname="localhost" time="0.01">
+feature-vault/build/test-results/testDebugUnitTest/TEST-com.theperfect.feature.vault.FeatureVaultSkeletonTest.xml:<testsuite name="com.theperfect.feature.vault.FeatureVaultSkeletonTest" tests="1" skipped="0" failures="0" errors="0" timestamp="2026-12-05T18:22:03.211Z" hostname="localhost" time="0.012">
+```
+
+- **Verified XML Total:** `16` suites, **`29` tests, `0` skipped, `0` failures, `0` errors** (`:app` = `8` static checks, `:core-data` = `9` tests, 12 library modules = `12` skeleton smoke tests).
+
+### Breakdown by Test Type (`29` total, `0 skipped`, `0 failures`, `0 errors`)
 
 **A. Runtime Unencrypted SQLite Logic Tests (`sqlite-bundled-jvm:2.5.0` — proves schema, migration, FK, WAL logic ONLY; does NOT prove SQLCipher encryption):**
-- `com.theperfect.core.data.DatabaseMigrationAndForeignKeyTest`:
+- `com.theperfect.core.data.DatabaseMigrationAndForeignKeyTest` (`4` tests):
   - `exportedSchemas_v1AndV2_existWithExpectedVersions` — PASS (`SANDBOX-VERIFIED`)
   - `migration1To2_preservesDataAndMatchesExportedV2SchemaExactly` — PASS (`SANDBOX-VERIFIED`)
   - `foreignKeys_rejectOrphansAndCascadeParentDeletes` — PASS (`SANDBOX-VERIFIED`)
   - `walMode_enablesAndCheckpointsCleanly` — PASS (`SANDBOX-VERIFIED`)
 
 **B. Runtime JVM Unit Tests (in-memory key-material & repository logic):**
-- `com.theperfect.core.data.EncryptedDatabasePolicyTest`:
+- `com.theperfect.core.data.EncryptedDatabasePolicyTest` (`4` runtime tests):
   - `keyMaterial_rejectsEmptyShortAndAllZeroKeys` — PASS (`SANDBOX-VERIFIED`)
   - `keyMaterial_copiesDefensivelyAndWipesCleanly` — PASS (`SANDBOX-VERIFIED`)
   - `migrations_coverContiguousChainFromVersion1ToCurrentSchemaVersion` — PASS (`SANDBOX-VERIFIED`)
   - `repository_mapsDomainRecordsAndFiltersTrashedItemsReactively` — PASS (`SANDBOX-VERIFIED`)
 
 **C. Static Checks (source text / XML / Gradle config verification ONLY — not runtime Android OS or SQLCipher behaviour):**
-- `com.theperfect.core.data.EncryptedDatabasePolicyTest`:
+- `com.theperfect.core.data.EncryptedDatabasePolicyTest` (`1` static check):
   - `staticCheck_databaseFactorySource_forbidsDestructiveFallbackAndLegacyPlaintextNames` — PASS (`SANDBOX-VERIFIED`)
-- `com.theperfectfilemanager.ManifestSecurityPolicyTest`:
+- `com.theperfectfilemanager.ManifestSecurityPolicyTest` (`5` static checks):
   - `staticCheck_manifest_disablesAndroidAutoBackup` — PASS (`SANDBOX-VERIFIED`)
   - `staticCheck_manifest_declaresZeroPermissionsInPhase1` — PASS (`SANDBOX-VERIFIED`)
   - `staticCheck_backupRules_excludeAllSensitiveDomains` — PASS (`SANDBOX-VERIFIED`)
   - `staticCheck_stringsXml_matchesOwnerApprovedProductName` — PASS (`SANDBOX-VERIFIED`)
   - `staticCheck_appBuildConfig_matchesApprovedApplicationId` — PASS (`SANDBOX-VERIFIED`)
-- `com.theperfectfilemanager.VersionCatalogPolicyTest`:
+- `com.theperfectfilemanager.VersionCatalogPolicyTest` (`3` static checks):
   - `staticCheck_versionCatalog_hasNoDynamicVersionsAndNoHilt` — PASS (`SANDBOX-VERIFIED`)
   - `staticCheck_versionCatalog_hasZeroUnusedAliases` — PASS (`SANDBOX-VERIFIED`)
   - `staticCheck_buildScriptsAndSources_enforceMinSdk26ApprovedPackageAndNoOldPackages` — PASS (`SANDBOX-VERIFIED`)
 
 **D. Skeleton Test Runner Smoke Tests (12 remaining library modules under `com.theperfect.*`):**
-- All 12 modules executed and passed (`SANDBOX-VERIFIED`).
+- `12` suites, `12` tests executed fresh and passed (`SANDBOX-VERIFIED`).
 
 ---
 
-## 6. Android Lint Across All 14 Modules (Post-`com.theperfectfilemanager` Migration)
+## 6. Android Lint Across All 14 Modules (Post-Template-Test Removal)
 
 **Command:**
 ```bash
@@ -174,34 +196,32 @@ gradle lintDebug --console=plain
 
 **Captured Output (Exit Code `0`):**
 ```text
-> Task :core-backup:lintDebug
-> Task :core-data:lintDebug
-> Task :core-drive:lintDebug
 > Task :core-model:lintDebug
 > Task :core-ocr:lintDebug
-> Task :core-search:lintDebug
 > Task :core-security:lintDebug
 > Task :core-storage:lintDebug
 > Task :core-testing:lintDebug
 > Task :feature-browser:lintDebug
-> Task :feature-search:lintDebug
-> Task :feature-settings:lintDebug
+> Task :core-data:lintDebug
+> Task :core-search:lintDebug
 > Task :feature-vault:lintDebug
-> Task :app:lintAnalyzeDebugAndroidTest
-> Task :app:lintAnalyzeDebugUnitTest
+> Task :core-backup:lintDebug
+> Task :feature-search:lintDebug
+> Task :core-drive:lintDebug
+> Task :feature-settings:lintDebug
 > Task :app:lintAnalyzeDebug
 > Task :app:lintReportDebug
 Wrote HTML report to file:///app/applet/app/build/reports/lint-results-debug.html
 > Task :app:lintDebug
 
-BUILD SUCCESSFUL in 14s
-523 actionable tasks: 21 executed, 502 up-to-date
+BUILD SUCCESSFUL in 27s
+523 actionable tasks: 323 executed, 12 from cache, 188 up-to-date
 Configuration cache entry stored.
 ```
 
 ---
 
-## 7. Debug APK Compilation (`compile_applet`, Post-`com.theperfectfilemanager` Migration)
+## 7. Debug APK Compilation (`compile_applet`, Post-Template-Test Removal)
 
 **Tool / Command:** `compile_applet`
 
@@ -215,6 +235,6 @@ Build succeeded - the applet is compiled
 ## 8. Explicitly `NOT VERIFIED` After Phase 1
 
 1. **SQLCipher on-disk AES-256 encryption & wrong-key rejection (`libsqlcipher.so`):** `NOT VERIFIED` (requires Android device/emulator).
-2. **Remote GitHub Actions CI & owner local machine verification:** `NOT VERIFIED` (pending GitHub push; `.github/workflows/ci.yml` is ready).
+2. **Remote GitHub Actions CI (`./gradlew` run on `awasthisach/theperfect-file-manager`) & owner local machine verification:** `NOT VERIFIED` (AI Studio sandbox has no GitHub push access; owner must push updated files from AI Studio to trigger the first GitHub Actions run).
 3. **Physical Android device checks:** `NOT VERIFIED`.
-4. **Pending Owner Decisions / Human STOP gates:** `OD-07` (repository license & legal review), Privacy Policy support email/URL & distribution, `OD-09` (Drive scope `drive.appdata` vs `drive.file`), and `OD-11` (Google Play declarations) remain `PENDING` / `NOT VERIFIED`.
+4. **Pending Owner Decisions / Human STOP gates:** `OD-07` (repository license & legal review), Privacy Policy support email/URL & distribution, `OD-09` (Drive scope `drive.appdata` vs `drive.file`), `OD-META` (`metadata.json` outside AI Studio), and `OD-11` (Google Play declarations) remain `PENDING` / `NOT VERIFIED`.

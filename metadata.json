@@ -1,6 +1,6 @@
 {
   "name": "The Perfect",
-  "description": "Privacy-focused offline Android file manager, encrypted vault, on-device OCR, local search, and optional Google Drive app.",
+  "description": "Privacy-focused offline Android file manager and encrypted vault rebuild (Phase 1 data layer implemented; vault, OCR, search, and Drive planned).",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

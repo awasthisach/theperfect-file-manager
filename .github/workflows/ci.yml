@@ -5,6 +5,7 @@ on:
     branches: [ main ]
   pull_request:
     branches: [ main ]
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -24,10 +25,11 @@ jobs:
           distribution: temurin
           java-version: "21"
 
-      - name: Set up Gradle 9.3.1
+      - name: Set up Gradle (uses repo wrapper version)
         uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: "9.3.1"
+
+      - name: Ensure gradlew is executable
+        run: chmod +x ./gradlew
 
       - name: Verify no dynamic dependency versions
         run: |
@@ -37,13 +39,18 @@ jobs:
           fi
 
       - name: Run unit tests across all modules
-        run: gradle testDebugUnitTest --stacktrace
+        run: ./gradlew testDebugUnitTest --stacktrace --console=plain
+
+      - name: Print JUnit XML test summary
+        if: always()
+        run: |
+          find . -path '*/build/test-results/testDebugUnitTest/TEST-*.xml' -print0 | sort -z | xargs -0 -r grep -H '<testsuite '
 
       - name: Run Android Lint across all modules
-        run: gradle lintDebug --stacktrace
+        run: ./gradlew lintDebug --stacktrace --console=plain
 
       - name: Assemble debug APK
-        run: gradle :app:assembleDebug --stacktrace
+        run: ./gradlew :app:assembleDebug --stacktrace --console=plain
 
       - name: Upload Lint & Test Reports
         if: always()
@@ -54,3 +61,4 @@ jobs:
             **/build/reports/lint-results-*.html
             **/build/reports/lint-results-*.xml
             **/build/reports/tests/testDebugUnitTest/**
+            **/build/test-results/testDebugUnitTest/*.xml
