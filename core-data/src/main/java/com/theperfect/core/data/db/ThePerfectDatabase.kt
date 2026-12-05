@@ -3,9 +3,11 @@ package com.theperfect.core.data.db
 import androidx.room.Database
 import androidx.room.RoomDatabase
 import com.theperfect.core.data.dao.FolderDao
+import com.theperfect.core.data.dao.IndexedFileDao
 import com.theperfect.core.data.dao.TagDao
 import com.theperfect.core.data.dao.VaultItemDao
 import com.theperfect.core.data.entity.FolderEntity
+import com.theperfect.core.data.entity.IndexedFileEntity
 import com.theperfect.core.data.entity.ItemTagCrossRefEntity
 import com.theperfect.core.data.entity.TagEntity
 import com.theperfect.core.data.entity.VaultItemEntity
@@ -16,6 +18,7 @@ import com.theperfect.core.data.entity.VaultItemEntity
     VaultItemEntity::class,
     TagEntity::class,
     ItemTagCrossRefEntity::class,
+    IndexedFileEntity::class,
   ],
   version = ThePerfectDatabase.SCHEMA_VERSION,
   exportSchema = true,
@@ -27,8 +30,10 @@ abstract class ThePerfectDatabase : RoomDatabase() {
 
   abstract fun tagDao(): TagDao
 
+  abstract fun indexedFileDao(): IndexedFileDao
+
   companion object {
     const val DATABASE_NAME: String = "the_perfect_vault.db"
-    const val SCHEMA_VERSION: Int = 2
+    const val SCHEMA_VERSION: Int = 3
   }
 }

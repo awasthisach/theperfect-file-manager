@@ -16,14 +16,22 @@
 | **OD-06** | Foreign Keys & Migrations | Enforce `PRAGMA foreign_keys = ON` in Room on every connection and test every schema migration. | Phase 1+ |
 | **OD-08** | Secrets | Zero secrets in the repository. Secret rotation policy is deferred and does not block Phase 1. | All phases |
 | **OD-10** | Retention & Deletion | Proposal written in `docs/RETENTION_AND_DELETION_PROPOSAL.md` only. **Not decided**; deferred to Phase 5 and Phase 6. | Deferred (P5–P6) |
-| **OD-12** | Product Claims Discipline | Do **NOT** claim AI or neural search, multi-cloud, scheduled cloud backup, full OCR body search, or on-demand delivery. Describe the app strictly by what is implemented and verified. | All phases |
+| **OD-12** | Product Claims Discipline | Do **NOT** claim AI or neural search, multi-cloud, scheduled cloud backup, full OCR body search, or on-demand delivery. Describe the app strictly by what is implemented and verified. *(**PENDING OWNER REVISION** per `OWNER_DECISIONS_ADDENDUM_2026-12-06.md`: wording must be approved by owner before UI says "semantic search".)* | All phases |
 | **OD-13** | Cloud Providers | Google Drive only (zero stubs for Dropbox/OneDrive/S3/others). | Phase 6 |
 | **OD-14** | Scheduled Cloud Backup | **Disabled.** Do not wire background scheduled cloud backup. | Phase 4 / 6 |
-| **OD-15** | Embedding Worker / Cloudflare | **Not included.** Do not add embedding workers, workflows, or Cloudflare configuration. | Never |
+| **OD-15** | Embedding Worker / Cloudflare | **Not included.** Do not add embedding workers, workflows, or Cloudflare configuration. *(**PENDING OWNER REVISION** per `OWNER_DECISIONS_ADDENDUM_2026-12-06.md`; stays in force for v1.)* | Never (v1) |
 | **OD-16** | Minimum Android SDK | **`minSdk = 26`** (Android 8.0) across all 14 modules. | Phase 1+ |
 | **OD-17** | Performance Thresholds | Deferred to Phase 8 (real-device measurements only). | Deferred (P8) |
 | **OD-18** | Documentation Language | English for all source code and technical documentation; Devanagari Hindi for owner chat responses. | All phases |
-| **OD-19** | On-Device OCR Engine (distinct from `OD-07` License) | On-device ML Kit Text Recognition supporting **Latin and Devanagari**, with honest readiness states only (no hardcoded confidence or fake readiness). | Phase 5 |
+| **OD-19** | On-Device OCR Engine (distinct from `OD-07` License) | On-device ML Kit Text Recognition supporting **Latin and Devanagari**, with honest readiness states only (no hardcoded confidence or fake readiness). | Phase 5 / S2 |
+| **OD-20** | Distribution (Personal Use Only) | **OWNER DECIDED (2026-12-06):** The Perfect is for the owner's personal use only. Not shared with anyone; no public store publishing (revisit before sending even one APK to one person). See `docs/OWNER_DECISIONS_ADDENDUM_2026-12-06.md`. | All phases |
+| **OD-21** | Google Play Declaration (`OD-11`, `MANAGE_EXTERNAL_STORAGE`) | **DEFERRED while personal use only (`OD-20`).** Owner submits before any Play publishing or distribution. | Deferred |
+| **OD-22** | Privacy Policy Contact & Distribution | **DEFERRED while personal use only (`OD-20`).** Owner provides email/URL before any sharing. | Deferred |
+| **S-1** | On-Device Semantic Search v1 (Phone + SD Card) | **OWNER APPROVED (2026-12-06, "हां").** Build on-device semantic search for internal storage and mounted SD cards; vault contents excluded in v1. See `docs/SEMANTIC_SEARCH_V2_PLAN.md`. | Phase S0–S5 |
+| **S-2** | `MANAGE_EXTERNAL_STORAGE` for Personal Use | **OWNER APPROVED for personal use (2026-12-06).** Play declaration deferred under `OD-21`; SAF fallback retained. | Phase S1+ (personal use) |
+| **S-3** | On-Device Embedding Model | **OWNER APPROVED use (2026-12-06).** License text **`NOT VERIFIED`**; human license check & legal sign-off required before S3 ships / before any sharing. | Phase S3 |
+| **S-4** | Cloud Search Plugin Direction | **OWNER DIRECTION.** Cloud search (Google Drive, others) later via reserved `CloudIndexProvider` SPI, disabled and not implemented in v1. | Phase S6 (not started) |
+| **S-5** | No Cloud Embedding Worker in v1 | Consistent with `OD-15`; zero cloud embedding workers in v1. | Phase S0–S5 |
 
 ---
 
@@ -32,10 +40,12 @@
 | ID | Topic | Status | Blocker Scope |
 |---|---|---|---|
 | **OD-05** | Vault Auth, Lockout & Recovery (compromised process in scope, auth-bound Keystore key, passphrase option, persisted lockout, no sole PIN; see `docs/VAULT_RECOVERY_POLICY.md`) | **DELEGATED DEFAULT — PENDING WRITTEN OWNER CONFIRMATION (PHASE 2 BLOCKER)** | Do NOT start Phase 2 until owner confirms `OD-05` in writing |
-| **OD-07** | Repository `LICENSE` & Legal Review (Proprietary / Apache-2.0 / MIT / GPL; copyleft policy) + **28 binary-only Google SDK entries** *(strictly License/Legal — never OCR)* | **TBD / `PENDING-HUMAN-LEGAL` (STOP — UNAPPROVED)** | Human owner & legal reviewer must decide; do not add `LICENSE` or approve SDK entries autonomously |
-| **OD-09** | Google Drive Scope (Phase 6): `drive.appdata` vs `drive.file` | **PROVISIONAL DEFAULT (`drive.appdata`) — PENDING WRITTEN OWNER CONFIRMATION (NOT APPROVED)** | Owner must confirm `drive.appdata` or `drive.file` in writing before Phase 2 / Phase 6 |
-| **OD-PRIV** | Privacy Policy Contact & Distribution: support email (`TBD`), public Privacy Policy URL (`TBD`), and distribution channel | **TBD / PENDING** | Owner must provide real values; keep placeholder `TBD` only |
-| **OD-11** | Google Play Declaration & Approval | **TBD / PENDING (STOP — UNAPPROVED)** | Human owner only; builder must not fill or approve |
+| **OD-07** | Repository `LICENSE` & Legal Review (Proprietary / Apache-2.0 / MIT / GPL; copyleft policy) + **28 binary-only Google SDK entries** *(strictly License/Legal — never OCR)* | **TBD / `PENDING-HUMAN-LEGAL` (STOP — UNAPPROVED)** | Required before any sharing; do not add `LICENSE` or approve SDK entries autonomously |
+| **OD-09** | Google Drive Scope (Phase 6): `drive.appdata` vs `drive.file` vs full Drive | **PENDING WRITTEN OWNER CONFIRMATION (NOT DECIDED)** | Conflicts with provisional default; owner must confirm in writing before Phase 2 / Phase 6 |
+| **OD-12 / OD-15** | Revision wording for AI/neural search product claims (`OD-12`) & embedding worker (`OD-15`) | **PENDING OWNER REVISION** | Do not rewrite claims wording or display "semantic search" in UI until owner approves new text |
+| **S-3 License** | On-device model license verification & legal sign-off | **NOT VERIFIED / HUMAN-ONLY** | Required before S3 ships in any build and before any sharing |
+| **OD-PRIV / OD-22** | Privacy Policy Contact & Distribution: support email (`TBD`), public Privacy Policy URL (`TBD`), and distribution channel | **DEFERRED (`OD-20` personal use only) / TBD** | Owner must provide real values before any sharing |
+| **OD-11 / OD-21** | Google Play Declaration & Approval | **DEFERRED (`OD-20` personal use only) / TBD (STOP)** | Human owner only; required before any Play publishing or distribution |
 | **OD-META** | Root `metadata.json` (`MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API`): keep unchanged as-is inside AI Studio (ignored by Android OS, Gradle, and APK; zero Gemini SDK/API calls exist in Android code). Owner to decide later whether to keep or remove `metadata.json` in standalone GitHub repo. | **KEEP AS-IS IN AI STUDIO / PENDING FINAL OWNER DECISION** | Do not modify or delete `metadata.json` inside AI Studio |
 | **STOP-SEC** | Any secret, token, key, or credential needed or discovered | **STOP** | Never commit or invent credentials; ask owner immediately |
-| **STOP-PERM** | Any need for `MANAGE_EXTERNAL_STORAGE` or broad storage permission | **STOP** | Prohibited unless owner explicitly overrides `OD-04` |
+| **STOP-PERM** | Any unapproved broad permission outside `OD-04` / personal-use `S-2` | **STOP** | Do not add unapproved permissions; `OD-21` Play declaration required before any publishing |

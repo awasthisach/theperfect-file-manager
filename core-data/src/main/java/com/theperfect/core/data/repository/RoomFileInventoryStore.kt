@@ -1,0 +1,54 @@
+package com.theperfect.core.data.repository
+
+import com.theperfect.core.data.dao.IndexedFileDao
+import com.theperfect.core.data.entity.IndexedFileEntity
+import com.theperfect.core.model.search.FileInventoryStore
+import com.theperfect.core.model.search.IndexableMediaType
+import com.theperfect.core.model.search.IndexedFileMetadata
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
+
+class RoomFileInventoryStore(
+  private val indexedFileDao: IndexedFileDao,
+) : FileInventoryStore {
+
+  override fun observeIndexedFiles(): Flow<List<IndexedFileMetadata>> =
+    indexedFileDao.observeAll().map { entities -> entities.map { it.toDomain() } }
+
+  override suspend fun getAllIndexedFiles(): List<IndexedFileMetadata> =
+    indexedFileDao.getAll().map { it.toDomain() }
+
+  override suspend fun upsertFile(record: IndexedFileMetadata) {
+    indexedFileDao.upsert(record.toEntity())
+  }
+
+  override suspend fun deleteByCanonicalPath(canonicalPath: String) {
+    indexedFileDao.deleteByPath(canonicalPath)
+  }
+
+  override suspend fun deleteAll() {
+    indexedFileDao.deleteAll()
+  }
+
+  private fun IndexedFileEntity.toDomain(): IndexedFileMetadata = IndexedFileMetadata(
+    canonicalPath = canonicalPath,
+    volumeId = volumeId,
+    displayName = displayName,
+    mimeType = mimeType,
+    mediaType = IndexableMediaType.valueOf(mediaType),
+    sizeBytes = sizeBytes,
+    lastModifiedEpochMs = lastModifiedEpochMs,
+    indexedAtEpochMs = indexedAtEpochMs,
+  )
+
+  private fun IndexedFileMetadata.toEntity(): IndexedFileEntity = IndexedFileEntity(
+    canonicalPath = canonicalPath,
+    volumeId = volumeId,
+    displayName = displayName,
+    mimeType = mimeType,
+    mediaType = mediaType.name,
+    sizeBytes = sizeBytes,
+    lastModifiedEpochMs = lastModifiedEpochMs,
+    indexedAtEpochMs = indexedAtEpochMs,
+  )
+}

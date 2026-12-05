@@ -5,8 +5,10 @@ import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.sqlite.db.SupportSQLiteDatabase
 import androidx.sqlite.db.SupportSQLiteOpenHelper
+import com.theperfect.core.data.repository.RoomFileInventoryStore
 import com.theperfect.core.data.repository.RoomVaultCatalogRepository
 import com.theperfect.core.model.VaultCatalogRepository
+import com.theperfect.core.model.search.FileInventoryStore
 import java.io.Closeable
 import java.util.Arrays
 import net.zetetic.database.sqlcipher.SupportOpenHelperFactory
@@ -82,6 +84,10 @@ class EncryptedVaultSession internal constructor(
     folderDao = database.folderDao(),
     vaultItemDao = database.vaultItemDao(),
     tagDao = database.tagDao(),
+  )
+
+  val fileInventoryStore: FileInventoryStore = RoomFileInventoryStore(
+    indexedFileDao = database.indexedFileDao(),
   )
 
   override fun close() {

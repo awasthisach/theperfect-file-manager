@@ -19,5 +19,12 @@
 | P5 | On-device ML Kit OCR (Latin + Devanagari, honest readiness) & paged normalized search | NOT VERIFIED | — | PLANNED (`OD-12`: no AI/neural/full-OCR-body claims) |
 | P6 | Google Drive only (`OD-09` provisional default: `drive.appdata`, pending written owner confirmation), token lifecycle/revocation, resumable upload with fakes | NOT VERIFIED | — | PLANNED (`OD-09` PENDING OWNER CONFIRMATION, `OD-13`) |
 | P7 | Settings, exact `DATA_MAP.md` parity in-app Privacy Policy (email/URL/distribution `TBD`), accessibility | NOT VERIFIED | — | PLANNED |
-| P8 | Human legal/license review (`OD-07` `TBD`, 28 binary-only Google SDK entries: `PENDING-HUMAN-LEGAL`) & Play declaration (`OD-11` `TBD`) | NOT VERIFIED | — | **STOP — `PENDING-HUMAN-LEGAL` / HUMAN OWNER REQUIRED** |
+| P8 | Human legal/license review (`OD-07` `TBD`, 28 binary-only Google SDK entries: `PENDING-HUMAN-LEGAL`) & Play declaration (`OD-11`/`OD-21` deferred while `OD-20` personal use only) | NOT VERIFIED | — | **STOP — `PENDING-HUMAN-LEGAL` before any sharing** |
 | P8 | Signed release build, SBOM, exact-SHA ORT gate, physical-device journeys & real benchmarks (`OD-17`) | NOT VERIFIED | — | PLANNED (requires physical Android hardware + GitHub CI) |
+| S0 | Owner decisions addendum (`OD-20`–`OD-22`, `S-1`–`S-5`) & `SEMANTIC_SEARCH_V2_PLAN.md` recorded | SANDBOX-PASS | `docs/PHASE_S_0_EVIDENCE.md` | `OD-12`/`OD-15` wording revision remains `PENDING OWNER REVISION` |
+| S1 | File inventory & metadata index (Room v3 `MIGRATION_2_3`, internal+SD enumeration, skip rules, vault exclusion, no-network static test, no ML) | SANDBOX-PASS (Unit & Static Checks) | `docs/PHASE_S_1_EVIDENCE.md` | Sandbox JVM tests only; GitHub CI & real Android storage/SD checks `NOT VERIFIED` |
+| S2 | On-device ML Kit OCR extraction (Latin + Devanagari, `OD-19`) | NOT VERIFIED | — | PLANNED |
+| S3 | On-device embedding provider & model (`S-3`) | NOT VERIFIED | — | PLANNED (**BLOCKED on human S-3 model license verification before shipping**) |
+| S4 | Search UI & honest readiness states (`OD-12` revision required before "semantic search" UI copy) | NOT VERIFIED | — | PLANNED |
+| S5 | Incremental resume, thermal/battery pause, exclusions, crash-injection tests | NOT VERIFIED | — | PLANNED |
+| S6 | Cloud search plugin (`S-4` `CloudIndexProvider` SPI) | NOT VERIFIED | — | Not planned in v1; separate approval required |

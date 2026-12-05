@@ -20,6 +20,13 @@ object DatabaseMigrations {
     "CREATE INDEX IF NOT EXISTS `index_item_tag_cross_ref_tag_id` ON `item_tag_cross_ref` (`tag_id`)",
   )
 
+  val MIGRATION_2_3_STATEMENTS: List<String> = listOf(
+    "CREATE TABLE IF NOT EXISTS `indexed_files` (`canonical_path` TEXT NOT NULL, `volume_id` TEXT NOT NULL, `display_name` TEXT NOT NULL, `mime_type` TEXT NOT NULL, `media_type` TEXT NOT NULL, `size_bytes` INTEGER NOT NULL, `last_modified_epoch_ms` INTEGER NOT NULL, `indexed_at_epoch_ms` INTEGER NOT NULL, PRIMARY KEY(`canonical_path`))",
+    "CREATE INDEX IF NOT EXISTS `index_indexed_files_volume_id` ON `indexed_files` (`volume_id`)",
+    "CREATE INDEX IF NOT EXISTS `index_indexed_files_media_type` ON `indexed_files` (`media_type`)",
+    "CREATE INDEX IF NOT EXISTS `index_indexed_files_last_modified_epoch_ms` ON `indexed_files` (`last_modified_epoch_ms`)",
+  )
+
   val MIGRATION_1_2: Migration = object : Migration(1, 2) {
     override fun migrate(db: SupportSQLiteDatabase) {
       db.execSQL("PRAGMA foreign_keys = ON")
@@ -29,7 +36,17 @@ object DatabaseMigrations {
     }
   }
 
+  val MIGRATION_2_3: Migration = object : Migration(2, 3) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+      db.execSQL("PRAGMA foreign_keys = ON")
+      for (statement in MIGRATION_2_3_STATEMENTS) {
+        db.execSQL(statement)
+      }
+    }
+  }
+
   val ALL: Array<Migration> = arrayOf(
     MIGRATION_1_2,
+    MIGRATION_2_3,
   )
 }

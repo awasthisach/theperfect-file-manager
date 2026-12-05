@@ -159,20 +159,24 @@ class DatabaseMigrationAndForeignKeyTest {
   }
 
   @Test
-  fun exportedSchemas_v1AndV2_existWithExpectedVersions() {
+  fun exportedSchemas_v1V2AndV3_existWithExpectedVersions() {
     val v1 = schemaFile(1).readText()
     val v2 = schemaFile(2).readText()
+    val v3 = schemaFile(3).readText()
     assertTrue("1.json must declare version 1", v1.contains("\"version\": 1"))
     assertTrue("2.json must declare version 2", v2.contains("\"version\": 2"))
-    assertEquals(2, ThePerfectDatabase.SCHEMA_VERSION)
+    assertTrue("3.json must declare version 3", v3.contains("\"version\": 3"))
+    assertEquals(3, ThePerfectDatabase.SCHEMA_VERSION)
     assertTrue("2.json must include tags table", v2.contains("\"tableName\": \"tags\""))
     assertTrue("2.json must include item_tag_cross_ref table", v2.contains("\"tableName\": \"item_tag_cross_ref\""))
+    assertTrue("3.json must include indexed_files table", v3.contains("\"tableName\": \"indexed_files\""))
   }
 
   @Test
-  fun migration1To2_preservesDataAndMatchesExportedV2SchemaExactly() {
-    val migratedFile = tempFolder.newFile("migrated_v1_to_v2.db")
+  fun migration1To2To3_preservesDataAndMatchesExportedV3SchemaExactly() {
+    val migratedFile = tempFolder.newFile("migrated_v1_to_v3.db")
     val freshV2File = tempFolder.newFile("fresh_v2.db")
+    val freshV3File = tempFolder.newFile("fresh_v3.db")
 
     val migratedConn = createDatabaseFromExportedSchema(migratedFile, version = 1)
     try {
@@ -202,20 +206,38 @@ class DatabaseMigrationAndForeignKeyTest {
         """.trimIndent()
       )
 
-      // Execute the exact production MIGRATION_1_2 SQL statements.
+      // Execute exact production MIGRATION_1_2 SQL statements.
       migratedConn.execSQL("PRAGMA foreign_keys = ON")
       for (stmt in DatabaseMigrations.MIGRATION_1_2_STATEMENTS) {
         migratedConn.execSQL(stmt)
       }
 
-      // Verify integrity and foreign-key checks pass after migration.
+      // Compare v1->v2 against KSP-exported 2.json.
+      val freshV2Conn = createDatabaseFromExportedSchema(freshV2File, version = 2)
+      try {
+        assertEquals(
+          "Migrated v1->v2 schema must match KSP-exported 2.json schema exactly",
+          snapshotSchema(freshV2Conn),
+          snapshotSchema(migratedConn),
+        )
+      } finally {
+        freshV2Conn.close()
+      }
+
+      // Execute exact production MIGRATION_2_3 SQL statements.
+      migratedConn.execSQL("PRAGMA foreign_keys = ON")
+      for (stmt in DatabaseMigrations.MIGRATION_2_3_STATEMENTS) {
+        migratedConn.execSQL(stmt)
+      }
+
+      // Verify integrity and foreign-key checks pass after full v1->v2->v3 migration.
       assertEquals("ok", querySingleString(migratedConn, "PRAGMA integrity_check"))
       assertTrue(
         "Expected zero foreign key violations after migration",
         queryForeignKeyViolations(migratedConn).isEmpty(),
       )
 
-      // Verify existing v1 data survived intact with v2 defaults.
+      // Verify existing v1 data survived intact through v3.
       migratedConn.prepare(
         "SELECT id, folder_id, display_name, is_trashed, trashed_at_epoch_ms FROM vault_items WHERE id = 'item-1'"
       ).use { stmt ->
@@ -227,18 +249,32 @@ class DatabaseMigrationAndForeignKeyTest {
         assertTrue("trashed_at_epoch_ms must default to NULL", stmt.isNull(4))
       }
 
-      // Compare live migrated schema against fresh DB created from KSP-exported 2.json.
-      val freshConn = createDatabaseFromExportedSchema(freshV2File, version = 2)
+      // Verify S1 indexed_files table accepts inserts and one-action DELETE cleanly.
+      migratedConn.execSQL(
+        """
+        INSERT INTO indexed_files (
+          canonical_path, volume_id, display_name, mime_type, media_type,
+          size_bytes, last_modified_epoch_ms, indexed_at_epoch_ms
+        ) VALUES (
+          '/storage/primary/DCIM/photo.jpg', 'primary', 'photo.jpg', 'image/jpeg', 'IMAGE',
+          2048, 5000, 6000
+        )
+        """.trimIndent()
+      )
+      assertEquals("1", querySingleString(migratedConn, "SELECT COUNT(*) FROM indexed_files"))
+      migratedConn.execSQL("DELETE FROM indexed_files")
+      assertEquals("0", querySingleString(migratedConn, "SELECT COUNT(*) FROM indexed_files"))
+
+      // Compare live migrated v1->v2->v3 schema against fresh DB created from KSP-exported 3.json.
+      val freshV3Conn = createDatabaseFromExportedSchema(freshV3File, version = 3)
       try {
-        val migratedSnapshot = snapshotSchema(migratedConn)
-        val freshSnapshot = snapshotSchema(freshConn)
         assertEquals(
-          "Migrated v1->v2 schema must match KSP-exported 2.json schema exactly",
-          freshSnapshot,
-          migratedSnapshot,
+          "Migrated v1->v2->v3 schema must match KSP-exported 3.json schema exactly",
+          snapshotSchema(freshV3Conn),
+          snapshotSchema(migratedConn),
         )
       } finally {
-        freshConn.close()
+        freshV3Conn.close()
       }
     } finally {
       migratedConn.close()
