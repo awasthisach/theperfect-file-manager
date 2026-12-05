@@ -32,6 +32,6 @@
 | Vault Keystore KEK / Passphrase wrap | Android Keystore (auth-bound) + app-private metadata (`core-security`) | Hardware TEE/StrongBox where available | Never | Phase 2 (`OD-05`) |
 | Vault file blobs | App-private vault storage (`core-storage`) | AEAD (AES-256-GCM) per file | Only via explicit user export or encrypted backup | Phase 2 / 3 (`OD-04`) |
 | Local backup archives | User-selected SAF destination (`core-backup`) | Authenticated encrypted archive | Only if user saves to external/cloud SAF provider | Phase 4 (`OD-14`: manual only, no scheduled cloud backup) |
-| On-device OCR text (Latin + Devanagari) | Strictly on-device ML Kit (`core-ocr`) | Stored locally inside encrypted DB | Never | Phase 5 (`OD-07`, `OD-12`) |
+| On-device OCR text (Latin + Devanagari) | Strictly on-device ML Kit (`core-ocr`) | Stored locally inside encrypted DB | Never | Phase 5 (`OD-19`, `OD-12`) |
 | Optional Google Drive backups (`drive.appdata` only) | User's hidden app-private Google Drive `appDataFolder` (`googleapis.com`, TLS) + Keystore-encrypted local tokens (`core-drive`) | TLS in transit; encrypted payload | Only when user explicitly connects Google Drive and initiates upload | Phase 6 (`OD-09`, `OD-13`) |
 | Diagnostics / Logcat | Local device only (debug builds); PII/paths/tokens redacted; debug logs off in release | N/A | Never | Phase 7 |

@@ -1,8 +1,8 @@
-# Threat Model (STRIDE) — Trims (Working Name)
+# Threat Model (STRIDE) — The Perfect (`com.theperfectfilemanager`)
 
 ## Scope & Security Posture
 
-Trims is a privacy-focused, offline-first Android file manager with an encrypted local vault, on-device OCR, local full-text search, local backup/restore, and optional least-privilege Google Drive backup/sync.
+The Perfect (previously Phase 0 working name "Trims") is a privacy-focused, offline-first Android file manager with an encrypted local vault, on-device OCR, local search, local backup/restore, and optional least-privilege Google Drive backup.
 
 ### Trust Boundaries
 1. **TB-1: Untrusted External Storage / SAF / Incoming Files** → App-private sandbox (`core-storage`, `core-ocr`).
@@ -11,7 +11,7 @@ Trims is a privacy-focused, offline-first Android file manager with an encrypted
 4. **TB-4: Device Local Storage** → Google OAuth & Google Drive API over TLS (`core-drive`, only when user explicitly opts in).
 5. **TB-5: App Sandbox** → Android OS Services (Auto Backup, Logcat, Recents screenshots, Clipboard, Intent sharing).
 
-> Note: Whether **live process compromise / rooted device memory extraction** is in scope is an open owner decision (`OD-07` in `docs/OWNER_DECISIONS.md`). Auth-bound Keystore keys are required if it is in scope.
+> Note: Whether **live process compromise / rooted device memory extraction** is in scope is tracked under `OD-05` in `docs/OWNER_DECISIONS.md` (delegated default: in scope, requiring auth-bound Keystore keys — **PENDING WRITTEN OWNER CONFIRMATION before Phase 2**).
 
 ---
 
@@ -21,11 +21,11 @@ Trims is a privacy-focused, offline-first Android file manager with an encrypted
 
 | Threat Category | Specific Threat | Planned Mitigation & Verification Control |
 |---|---|---|
-| **Spoofing** | Unauthorized person with unlocked phone accesses vault using weak 4–6 digit PIN brute force. | Reject sole 4–6 digit PIN as cryptographic gate; require BiometricPrompt/DeviceCredential or strong passphrase + KDF (Argon2id/PBKDF2 per `OD-07`) with persisted exponential lockout. Unit test must fail if lockout is removed. |
+| **Spoofing** | Unauthorized person with unlocked phone accesses vault using weak 4–6 digit PIN brute force. | Reject sole 4–6 digit PIN as cryptographic gate; require BiometricPrompt/DeviceCredential or strong passphrase + KDF (Argon2id/PBKDF2 per `OD-05`) with persisted exponential lockout. Unit test must fail if lockout is removed. |
 | **Tampering** | Attacker modifies encrypted vault blobs or DB pages on disk to corrupt or alter content. | Authenticated encryption (AEAD AES-256-GCM for file blobs; SQLCipher HMAC page verification for DB). Tampered ciphertext must fail decryption with zero partial output. |
 | **Repudiation** | Ambiguous audit state after failed unlock attempts or vault lock events. | Local-only structured security event counters (failed attempts, lockout timestamps) without PII; no unverified security claims in UI. |
 | **Information Disclosure** | Vault DB or files leaked via Android Auto Backup, Recents thumbnail, Logcat, or plaintext fallback DB. | `android:allowBackup="false"` + strict exclude rules (verified in Phase 0 test); `FLAG_SECURE` on vault screens; zero legacy plaintext DB fallback; never log file names, paths, keys, or tokens. |
-| **Denial of Service** | Lockout loop or Keystore key invalidation permanently bricks app without clear recovery UX. | Handle `KeyPermanentlyInvalidatedException` explicitly with honest user-facing recovery/restore guidance; bounded lockout timing per `OD-07`. |
+| **Denial of Service** | Lockout loop or Keystore key invalidation permanently bricks app without clear recovery UX. | Handle `KeyPermanentlyInvalidatedException` explicitly with honest user-facing recovery/restore guidance; bounded lockout timing per `OD-05`. |
 | **Elevation of Privilege** | Bypassing vault lock state via deep link, activity recreation, or direct component export. | Single exported launcher activity only; all secondary routes check vault lock state inside repository/domain layer, not only UI navigation. |
 
 ---
@@ -65,7 +65,7 @@ Trims is a privacy-focused, offline-first Android file manager with an encrypted
 | **Repudiation** | Cancelled OCR job silently overwrites DB or keeps running after user cancels. | Durable per-job queue with unique `jobId` cancellation tokens (no global boolean cancel flag); check cancellation before writing OCR results. |
 | **Information Disclosure** | OCR sends vault documents to cloud servers without consent, or writes temp bitmaps to external cache. | Strictly on-device OCR only; decode in memory or app-private encrypted/ephemeral cache cleaned immediately; never transmit document bytes off-device. |
 | **Denial of Service** | Large batch of multi-page PDFs blocks UI thread or causes OOM/ANR. | Background worker queue with bounded concurrency (1–2 jobs), per-page memory cap, and durable resume across process death. |
-| **Elevation of Privilege** | OCR worker reads vault files while vault is locked. | OCR worker must respect vault lock policy (only runs while authorized or with explicit policy per `OD-07`). |
+| **Elevation of Privilege** | OCR worker reads vault files while vault is locked. | OCR worker must respect vault lock policy (only runs while authorized or with explicit policy per `OD-05` / `OD-19`). |
 
 ---
 
@@ -86,12 +86,12 @@ Trims is a privacy-focused, offline-first Android file manager with an encrypted
 
 | Threat Category | Specific Threat | Planned Mitigation & Verification Control |
 |---|---|---|
-| **Spoofing** | Phishing/misleading UI implies full Drive browsing under `drive.file`, or treats local disconnect as server-side revocation. | Match UI capabilities strictly to approved OAuth scope (`OD-05`); separate "Disconnect locally" from "Revoke Google access" (calls Google OAuth revoke endpoint + clears local tokens). |
+| **Spoofing** | Phishing/misleading UI implies full Drive browsing under `drive.file`, or treats local disconnect as server-side revocation. | Match UI capabilities strictly to approved OAuth scope (`OD-09`); separate "Disconnect locally" from "Revoke Google access" (calls Google OAuth revoke endpoint + clears local tokens). |
 | **Tampering** | Partial/interrupted Drive download overwrites a valid local file. | Download to isolated `.part` staging file → verify checksum/size → atomic rename only on completion. |
 | **Repudiation** | Failed resumable upload leaves user thinking cloud backup completed. | Track resumable session URI, verify final HTTP 200/201 + server file ID + MD5/size check before marking uploaded. |
 | **Information Disclosure** | OAuth access/refresh tokens stored in plaintext SharedPreferences or logged by OkHttp interceptor; unencrypted vault files uploaded. | Store tokens encrypted via Keystore-backed storage; disable HTTP body/header token logging in release; only upload encrypted backup artifacts (never raw plaintext vault files unless user explicitly exports). |
 | **Denial of Service** | Infinite retry loop on 401/403/429 drains battery and hits API quota. | Bounded exponential backoff with jitter; single refresh attempt on 401 before transitioning to `ReauthRequired` state. |
-| **Elevation of Privilege** | Over-broad OAuth scope (`drive` full access) exposes unrelated user files. | Least-privilege scope (`drive.appdata` or `drive.file` per `OD-05`); no broad `drive` scope without explicit owner approval and Google verification plan. |
+| **Elevation of Privilege** | Over-broad OAuth scope (`drive` full access) exposes unrelated user files. | Least-privilege scope (`drive.appdata` provisional default or `drive.file` per `OD-09`, pending written owner confirmation); no broad `drive` scope without explicit owner approval and Google verification plan. |
 
 ---
 

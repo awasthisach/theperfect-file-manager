@@ -1,7 +1,7 @@
 # Vault Recovery Policy (OD-05) — The Perfect
 
-> Scope: Policy documentation required by `OD-05` prior to Phase 2 (`core-security`, `feature-vault`) implementation.
-> Status: **POLICY DOCUMENTED — IMPLEMENTATION PLANNED IN PHASE 2.**
+> Scope: Policy documentation for `OD-05` prior to Phase 2 (`core-security`, `feature-vault`) implementation.
+> Status: **DELEGATED DEFAULT DOCUMENTED — PENDING WRITTEN OWNER CONFIRMATION (PHASE 2 BLOCKER).**
 
 ---
 
