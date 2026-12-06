@@ -35,7 +35,7 @@ class RoomFileInventoryStore(
     volumeId = volumeId,
     displayName = displayName,
     mimeType = mimeType,
-    mediaType = IndexableMediaType.valueOf(mediaType),
+    mediaType = parseMediaTypeOrDefault(mediaType),
     sizeBytes = sizeBytes,
     lastModifiedEpochMs = lastModifiedEpochMs,
     indexedAtEpochMs = indexedAtEpochMs,
@@ -51,4 +51,16 @@ class RoomFileInventoryStore(
     lastModifiedEpochMs = lastModifiedEpochMs,
     indexedAtEpochMs = indexedAtEpochMs,
   )
+
+  internal companion object {
+    /**
+     * Fallback used when a stored `media_type` value is unknown or corrupted.
+     * [IndexableMediaType.DOCUMENT] avoids attempting raw image decoding or plain-text reading
+     * on an unrecognized media type.
+     */
+    val DEFAULT_MEDIA_TYPE: IndexableMediaType = IndexableMediaType.DOCUMENT
+
+    fun parseMediaTypeOrDefault(raw: String): IndexableMediaType =
+      IndexableMediaType.entries.firstOrNull { it.name == raw } ?: DEFAULT_MEDIA_TYPE
+  }
 }

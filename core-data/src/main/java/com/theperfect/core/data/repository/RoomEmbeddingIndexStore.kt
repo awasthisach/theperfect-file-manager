@@ -53,7 +53,7 @@ class RoomEmbeddingIndexStore(
   private fun EmbeddingVectorEntity.toDomain(): EmbeddingVectorRecord = EmbeddingVectorRecord(
     canonicalPath = canonicalPath,
     chunkIndex = chunkIndex,
-    modality = EmbeddingModality.valueOf(modality),
+    modality = parseModalityOrDefault(modality),
     modelId = modelId,
     vector = FloatVectorBlobCodec.decode(vectorBlob, vectorDimension),
     sourceSizeBytes = sourceSizeBytes,
@@ -72,4 +72,15 @@ class RoomEmbeddingIndexStore(
     sourceLastModifiedEpochMs = sourceLastModifiedEpochMs,
     updatedAtEpochMs = updatedAtEpochMs,
   )
+
+  internal companion object {
+    /**
+     * Fallback used when a stored `modality` value is unknown or corrupted.
+     * [EmbeddingModality.TEXT] avoids misclassifying an unrecognized vector as an image embedding.
+     */
+    val DEFAULT_MODALITY: EmbeddingModality = EmbeddingModality.TEXT
+
+    fun parseModalityOrDefault(raw: String): EmbeddingModality =
+      EmbeddingModality.entries.firstOrNull { it.name == raw } ?: DEFAULT_MODALITY
+  }
 }

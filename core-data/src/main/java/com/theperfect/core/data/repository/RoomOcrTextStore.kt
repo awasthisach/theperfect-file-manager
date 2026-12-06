@@ -38,16 +38,9 @@ class RoomOcrTextStore(
     canonicalPath = canonicalPath,
     sourceSizeBytes = sourceSizeBytes,
     sourceLastModifiedEpochMs = sourceLastModifiedEpochMs,
-    status = OcrReadinessState.valueOf(readinessStatus),
+    status = parseReadinessStateOrDefault(readinessStatus),
     extractedText = extractedText,
-    detectedScripts = if (detectedScripts.isBlank()) {
-      emptySet()
-    } else {
-      detectedScripts
-        .split(",")
-        .mapNotNull { token -> token.trim().takeIf { it.isNotEmpty() }?.let(OcrScript::valueOf) }
-        .toSet()
-    },
+    detectedScripts = parseDetectedScripts(detectedScripts),
     pagesProcessed = pagesProcessed,
     pagesTotal = pagesTotal,
     errorCode = errorCode,
@@ -66,4 +59,34 @@ class RoomOcrTextStore(
     errorCode = errorCode,
     updatedAtEpochMs = updatedAtEpochMs,
   )
+
+  internal companion object {
+    /**
+     * Fallback used when a stored `readiness_status` value is unknown or corrupted.
+     * [OcrReadinessState.NOT_SUPPORTED] is never treated as ready and avoids retry loops.
+     */
+    val DEFAULT_READINESS_STATE: OcrReadinessState = OcrReadinessState.NOT_SUPPORTED
+
+    fun parseReadinessStateOrDefault(raw: String): OcrReadinessState =
+      OcrReadinessState.entries.firstOrNull { it.name == raw } ?: DEFAULT_READINESS_STATE
+
+    /**
+     * Parses comma-separated [OcrScript] names while safely ignoring unknown or corrupted tokens,
+     * yielding an empty set when no recognized script tokens are present.
+     */
+    fun parseDetectedScripts(rawCsv: String): Set<OcrScript> {
+      if (rawCsv.isBlank()) return emptySet()
+      return rawCsv
+        .split(",")
+        .mapNotNull { token ->
+          val normalized = token.trim()
+          if (normalized.isEmpty()) {
+            null
+          } else {
+            OcrScript.entries.firstOrNull { it.name == normalized }
+          }
+        }
+        .toSet()
+    }
+  }
 }

@@ -49,8 +49,8 @@ class RoomIndexControlStore(
   }
 
   private fun IndexCheckpointEntity.toDomain(): IndexCheckpointRecord = IndexCheckpointRecord(
-    status = IndexRunStatus.valueOf(status),
-    pauseReason = IndexPauseReason.valueOf(pauseReason),
+    status = parseRunStatusOrDefault(status),
+    pauseReason = parsePauseReasonOrDefault(pauseReason),
     lastProcessedCanonicalPath = lastProcessedCanonicalPath,
     processedFilesCount = processedFilesCount,
     totalFilesCount = totalFilesCount,
@@ -75,4 +75,24 @@ class RoomIndexControlStore(
     canonicalPath = canonicalPath,
     addedAtEpochMs = addedAtEpochMs,
   )
+
+  internal companion object {
+    /**
+     * Fallback used when a stored checkpoint `status` value is unknown or corrupted.
+     * [IndexRunStatus.IDLE] represents a safe not-running state without falsely claiming completion.
+     */
+    val DEFAULT_RUN_STATUS: IndexRunStatus = IndexRunStatus.IDLE
+
+    /**
+     * Fallback used when a stored checkpoint `pause_reason` value is unknown or corrupted.
+     * [IndexPauseReason.NONE] avoids fabricating a false thermal, battery, or user pause warning.
+     */
+    val DEFAULT_PAUSE_REASON: IndexPauseReason = IndexPauseReason.NONE
+
+    fun parseRunStatusOrDefault(raw: String): IndexRunStatus =
+      IndexRunStatus.entries.firstOrNull { it.name == raw } ?: DEFAULT_RUN_STATUS
+
+    fun parsePauseReasonOrDefault(raw: String): IndexPauseReason =
+      IndexPauseReason.entries.firstOrNull { it.name == raw } ?: DEFAULT_PAUSE_REASON
+  }
 }
