@@ -103,7 +103,7 @@ class VaultKeyManagerAndPolicyTest {
 
     // 1. Unlock via authenticated Keystore cipher returns identical derived DB key.
     val unlockCipher = manager.prepareKeystoreUnlockCipher()
-    val ksResult = manager.unlockWithAuthenticatedKeystoreCipher(unlockCipher, nowEpochMs = 10_000L)
+    val ksResult = manager.unlockWithAuthenticatedKeystoreCipher(unlockCipher, nowElapsedMs = 10_000L)
     assertEquals(VaultUnlockOutcome.Success(VaultAuthMethod.KEYSTORE_AUTH_BOUND), ksResult.outcome)
     assertArrayEquals(expectedDbKey, ksResult.keyHandle!!.copyDatabaseKeyBytes())
     ksResult.keyHandle!!.close()
@@ -142,7 +142,7 @@ class VaultKeyManagerAndPolicyTest {
     recovered.keyHandle!!.close()
 
     val postRecoveryCipher = manager.prepareKeystoreUnlockCipher()
-    val postRecovery = manager.unlockWithAuthenticatedKeystoreCipher(postRecoveryCipher, nowEpochMs = now + 40_000L)
+    val postRecovery = manager.unlockWithAuthenticatedKeystoreCipher(postRecoveryCipher, nowElapsedMs = now + 40_000L)
     assertEquals(VaultUnlockOutcome.Success(VaultAuthMethod.KEYSTORE_AUTH_BOUND), postRecovery.outcome)
     assertArrayEquals(expectedDbKey, postRecovery.keyHandle!!.copyDatabaseKeyBytes())
     postRecovery.keyHandle!!.close()

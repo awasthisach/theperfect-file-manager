@@ -1,13 +1,15 @@
 package com.theperfect.core.security
 
+import android.os.SystemClock
 import com.theperfect.core.model.security.VaultLockoutStatus
 import java.io.File
 import java.util.Properties
 
 data class PersistedLockoutRecord(
   val failedAttempts: Int = 0,
-  val lockedUntilEpochMs: Long? = null,
-  val lastFailureEpochMs: Long? = null,
+  val lockStartElapsedMs: Long? = null,
+  val lockDurationMs: Long = 0L,
+  val legacyLockedUntilEpochMs: Long? = null,
 )
 
 interface LockoutStateStore {
@@ -18,6 +20,8 @@ interface LockoutStateStore {
 
 /**
  * Atomic file-backed lockout state store so killing or restarting the app cannot reset failed attempts.
+ * Persists monotonic lockout fields (`lock_start_elapsed_ms`, `lock_duration_ms`) and supports
+ * one-time read migration from legacy wall-clock `locked_until_epoch_ms` files.
  */
 class FileLockoutStateStore(
   private val stateFile: File,
@@ -29,12 +33,23 @@ class FileLockoutStateStore(
     val props = Properties()
     stateFile.inputStream().use { props.load(it) }
     val failed = props.getProperty(KEY_FAILED_ATTEMPTS)?.toIntOrNull()?.coerceAtLeast(0) ?: 0
-    val lockedUntil = props.getProperty(KEY_LOCKED_UNTIL)?.toLongOrNull()
-    val lastFailure = props.getProperty(KEY_LAST_FAILURE)?.toLongOrNull()
+    val hasNewKeys = props.containsKey(KEY_LOCK_START_ELAPSED) || props.containsKey(KEY_LOCK_DURATION)
+    if (hasNewKeys) {
+      val lockStart = props.getProperty(KEY_LOCK_START_ELAPSED)?.toLongOrNull()
+      val lockDuration = props.getProperty(KEY_LOCK_DURATION)?.toLongOrNull()?.coerceAtLeast(0L) ?: 0L
+      return PersistedLockoutRecord(
+        failedAttempts = failed,
+        lockStartElapsedMs = lockStart,
+        lockDurationMs = lockDuration,
+        legacyLockedUntilEpochMs = null,
+      )
+    }
+    val legacyLockedUntil = props.getProperty(KEY_LEGACY_LOCKED_UNTIL)?.toLongOrNull()
     return PersistedLockoutRecord(
       failedAttempts = failed,
-      lockedUntilEpochMs = lockedUntil,
-      lastFailureEpochMs = lastFailure,
+      lockStartElapsedMs = null,
+      lockDurationMs = 0L,
+      legacyLockedUntilEpochMs = legacyLockedUntil,
     )
   }
 
@@ -42,18 +57,17 @@ class FileLockoutStateStore(
   override fun write(record: PersistedLockoutRecord) {
     val parent = stateFile.parentFile ?: error("Lockout state file must have a parent directory.")
     parent.mkdirs()
+    val durationMs = record.lockDurationMs.coerceAtLeast(0L)
     val props = Properties().apply {
       setProperty(KEY_FAILED_ATTEMPTS, record.failedAttempts.toString())
-      if (record.lockedUntilEpochMs != null) {
-        setProperty(KEY_LOCKED_UNTIL, record.lockedUntilEpochMs.toString())
-      }
-      if (record.lastFailureEpochMs != null) {
-        setProperty(KEY_LAST_FAILURE, record.lastFailureEpochMs.toString())
+      setProperty(KEY_LOCK_DURATION, durationMs.toString())
+      if (record.lockStartElapsedMs != null && durationMs > 0L) {
+        setProperty(KEY_LOCK_START_ELAPSED, record.lockStartElapsedMs.toString())
       }
     }
     val tmp = File(parent, ".${stateFile.name}.tmp")
     try {
-      tmp.outputStream().use { props.store(it, "vault-lockout-v1") }
+      tmp.outputStream().use { props.store(it, "vault-lockout-v2") }
       moveFileAtomicallyWithFallback(tmp, stateFile)
     } catch (e: Exception) {
       tmp.delete()
@@ -63,65 +77,80 @@ class FileLockoutStateStore(
 
   companion object {
     private const val KEY_FAILED_ATTEMPTS = "failed_attempts"
-    private const val KEY_LOCKED_UNTIL = "locked_until_epoch_ms"
-    private const val KEY_LAST_FAILURE = "last_failure_epoch_ms"
+    private const val KEY_LOCK_START_ELAPSED = "lock_start_elapsed_ms"
+    private const val KEY_LOCK_DURATION = "lock_duration_ms"
+    private const val KEY_LEGACY_LOCKED_UNTIL = "locked_until_epoch_ms"
   }
 }
 
 /**
  * Persisted exponential backoff lockout controller (docs/VAULT_RECOVERY_POLICY.md):
+ * - Uses monotonic elapsed-realtime clock ([monotonicClock]) so wall-clock jumps never bypass lockouts.
  * - Cooldown begins at 5 consecutive failures and escalates up to a 30-minute bounded cap.
  * - Survives app restart via [LockoutStateStore].
- * - Resists backward clock rollback (uses effectiveNow >= lastFailureEpochMs).
+ * - Reboot detection: if `now < lockStartElapsedMs`, conservatively re-applies the full
+ *   `lockDurationMs` from `now`.
  * - Auto-wipe on failed attempts is DISABLED (`autoWipeEnabled = false`).
  */
 class PersistedVaultLockoutController(
   private val store: LockoutStateStore,
+  private val monotonicClock: () -> Long = { SystemClock.elapsedRealtime() },
+  private val legacyMigrationWallClock: () -> Long = { System.currentTimeMillis() },
 ) {
 
+  internal fun nowElapsedMs(): Long = monotonicClock()
+
   @Synchronized
-  fun currentStatus(nowEpochMs: Long): VaultLockoutStatus {
-    val record = store.read()
-    val lockedUntil = record.lockedUntilEpochMs
-    val effectiveNow = if (record.lastFailureEpochMs != null && nowEpochMs < record.lastFailureEpochMs) {
-      // Clock rolled backwards: do not shorten an active lockout window.
-      record.lastFailureEpochMs
-    } else {
-      nowEpochMs
+  fun currentStatus(nowElapsedMs: Long = monotonicClock()): VaultLockoutStatus {
+    val record = readAndMigrateIfNeeded(nowElapsedMs)
+    val startElapsed = record.lockStartElapsedMs
+    val durationMs = record.lockDurationMs.coerceAtLeast(0L)
+    if (startElapsed == null || durationMs <= 0L) {
+      return VaultLockoutStatus(
+        failedAttempts = record.failedAttempts,
+        lockedUntilEpochMs = null,
+        remainingLockoutMs = 0L,
+        autoWipeEnabled = false,
+      )
     }
-    val remaining = if (lockedUntil != null && lockedUntil > effectiveNow) {
-      lockedUntil - effectiveNow
+
+    val remaining = if (nowElapsedMs < startElapsed) {
+      // Reboot detected (monotonic clock reset below lockStartElapsedMs):
+      // conservatively apply full lockDurationMs starting from nowElapsedMs.
+      store.write(
+        PersistedLockoutRecord(
+          failedAttempts = record.failedAttempts,
+          lockStartElapsedMs = nowElapsedMs,
+          lockDurationMs = durationMs,
+        ),
+      )
+      durationMs
     } else {
-      0L
+      (durationMs - (nowElapsedMs - startElapsed)).coerceAtLeast(0L)
     }
+
     return VaultLockoutStatus(
       failedAttempts = record.failedAttempts,
-      lockedUntilEpochMs = if (remaining > 0L) lockedUntil else null,
+      lockedUntilEpochMs = null,
       remainingLockoutMs = remaining,
       autoWipeEnabled = false,
     )
   }
 
   @Synchronized
-  fun recordFailedAttempt(nowEpochMs: Long): VaultLockoutStatus {
-    val current = store.read()
-    val effectiveNow = if (current.lastFailureEpochMs != null && nowEpochMs < current.lastFailureEpochMs) {
-      current.lastFailureEpochMs
-    } else {
-      nowEpochMs
-    }
+  fun recordFailedAttempt(nowElapsedMs: Long = monotonicClock()): VaultLockoutStatus {
+    val current = readAndMigrateIfNeeded(nowElapsedMs)
     val nextAttempts = current.failedAttempts + 1
     val cooldownMs = computeCooldownMs(nextAttempts)
-    val lockedUntil = if (cooldownMs > 0L) effectiveNow + cooldownMs else null
     val updated = PersistedLockoutRecord(
       failedAttempts = nextAttempts,
-      lockedUntilEpochMs = lockedUntil,
-      lastFailureEpochMs = effectiveNow,
+      lockStartElapsedMs = if (cooldownMs > 0L) nowElapsedMs else null,
+      lockDurationMs = cooldownMs,
     )
     store.write(updated)
     return VaultLockoutStatus(
       failedAttempts = nextAttempts,
-      lockedUntilEpochMs = lockedUntil,
+      lockedUntilEpochMs = null,
       remainingLockoutMs = cooldownMs,
       autoWipeEnabled = false,
     )
@@ -129,7 +158,34 @@ class PersistedVaultLockoutController(
 
   @Synchronized
   fun recordSuccessfulUnlock() {
-    store.write(PersistedLockoutRecord(failedAttempts = 0, lockedUntilEpochMs = null, lastFailureEpochMs = null))
+    store.write(
+      PersistedLockoutRecord(
+        failedAttempts = 0,
+        lockStartElapsedMs = null,
+        lockDurationMs = 0L,
+      ),
+    )
+  }
+
+  private fun readAndMigrateIfNeeded(nowElapsedMs: Long): PersistedLockoutRecord {
+    val record = store.read()
+    val legacyLockedUntil = record.legacyLockedUntilEpochMs ?: return record
+    val remainingMs = (legacyLockedUntil - legacyMigrationWallClock()).coerceAtLeast(0L)
+    val migrated = if (remainingMs > 0L) {
+      PersistedLockoutRecord(
+        failedAttempts = record.failedAttempts,
+        lockStartElapsedMs = nowElapsedMs,
+        lockDurationMs = remainingMs,
+      )
+    } else {
+      PersistedLockoutRecord(
+        failedAttempts = record.failedAttempts,
+        lockStartElapsedMs = null,
+        lockDurationMs = 0L,
+      )
+    }
+    store.write(migrated)
+    return migrated
   }
 
   companion object {

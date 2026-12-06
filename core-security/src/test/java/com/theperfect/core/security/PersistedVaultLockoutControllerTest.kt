@@ -1,8 +1,10 @@
 package com.theperfect.core.security
 
 import java.io.File
+import java.util.Properties
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -42,7 +44,7 @@ class PersistedVaultLockoutControllerTest {
     assertTrue("Lockout must survive app restart", afterRestart.isLockedOut)
     assertEquals(20_000L, afterRestart.remainingLockoutMs)
 
-    // Clock rollback defense: moving clock backward must NOT shorten or clear lockout.
+    // Clock rollback / reboot defense: monotonic clock moving backward must NOT shorten or clear lockout.
     val afterRollback = restartedController.currentStatus(now - 500_000L)
     assertTrue("Backward clock manipulation must not bypass lockout", afterRollback.isLockedOut)
     assertEquals(30_000L, afterRollback.remainingLockoutMs)
@@ -68,5 +70,142 @@ class PersistedVaultLockoutControllerTest {
     val reset = PersistedVaultLockoutController(FileLockoutStateStore(stateFile)).currentStatus(now)
     assertEquals(0, reset.failedAttempts)
     assertFalse(reset.isLockedOut)
+  }
+
+  @Test
+  fun forwardWallClockJump_doesNotEndLockout_untilMonotonicClockPassesDuration() {
+    val stateFile = File(tempFolder.newFolder("lockout_wall_jump"), "lockout_state.properties")
+    var monotonicNow = 10_000L
+    var wallNow = 1_700_000_000_000L
+    val controller = PersistedVaultLockoutController(
+      store = FileLockoutStateStore(stateFile),
+      monotonicClock = { monotonicNow },
+      legacyMigrationWallClock = { wallNow },
+    )
+
+    repeat(5) { controller.recordFailedAttempt() }
+    val initial = controller.currentStatus()
+    assertTrue(initial.isLockedOut)
+    assertEquals(30_000L, initial.remainingLockoutMs)
+
+    // Jump wall clock forward by 1 day, while monotonic clock advances by only 5 seconds.
+    wallNow += 24L * 60L * 60L * 1000L
+    monotonicNow += 5_000L
+
+    val afterWallJump = controller.currentStatus()
+    assertTrue("Forward wall-clock jump must not end lockout", afterWallJump.isLockedOut)
+    assertEquals(25_000L, afterWallJump.remainingLockoutMs)
+
+    // Lockout ends once monotonic clock passes the full 30s duration.
+    monotonicNow += 25_000L
+    val expired = controller.currentStatus()
+    assertFalse("Lockout must end when monotonic clock reaches duration", expired.isLockedOut)
+    assertEquals(0L, expired.remainingLockoutMs)
+  }
+
+  @Test
+  fun rebootDetected_whenMonotonicClockResetsToSmallValue_reappliesFullDuration() {
+    val stateFile = File(tempFolder.newFolder("lockout_reboot"), "lockout_state.properties")
+    var monotonicNow = 1_000_000L
+    val controllerBeforeReboot = PersistedVaultLockoutController(
+      store = FileLockoutStateStore(stateFile),
+      monotonicClock = { monotonicNow },
+    )
+
+    repeat(5) { controllerBeforeReboot.recordFailedAttempt() }
+    monotonicNow += 10_000L
+    assertEquals(20_000L, controllerBeforeReboot.currentStatus().remainingLockoutMs)
+
+    // Simulate device reboot: monotonic clock resets to a small value (< lockStartElapsedMs).
+    monotonicNow = 2_000L
+    val controllerAfterReboot = PersistedVaultLockoutController(
+      store = FileLockoutStateStore(stateFile),
+      monotonicClock = { monotonicNow },
+    )
+    val statusAtReboot = controllerAfterReboot.currentStatus()
+    assertTrue("Reboot must conservatively re-apply full lockout duration", statusAtReboot.isLockedOut)
+    assertEquals(30_000L, statusAtReboot.remainingLockoutMs)
+
+    // 10s after reboot: 20s remaining.
+    monotonicNow += 10_000L
+    assertEquals(20_000L, controllerAfterReboot.currentStatus().remainingLockoutMs)
+
+    // Full 30s after reboot: lockout expires cleanly.
+    monotonicNow += 20_000L
+    val expiredAfterReboot = controllerAfterReboot.currentStatus()
+    assertFalse(expiredAfterReboot.isLockedOut)
+    assertEquals(0L, expiredAfterReboot.remainingLockoutMs)
+  }
+
+  @Test
+  fun migrationFromLegacyLockedUntilEpochMs_convertsToMonotonicKeysAndResistsWallClockJumps() {
+    val stateFile = File(tempFolder.newFolder("lockout_migration"), "lockout_state.properties")
+    val legacyWallNow = 1_700_000_010_000L
+    val legacyLockedUntil = 1_700_000_030_000L // 20s remaining at migration time
+    stateFile.writeText(
+      """
+      failed_attempts=5
+      locked_until_epoch_ms=$legacyLockedUntil
+      last_failure_epoch_ms=1700000000000
+      """.trimIndent(),
+    )
+
+    var monotonicNow = 50_000L
+    var wallNow = legacyWallNow
+    val controller = PersistedVaultLockoutController(
+      store = FileLockoutStateStore(stateFile),
+      monotonicClock = { monotonicNow },
+      legacyMigrationWallClock = { wallNow },
+    )
+
+    val migratedStatus = controller.currentStatus()
+    assertEquals(5, migratedStatus.failedAttempts)
+    assertTrue(migratedStatus.isLockedOut)
+    assertEquals(20_000L, migratedStatus.remainingLockoutMs)
+
+    // Verify file on disk now holds new monotonic keys and no legacy locked_until_epoch_ms key.
+    val storedProps = Properties().apply { stateFile.inputStream().use { load(it) } }
+    assertEquals("5", storedProps.getProperty("failed_attempts"))
+    assertEquals("50000", storedProps.getProperty("lock_start_elapsed_ms"))
+    assertEquals("20000", storedProps.getProperty("lock_duration_ms"))
+    assertNull(storedProps.getProperty("locked_until_epoch_ms"))
+
+    // Subsequent wall-clock jump +1 day must not bypass migrated monotonic lockout.
+    wallNow += 24L * 60L * 60L * 1000L
+    monotonicNow += 10_000L
+    val afterJump = controller.currentStatus()
+    assertTrue(afterJump.isLockedOut)
+    assertEquals(10_000L, afterJump.remainingLockoutMs)
+
+    monotonicNow += 10_000L
+    assertFalse(controller.currentStatus().isLockedOut)
+  }
+
+  @Test
+  fun migrationFromExpiredLegacyLockedUntilEpochMs_clearsLockoutAndWritesNewKeys() {
+    val stateFile = File(tempFolder.newFolder("lockout_migration_expired"), "lockout_state.properties")
+    stateFile.writeText(
+      """
+      failed_attempts=5
+      locked_until_epoch_ms=1700000000000
+      last_failure_epoch_ms=1699999970000
+      """.trimIndent(),
+    )
+
+    val controller = PersistedVaultLockoutController(
+      store = FileLockoutStateStore(stateFile),
+      monotonicClock = { 5_000L },
+      legacyMigrationWallClock = { 1_700_000_060_000L },
+    )
+
+    val status = controller.currentStatus()
+    assertEquals(5, status.failedAttempts)
+    assertFalse(status.isLockedOut)
+    assertEquals(0L, status.remainingLockoutMs)
+
+    val storedProps = Properties().apply { stateFile.inputStream().use { load(it) } }
+    assertEquals("5", storedProps.getProperty("failed_attempts"))
+    assertEquals("0", storedProps.getProperty("lock_duration_ms"))
+    assertNull(storedProps.getProperty("locked_until_epoch_ms"))
   }
 }

@@ -207,8 +207,8 @@ class VaultKeyManager(
 
   fun isInitialized(): Boolean = envelopeStore.read()?.isInitialized == true
 
-  fun currentLockoutStatus(nowEpochMs: Long): VaultLockoutStatus =
-    lockoutController.currentStatus(nowEpochMs)
+  fun currentLockoutStatus(nowElapsedMs: Long = lockoutController.nowElapsedMs()): VaultLockoutStatus =
+    lockoutController.currentStatus(nowElapsedMs)
 
   /**
    * Generates a new auth-bound Keystore KEK and returns an encrypt Cipher to pass into
@@ -280,17 +280,17 @@ class VaultKeyManager(
 
   fun unlockWithAuthenticatedKeystoreCipher(
     authenticatedDecryptCipher: Cipher,
-    nowEpochMs: Long,
+    nowElapsedMs: Long = lockoutController.nowElapsedMs(),
   ): VaultUnlockResult {
     val envelopes = envelopeStore.read()
       ?: return VaultUnlockResult(VaultUnlockOutcome.VaultNotInitialized)
-    val lockout = lockoutController.currentStatus(nowEpochMs)
+    val lockout = lockoutController.currentStatus(nowElapsedMs)
     if (lockout.isLockedOut) {
       return VaultUnlockResult(VaultUnlockOutcome.LockedOut(lockout))
     }
     val ksWrap = envelopes.keystoreWrappedDek
       ?: return VaultUnlockResult(
-        VaultUnlockOutcome.InvalidCredentials(lockoutController.recordFailedAttempt(nowEpochMs)),
+        VaultUnlockOutcome.InvalidCredentials(lockoutController.recordFailedAttempt(nowElapsedMs)),
       )
 
     return try {
@@ -311,7 +311,7 @@ class VaultKeyManager(
         ),
       )
     } catch (_: Exception) {
-      val updated = lockoutController.recordFailedAttempt(nowEpochMs)
+      val updated = lockoutController.recordFailedAttempt(nowElapsedMs)
       val outcome = if (updated.isLockedOut) {
         VaultUnlockOutcome.LockedOut(updated)
       } else {
@@ -323,14 +323,14 @@ class VaultKeyManager(
 
   fun unlockWithPassphrase(
     passphrase: CharArray,
-    nowEpochMs: Long,
+    nowElapsedMs: Long = lockoutController.nowElapsedMs(),
   ): VaultUnlockResult {
     val envelopes = envelopeStore.read()
     if (envelopes == null) {
       Arrays.fill(passphrase, '\u0000')
       return VaultUnlockResult(VaultUnlockOutcome.VaultNotInitialized)
     }
-    val lockout = lockoutController.currentStatus(nowEpochMs)
+    val lockout = lockoutController.currentStatus(nowElapsedMs)
     if (lockout.isLockedOut) {
       Arrays.fill(passphrase, '\u0000')
       return VaultUnlockResult(VaultUnlockOutcome.LockedOut(lockout))
@@ -338,7 +338,7 @@ class VaultKeyManager(
     val pwWrap = envelopes.passphraseWrappedDek
     if (pwWrap == null) {
       Arrays.fill(passphrase, '\u0000')
-      val updated = lockoutController.recordFailedAttempt(nowEpochMs)
+      val updated = lockoutController.recordFailedAttempt(nowElapsedMs)
       return VaultUnlockResult(
         if (updated.isLockedOut) VaultUnlockOutcome.LockedOut(updated) else VaultUnlockOutcome.InvalidCredentials(updated),
       )
@@ -356,7 +356,7 @@ class VaultKeyManager(
         Arrays.fill(masterDek, 0.toByte())
       }
     } catch (_: VaultPassphraseMismatchException) {
-      val updated = lockoutController.recordFailedAttempt(nowEpochMs)
+      val updated = lockoutController.recordFailedAttempt(nowElapsedMs)
       val outcome = if (updated.isLockedOut) {
         VaultUnlockOutcome.LockedOut(updated)
       } else {

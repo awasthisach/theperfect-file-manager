@@ -102,7 +102,7 @@ class VaultSessionControllerTest {
       keyManager = keyManager,
       sessionOpener = { keyMaterial -> FakeSession(keyMaterial).also { openedSessions.add(it) } },
       idleTimeoutMs = 60_000L,
-      clock = { now },
+      monotonicClock = { now },
     )
 
     assertEquals(VaultState.Uninitialized, controller.state.value)
@@ -165,19 +165,96 @@ class VaultSessionControllerTest {
     val controller = VaultSessionController(
       keyManager = keyManager,
       sessionOpener = { FakeSession(it) },
+      monotonicClock = { 1_000L },
     )
 
     val enrollCipher = controller.prepareKeystoreEnrollmentCipher()
-    controller.initializeWithAuthenticatedKeystoreCipher(enrollCipher, optionalPassphrase = null, nowEpochMs = 1_000L)
-    controller.lock(nowEpochMs = 2_000L)
+    controller.initializeWithAuthenticatedKeystoreCipher(enrollCipher, optionalPassphrase = null, nowElapsedMs = 1_000L)
+    controller.lock(nowElapsedMs = 2_000L)
 
     // Simulate biometric re-enrollment invalidating the Keystore key with no passphrase fallback.
     keystore.invalidated = true
-    val cipher = controller.prepareKeystoreUnlockCipher(nowEpochMs = 3_000L)
+    val cipher = controller.prepareKeystoreUnlockCipher(nowElapsedMs = 3_000L)
     assertNull(cipher)
     assertEquals(
       VaultState.RecoveryRequired(VaultRecoveryReason.KEYSTORE_KEY_PERMANENTLY_INVALIDATED_NO_PASSPHRASE),
       controller.state.value,
     )
+  }
+
+  @Test
+  fun idleTimeout_wallClockSetBackDoesNotExtendTimeout_monotonicAdvanceExpiresSession() {
+    val dir = tempFolder.newFolder("vault_idle_monotonic")
+    var monotonicNow = 100_000L
+    var wallClockNow = 1_700_000_000_000L
+    val keyManager = VaultKeyManager(
+      keystoreKekProvider = InMemoryFakeKeystore(),
+      passphraseKeyWrapper = PassphraseKeyWrapper(iterations = 20_000),
+      envelopeStore = FileVaultKeyEnvelopeStore(File(dir, "env.properties")),
+      lockoutController = PersistedVaultLockoutController(
+        store = FileLockoutStateStore(File(dir, "lockout.properties")),
+        monotonicClock = { monotonicNow },
+        legacyMigrationWallClock = { wallClockNow },
+      ),
+    )
+    val openedSessions = mutableListOf<FakeSession>()
+    val controller = VaultSessionController(
+      keyManager = keyManager,
+      sessionOpener = { FakeSession(it).also(openedSessions::add) },
+      idleTimeoutMs = 60_000L,
+      monotonicClock = { monotonicNow },
+    )
+
+    controller.initializeWithPassphraseOnly("my-strong-vault-passphrase-99".toCharArray())
+    assertTrue(controller.state.value is VaultState.Unlocked)
+
+    // Set wall clock back by 2 hours while monotonic clock advances 30s (within timeout).
+    wallClockNow -= 2L * 60L * 60L * 1000L
+    monotonicNow += 30_000L
+    assertFalse("Session must stay unlocked before monotonic idle timeout", controller.checkIdleTimeout())
+    assertTrue(controller.state.value is VaultState.Unlocked)
+
+    // Set wall clock back another 2 hours while monotonic clock crosses 60s idle timeout.
+    wallClockNow -= 2L * 60L * 60L * 1000L
+    monotonicNow += 30_000L
+    assertTrue(
+      "Setting wall clock back must not extend idle timeout once monotonic time passes limit",
+      controller.checkIdleTimeout(),
+    )
+    assertTrue(controller.state.value is VaultState.Locked)
+    assertTrue(openedSessions[0].closed)
+    assertTrue(openedSessions[0].openedKeyMaterial.isWiped())
+  }
+
+  @Test
+  fun idleTimeout_monotonicClockRollbackOnReboot_expiresSessionImmediately() {
+    val dir = tempFolder.newFolder("vault_idle_reboot")
+    var monotonicNow = 500_000L
+    val keyManager = VaultKeyManager(
+      keystoreKekProvider = InMemoryFakeKeystore(),
+      passphraseKeyWrapper = PassphraseKeyWrapper(iterations = 20_000),
+      envelopeStore = FileVaultKeyEnvelopeStore(File(dir, "env.properties")),
+      lockoutController = PersistedVaultLockoutController(
+        store = FileLockoutStateStore(File(dir, "lockout.properties")),
+        monotonicClock = { monotonicNow },
+      ),
+    )
+    val openedSessions = mutableListOf<FakeSession>()
+    val controller = VaultSessionController(
+      keyManager = keyManager,
+      sessionOpener = { FakeSession(it).also(openedSessions::add) },
+      idleTimeoutMs = 60_000L,
+      monotonicClock = { monotonicNow },
+    )
+
+    controller.initializeWithPassphraseOnly("my-strong-vault-passphrase-99".toCharArray())
+    assertTrue(controller.state.value is VaultState.Unlocked)
+
+    // Monotonic clock resets below lastActivityElapsedMs (reboot): treat session as expired.
+    monotonicNow = 1_000L
+    assertTrue("Backward monotonic jump must expire session", controller.checkIdleTimeout())
+    assertTrue(controller.state.value is VaultState.Locked)
+    assertTrue(openedSessions[0].closed)
+    assertTrue(openedSessions[0].openedKeyMaterial.isWiped())
   }
 }

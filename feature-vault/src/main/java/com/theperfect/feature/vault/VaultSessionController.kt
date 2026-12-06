@@ -1,5 +1,6 @@
 package com.theperfect.feature.vault
 
+import android.os.SystemClock
 import com.theperfect.core.data.db.DatabaseKeyMaterial
 import com.theperfect.core.model.security.VaultAuthMethod
 import com.theperfect.core.model.security.VaultLockedException
@@ -28,14 +29,15 @@ fun interface VaultDatabaseSessionOpener<S : Closeable> {
 /**
  * Domain-layer vault lifecycle controller (REQ-P2-03, OD-05):
  * - Manages Locked / Unlocked / Uninitialized / RecoveryRequired transitions via [state].
- * - Enforces inactivity auto-lock and domain-layer lock checks on every privileged access.
+ * - Enforces inactivity auto-lock via monotonic elapsed-realtime clock ([monotonicClock]) and
+ *   treats any backward monotonic jump (reboot) as expired.
  * - Immediately closes the active database session and wipes in-memory key handles on lock().
  */
 class VaultSessionController<S : Closeable>(
   private val keyManager: VaultKeyManager,
   private val sessionOpener: VaultDatabaseSessionOpener<S>,
   private val idleTimeoutMs: Long = DEFAULT_IDLE_TIMEOUT_MS,
-  private val clock: () -> Long = { System.currentTimeMillis() },
+  private val monotonicClock: () -> Long = { SystemClock.elapsedRealtime() },
 ) : Closeable {
 
   init {
@@ -46,18 +48,18 @@ class VaultSessionController<S : Closeable>(
   private var activeKeyHandle: VaultKeyHandle? = null
   private var activeDatabaseKeyMaterial: DatabaseKeyMaterial? = null
   private var activeSession: S? = null
-  private var lastActivityEpochMs: Long = 0L
+  private var lastActivityElapsedMs: Long? = null
 
-  private val _state = MutableStateFlow(computeLockedOrUninitializedState(clock()))
+  private val _state = MutableStateFlow(computeLockedOrUninitializedState(monotonicClock()))
   val state: StateFlow<VaultState> = _state.asStateFlow()
 
-  fun refreshState(nowEpochMs: Long = clock()): VaultState = synchronized(stateLock) {
+  fun refreshState(nowElapsedMs: Long = monotonicClock()): VaultState = synchronized(stateLock) {
     if (activeKeyHandle != null) {
-      if (isIdleTimedOut(nowEpochMs)) {
-        lockInternal(nowEpochMs)
+      if (isIdleTimedOut(nowElapsedMs)) {
+        lockInternal(nowElapsedMs)
       }
     } else if (_state.value !is VaultState.RecoveryRequired) {
-      _state.value = computeLockedOrUninitializedState(nowEpochMs)
+      _state.value = computeLockedOrUninitializedState(nowElapsedMs)
     }
     _state.value
   }
@@ -67,30 +69,30 @@ class VaultSessionController<S : Closeable>(
   fun initializeWithAuthenticatedKeystoreCipher(
     authenticatedEncryptCipher: Cipher,
     optionalPassphrase: CharArray? = null,
-    nowEpochMs: Long = clock(),
+    nowElapsedMs: Long = monotonicClock(),
   ): VaultState = synchronized(stateLock) {
-    lockInternal(nowEpochMs)
+    lockInternal(nowElapsedMs)
     val handle = keyManager.initializeWithAuthenticatedKeystoreCipher(
       authenticatedEncryptCipher = authenticatedEncryptCipher,
       optionalPassphrase = optionalPassphrase,
     )
-    activateUnlockedSession(handle, VaultAuthMethod.KEYSTORE_AUTH_BOUND, nowEpochMs)
+    activateUnlockedSession(handle, VaultAuthMethod.KEYSTORE_AUTH_BOUND, nowElapsedMs)
   }
 
   fun initializeWithPassphraseOnly(
     passphrase: CharArray,
-    nowEpochMs: Long = clock(),
+    nowElapsedMs: Long = monotonicClock(),
   ): VaultState = synchronized(stateLock) {
-    lockInternal(nowEpochMs)
+    lockInternal(nowElapsedMs)
     val handle = keyManager.initializeWithPassphraseOnly(passphrase)
-    activateUnlockedSession(handle, VaultAuthMethod.PASSPHRASE_KDF, nowEpochMs)
+    activateUnlockedSession(handle, VaultAuthMethod.PASSPHRASE_KDF, nowElapsedMs)
   }
 
   /**
    * Prepares the Keystore decrypt Cipher for BiometricPrompt.
    * Returns null and updates state honestly if Keystore key was permanently invalidated.
    */
-  fun prepareKeystoreUnlockCipher(nowEpochMs: Long = clock()): Cipher? = synchronized(stateLock) {
+  fun prepareKeystoreUnlockCipher(nowElapsedMs: Long = monotonicClock()): Cipher? = synchronized(stateLock) {
     val envelopes = keyManager.readEnvelopes() ?: return null
     return try {
       keyManager.prepareKeystoreUnlockCipher()
@@ -100,7 +102,7 @@ class VaultSessionController<S : Closeable>(
           VaultRecoveryReason.KEYSTORE_KEY_PERMANENTLY_INVALIDATED_NO_PASSPHRASE,
         )
       } else {
-        _state.value = computeLockedOrUninitializedState(nowEpochMs)
+        _state.value = computeLockedOrUninitializedState(nowElapsedMs)
       }
       null
     }
@@ -108,27 +110,27 @@ class VaultSessionController<S : Closeable>(
 
   fun unlockWithAuthenticatedKeystoreCipher(
     authenticatedDecryptCipher: Cipher,
-    nowEpochMs: Long = clock(),
+    nowElapsedMs: Long = monotonicClock(),
   ): VaultUnlockOutcome = synchronized(stateLock) {
-    val result = keyManager.unlockWithAuthenticatedKeystoreCipher(authenticatedDecryptCipher, nowEpochMs)
-    handleUnlockResult(result.outcome, result.keyHandle, nowEpochMs)
+    val result = keyManager.unlockWithAuthenticatedKeystoreCipher(authenticatedDecryptCipher, nowElapsedMs)
+    handleUnlockResult(result.outcome, result.keyHandle, nowElapsedMs)
   }
 
   fun unlockWithPassphrase(
     passphrase: CharArray,
-    nowEpochMs: Long = clock(),
+    nowElapsedMs: Long = monotonicClock(),
   ): VaultUnlockOutcome = synchronized(stateLock) {
-    val result = keyManager.unlockWithPassphrase(passphrase, nowEpochMs)
-    handleUnlockResult(result.outcome, result.keyHandle, nowEpochMs)
+    val result = keyManager.unlockWithPassphrase(passphrase, nowElapsedMs)
+    handleUnlockResult(result.outcome, result.keyHandle, nowElapsedMs)
   }
 
   fun rewrapKeystoreAfterUnlock(
     authenticatedEncryptCipher: Cipher,
-    nowEpochMs: Long = clock(),
+    nowElapsedMs: Long = monotonicClock(),
   ) = synchronized(stateLock) {
-    val handle = requireActiveKeyHandleLocked(nowEpochMs)
+    val handle = requireActiveKeyHandleLocked(nowElapsedMs)
     keyManager.rewrapKeystoreWithActiveHandle(handle, authenticatedEncryptCipher)
-    touchActivityLocked(nowEpochMs)
+    touchActivityLocked(nowElapsedMs)
   }
 
   fun reportHardwareBiometricLockout(permanent: Boolean): VaultUnlockOutcome =
@@ -139,12 +141,12 @@ class VaultSessionController<S : Closeable>(
    * and within its idle timeout window.
    */
   fun <R> withUnlockedSession(
-    nowEpochMs: Long = clock(),
+    nowElapsedMs: Long = monotonicClock(),
     block: (session: S) -> R,
   ): R = synchronized(stateLock) {
-    requireActiveKeyHandleLocked(nowEpochMs)
+    requireActiveKeyHandleLocked(nowElapsedMs)
     val session = activeSession ?: throw VaultLockedException("Vault session is not open.")
-    touchActivityLocked(nowEpochMs)
+    touchActivityLocked(nowElapsedMs)
     block(session)
   }
 
@@ -153,11 +155,11 @@ class VaultSessionController<S : Closeable>(
    * copy in a finally block immediately after [block] returns.
    */
   fun <R> withUnlockedFileBlobKey(
-    nowEpochMs: Long = clock(),
+    nowElapsedMs: Long = monotonicClock(),
     block: (blobKeyCopy: ByteArray) -> R,
   ): R = synchronized(stateLock) {
-    val handle = requireActiveKeyHandleLocked(nowEpochMs)
-    touchActivityLocked(nowEpochMs)
+    val handle = requireActiveKeyHandleLocked(nowElapsedMs)
+    touchActivityLocked(nowElapsedMs)
     val keyCopy = handle.copyFileBlobKeyBytes()
     try {
       block(keyCopy)
@@ -169,14 +171,14 @@ class VaultSessionController<S : Closeable>(
   /**
    * Explicitly locks the vault, closes the encrypted DB session, and wipes all active key material.
    */
-  fun lock(nowEpochMs: Long = clock()): VaultState = synchronized(stateLock) {
-    lockInternal(nowEpochMs)
+  fun lock(nowElapsedMs: Long = monotonicClock()): VaultState = synchronized(stateLock) {
+    lockInternal(nowElapsedMs)
     _state.value
   }
 
-  fun checkIdleTimeout(nowEpochMs: Long = clock()): Boolean = synchronized(stateLock) {
-    if (activeKeyHandle != null && isIdleTimedOut(nowEpochMs)) {
-      lockInternal(nowEpochMs)
+  fun checkIdleTimeout(nowElapsedMs: Long = monotonicClock()): Boolean = synchronized(stateLock) {
+    if (activeKeyHandle != null && isIdleTimedOut(nowElapsedMs)) {
+      lockInternal(nowElapsedMs)
       true
     } else {
       false
@@ -190,12 +192,12 @@ class VaultSessionController<S : Closeable>(
   private fun handleUnlockResult(
     outcome: VaultUnlockOutcome,
     keyHandle: VaultKeyHandle?,
-    nowEpochMs: Long,
+    nowElapsedMs: Long,
   ): VaultUnlockOutcome {
     when (outcome) {
       is VaultUnlockOutcome.Success -> {
         val handle = requireNotNull(keyHandle) { "Success outcome must supply a VaultKeyHandle." }
-        activateUnlockedSession(handle, outcome.authMethod, nowEpochMs)
+        activateUnlockedSession(handle, outcome.authMethod, nowElapsedMs)
       }
       is VaultUnlockOutcome.KeyPermanentlyInvalidated -> {
         if (!outcome.canRecoverWithPassphrase) {
@@ -203,11 +205,11 @@ class VaultSessionController<S : Closeable>(
             VaultRecoveryReason.KEYSTORE_KEY_PERMANENTLY_INVALIDATED_NO_PASSPHRASE,
           )
         } else {
-          _state.value = computeLockedOrUninitializedState(nowEpochMs)
+          _state.value = computeLockedOrUninitializedState(nowElapsedMs)
         }
       }
       else -> {
-        _state.value = computeLockedOrUninitializedState(nowEpochMs)
+        _state.value = computeLockedOrUninitializedState(nowElapsedMs)
       }
     }
     return outcome
@@ -216,7 +218,7 @@ class VaultSessionController<S : Closeable>(
   private fun activateUnlockedSession(
     handle: VaultKeyHandle,
     authMethod: VaultAuthMethod,
-    nowEpochMs: Long,
+    nowElapsedMs: Long,
   ): VaultState {
     val dbKeyBytes = handle.copyDatabaseKeyBytes()
     val dbKeyMaterial = try {
@@ -236,18 +238,18 @@ class VaultSessionController<S : Closeable>(
     activeKeyHandle = handle
     activeDatabaseKeyMaterial = dbKeyMaterial
     activeSession = openedSession
-    lastActivityEpochMs = nowEpochMs
+    lastActivityElapsedMs = nowElapsedMs
 
     val unlocked = VaultState.Unlocked(
       authMethod = authMethod,
-      unlockedAtEpochMs = nowEpochMs,
-      lastActivityEpochMs = nowEpochMs,
+      unlockedAtEpochMs = nowElapsedMs,
+      lastActivityEpochMs = nowElapsedMs,
     )
     _state.value = unlocked
     return unlocked
   }
 
-  private fun lockInternal(nowEpochMs: Long) {
+  private fun lockInternal(nowElapsedMs: Long) {
     val session = activeSession
     activeSession = null
     try {
@@ -257,43 +259,47 @@ class VaultSessionController<S : Closeable>(
       activeDatabaseKeyMaterial = null
       activeKeyHandle?.wipe()
       activeKeyHandle = null
-      lastActivityEpochMs = 0L
-      _state.value = computeLockedOrUninitializedState(nowEpochMs)
+      lastActivityElapsedMs = null
+      _state.value = computeLockedOrUninitializedState(nowElapsedMs)
     }
   }
 
-  private fun requireActiveKeyHandleLocked(nowEpochMs: Long): VaultKeyHandle {
+  private fun requireActiveKeyHandleLocked(nowElapsedMs: Long): VaultKeyHandle {
     val handle = activeKeyHandle ?: throw VaultLockedException("Vault is locked.")
-    if (isIdleTimedOut(nowEpochMs)) {
-      lockInternal(nowEpochMs)
+    if (isIdleTimedOut(nowElapsedMs)) {
+      lockInternal(nowElapsedMs)
       throw VaultLockedException("Vault auto-locked after inactivity timeout.")
     }
     if (handle.isWiped()) {
-      lockInternal(nowEpochMs)
+      lockInternal(nowElapsedMs)
       throw VaultLockedException("Vault key handle has been wiped.")
     }
     return handle
   }
 
-  private fun isIdleTimedOut(nowEpochMs: Long): Boolean {
-    if (lastActivityEpochMs == 0L) return false
-    return nowEpochMs >= lastActivityEpochMs + idleTimeoutMs
+  private fun isIdleTimedOut(nowElapsedMs: Long): Boolean {
+    val lastActivity = lastActivityElapsedMs ?: return false
+    if (nowElapsedMs < lastActivity) {
+      // Monotonic clock moved backwards (reboot): treat session as expired.
+      return true
+    }
+    return nowElapsedMs - lastActivity >= idleTimeoutMs
   }
 
-  private fun touchActivityLocked(nowEpochMs: Long) {
-    lastActivityEpochMs = nowEpochMs
+  private fun touchActivityLocked(nowElapsedMs: Long) {
+    lastActivityElapsedMs = nowElapsedMs
     val current = _state.value
     if (current is VaultState.Unlocked) {
-      _state.value = current.copy(lastActivityEpochMs = nowEpochMs)
+      _state.value = current.copy(lastActivityEpochMs = nowElapsedMs)
     }
   }
 
-  private fun computeLockedOrUninitializedState(nowEpochMs: Long): VaultState {
+  private fun computeLockedOrUninitializedState(nowElapsedMs: Long): VaultState {
     val envelopes = keyManager.readEnvelopes() ?: return VaultState.Uninitialized
     return VaultState.Locked(
       hasKeystoreWrap = envelopes.keystoreWrappedDek != null,
       hasPassphraseWrap = envelopes.passphraseWrappedDek != null,
-      lockoutStatus = keyManager.currentLockoutStatus(nowEpochMs),
+      lockoutStatus = keyManager.currentLockoutStatus(nowElapsedMs),
     )
   }
 
