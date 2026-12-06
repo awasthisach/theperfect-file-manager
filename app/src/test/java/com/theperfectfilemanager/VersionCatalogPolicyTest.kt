@@ -142,4 +142,19 @@ class VersionCatalogPolicyTest {
       }
     }
   }
+
+  @Test
+  fun staticCheck_ciWorkflow_usesSetupJavaV5AndNotV4() {
+    val ciWorkflow = File(repoRoot(), ".github/workflows/ci.yml")
+    assertTrue(".github/workflows/ci.yml must exist", ciWorkflow.exists())
+    val yaml = ciWorkflow.readText()
+    assertTrue(
+      ".github/workflows/ci.yml must use actions/setup-java@v5",
+      yaml.contains("uses: actions/setup-java@v5"),
+    )
+    assertFalse(
+      ".github/workflows/ci.yml must not use deprecated actions/setup-java@v4",
+      yaml.contains("actions/setup-java@v4"),
+    )
+  }
 }
