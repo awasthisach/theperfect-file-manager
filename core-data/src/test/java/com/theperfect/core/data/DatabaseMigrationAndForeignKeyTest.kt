@@ -159,24 +159,28 @@ class DatabaseMigrationAndForeignKeyTest {
   }
 
   @Test
-  fun exportedSchemas_v1V2AndV3_existWithExpectedVersions() {
+  fun exportedSchemas_v1ToV4_existWithExpectedVersions() {
     val v1 = schemaFile(1).readText()
     val v2 = schemaFile(2).readText()
     val v3 = schemaFile(3).readText()
+    val v4 = schemaFile(4).readText()
     assertTrue("1.json must declare version 1", v1.contains("\"version\": 1"))
     assertTrue("2.json must declare version 2", v2.contains("\"version\": 2"))
     assertTrue("3.json must declare version 3", v3.contains("\"version\": 3"))
-    assertEquals(3, ThePerfectDatabase.SCHEMA_VERSION)
+    assertTrue("4.json must declare version 4", v4.contains("\"version\": 4"))
+    assertEquals(4, ThePerfectDatabase.SCHEMA_VERSION)
     assertTrue("2.json must include tags table", v2.contains("\"tableName\": \"tags\""))
     assertTrue("2.json must include item_tag_cross_ref table", v2.contains("\"tableName\": \"item_tag_cross_ref\""))
     assertTrue("3.json must include indexed_files table", v3.contains("\"tableName\": \"indexed_files\""))
+    assertTrue("4.json must include ocr_text_entries table", v4.contains("\"tableName\": \"ocr_text_entries\""))
   }
 
   @Test
-  fun migration1To2To3_preservesDataAndMatchesExportedV3SchemaExactly() {
-    val migratedFile = tempFolder.newFile("migrated_v1_to_v3.db")
+  fun migration1To2To3To4_preservesDataMatchesV4SchemaAndEnforcesOcrForeignKey() {
+    val migratedFile = tempFolder.newFile("migrated_v1_to_v4.db")
     val freshV2File = tempFolder.newFile("fresh_v2.db")
     val freshV3File = tempFolder.newFile("fresh_v3.db")
+    val freshV4File = tempFolder.newFile("fresh_v4.db")
 
     val migratedConn = createDatabaseFromExportedSchema(migratedFile, version = 1)
     try {
@@ -230,14 +234,45 @@ class DatabaseMigrationAndForeignKeyTest {
         migratedConn.execSQL(stmt)
       }
 
-      // Verify integrity and foreign-key checks pass after full v1->v2->v3 migration.
+      // Compare v1->v2->v3 against KSP-exported 3.json.
+      val freshV3Conn = createDatabaseFromExportedSchema(freshV3File, version = 3)
+      try {
+        assertEquals(
+          "Migrated v1->v2->v3 schema must match KSP-exported 3.json schema exactly",
+          snapshotSchema(freshV3Conn),
+          snapshotSchema(migratedConn),
+        )
+      } finally {
+        freshV3Conn.close()
+      }
+
+      // Seed real v3 indexed_files row before migrating to v4 to verify S1 data survives MIGRATION_3_4.
+      migratedConn.execSQL(
+        """
+        INSERT INTO indexed_files (
+          canonical_path, volume_id, display_name, mime_type, media_type,
+          size_bytes, last_modified_epoch_ms, indexed_at_epoch_ms
+        ) VALUES (
+          '/storage/primary/DCIM/receipt.png', 'primary', 'receipt.png', 'image/png', 'IMAGE',
+          2048, 5000, 6000
+        )
+        """.trimIndent()
+      )
+
+      // Execute exact production MIGRATION_3_4 SQL statements.
+      migratedConn.execSQL("PRAGMA foreign_keys = ON")
+      for (stmt in DatabaseMigrations.MIGRATION_3_4_STATEMENTS) {
+        migratedConn.execSQL(stmt)
+      }
+
+      // Verify integrity and foreign-key checks pass after full v1->v2->v3->v4 migration.
       assertEquals("ok", querySingleString(migratedConn, "PRAGMA integrity_check"))
       assertTrue(
-        "Expected zero foreign key violations after migration",
+        "Expected zero foreign key violations after v1->v4 migration",
         queryForeignKeyViolations(migratedConn).isEmpty(),
       )
 
-      // Verify existing v1 data survived intact through v3.
+      // Verify existing v1 vault_items row survived intact through v4.
       migratedConn.prepare(
         "SELECT id, folder_id, display_name, is_trashed, trashed_at_epoch_ms FROM vault_items WHERE id = 'item-1'"
       ).use { stmt ->
@@ -249,32 +284,75 @@ class DatabaseMigrationAndForeignKeyTest {
         assertTrue("trashed_at_epoch_ms must default to NULL", stmt.isNull(4))
       }
 
-      // Verify S1 indexed_files table accepts inserts and one-action DELETE cleanly.
+      // Verify existing v3 indexed_files row survived intact through MIGRATION_3_4.
+      migratedConn.prepare(
+        "SELECT canonical_path, display_name, mime_type FROM indexed_files WHERE canonical_path = '/storage/primary/DCIM/receipt.png'"
+      ).use { stmt ->
+        assertTrue(stmt.step())
+        assertEquals("/storage/primary/DCIM/receipt.png", stmt.getText(0))
+        assertEquals("receipt.png", stmt.getText(1))
+        assertEquals("image/png", stmt.getText(2))
+      }
+
+      // Verify orphan ocr_text_entries insert is rejected by FK enforcement.
+      var orphanOcrError: SQLiteException? = null
+      try {
+        migratedConn.execSQL(
+          """
+          INSERT INTO ocr_text_entries (
+            canonical_path, source_size_bytes, source_last_modified_epoch_ms,
+            readiness_status, extracted_text, detected_scripts,
+            pages_processed, pages_total, error_code, updated_at_epoch_ms
+          ) VALUES (
+            '/storage/primary/missing.png', 100, 1000,
+            'READY', 'orphan', 'LATIN', 1, 1, NULL, 7000
+          )
+          """.trimIndent()
+        )
+      } catch (e: SQLiteException) {
+        orphanOcrError = e
+      }
+      assertNotNull("Foreign key enforcement must reject orphan ocr_text_entries", orphanOcrError)
+
+      // Verify valid UTF-8 English + Devanagari OCR text round-trips cleanly and cascades on parent delete.
       migratedConn.execSQL(
         """
-        INSERT INTO indexed_files (
-          canonical_path, volume_id, display_name, mime_type, media_type,
-          size_bytes, last_modified_epoch_ms, indexed_at_epoch_ms
+        INSERT INTO ocr_text_entries (
+          canonical_path, source_size_bytes, source_last_modified_epoch_ms,
+          readiness_status, extracted_text, detected_scripts,
+          pages_processed, pages_total, error_code, updated_at_epoch_ms
         ) VALUES (
-          '/storage/primary/DCIM/photo.jpg', 'primary', 'photo.jpg', 'image/jpeg', 'IMAGE',
-          2048, 5000, 6000
+          '/storage/primary/DCIM/receipt.png', 2048, 5000,
+          'READY', 'INVOICE TOTAL 4200 | रसीद संख्या 108', 'DEVANAGARI,LATIN', 1, 1, NULL, 7100
         )
         """.trimIndent()
       )
-      assertEquals("1", querySingleString(migratedConn, "SELECT COUNT(*) FROM indexed_files"))
+      assertEquals(
+        "INVOICE TOTAL 4200 | रसीद संख्या 108",
+        querySingleString(
+          migratedConn,
+          "SELECT extracted_text FROM ocr_text_entries WHERE canonical_path = '/storage/primary/DCIM/receipt.png'",
+        ),
+      )
+
       migratedConn.execSQL("DELETE FROM indexed_files")
       assertEquals("0", querySingleString(migratedConn, "SELECT COUNT(*) FROM indexed_files"))
+      assertEquals(
+        "Deleting indexed_files must cascade-delete linked ocr_text_entries",
+        "0",
+        querySingleString(migratedConn, "SELECT COUNT(*) FROM ocr_text_entries"),
+      )
 
-      // Compare live migrated v1->v2->v3 schema against fresh DB created from KSP-exported 3.json.
-      val freshV3Conn = createDatabaseFromExportedSchema(freshV3File, version = 3)
+      // Compare live migrated v1->v2->v3->v4 schema against fresh DB created from KSP-exported 4.json.
+      val freshV4Conn = createDatabaseFromExportedSchema(freshV4File, version = 4)
       try {
         assertEquals(
-          "Migrated v1->v2->v3 schema must match KSP-exported 3.json schema exactly",
-          snapshotSchema(freshV3Conn),
+          "Migrated v1->v2->v3->v4 schema must match KSP-exported 4.json schema exactly",
+          snapshotSchema(freshV4Conn),
           snapshotSchema(migratedConn),
         )
       } finally {
-        freshV3Conn.close()
+        freshV4Conn.close()
       }
     } finally {
       migratedConn.close()

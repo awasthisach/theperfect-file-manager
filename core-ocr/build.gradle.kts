@@ -23,7 +23,11 @@ android {
 dependencies {
   implementation(project(":core-model"))
   implementation(project(":core-storage"))
+  implementation(libs.kotlinx.coroutines.core)
+  implementation(libs.mlkit.text.recognition)
+  implementation(libs.mlkit.text.recognition.devanagari)
 
   testImplementation(project(":core-testing"))
   testImplementation(libs.junit)
+  testImplementation(libs.kotlinx.coroutines.test)
 }

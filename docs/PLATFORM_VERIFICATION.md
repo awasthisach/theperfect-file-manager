@@ -37,10 +37,14 @@ This repository is a clean-slate rebuild where `"Trims"` was used strictly as a 
 | `androidx.sqlite:sqlite:2.5.0` | `:core-data` | SupportSQLite abstraction required by Room + SQLCipher | Apache-2.0 | `PENDING-HUMAN-LEGAL` (`OD-07`) |
 | `androidx.sqlite:sqlite-bundled-jvm:2.5.0` | `:core-data` (`testImplementation` only) | Native SQLite driver for JVM migration/FK unit tests | Apache-2.0 (SQLite C core: Public Domain) | `PENDING-HUMAN-LEGAL` (`OD-07`) |
 | `net.zetetic:sqlcipher-android:4.6.1` | `:core-data` | AES-256 encrypted SQLite engine (`libsqlcipher.so`, 16 KB page aligned, API 23+) | BSD-style 3-clause (SQLCipher Community Edition) + OpenSSL/Apache-2.0 notice obligations | `PENDING-HUMAN-LEGAL` (`OD-07`) |
-| `org.jetbrains.kotlinx:kotlinx-coroutines-core:1.10.2` | `:core-model`, `:core-data` | Coroutines & reactive `Flow` | Apache-2.0 | `PENDING-HUMAN-LEGAL` (`OD-07`) |
-| `org.jetbrains.kotlinx:kotlinx-coroutines-test:1.10.2` | `:core-data` (`testImplementation`) | Deterministic coroutine testing | Apache-2.0 | `PENDING-HUMAN-LEGAL` (`OD-07`) |
+| `org.jetbrains.kotlinx:kotlinx-coroutines-core:1.10.2` | `:core-model`, `:core-data`, `:core-search`, `:core-ocr` | Coroutines & reactive `Flow` | Apache-2.0 | `PENDING-HUMAN-LEGAL` (`OD-07`) |
+| `org.jetbrains.kotlinx:kotlinx-coroutines-test:1.10.2` | `:core-data`, `:core-search`, `:core-ocr` (`testImplementation`) | Deterministic coroutine testing | Apache-2.0 | `PENDING-HUMAN-LEGAL` (`OD-07`) |
+| `com.google.mlkit:text-recognition:16.0.1` | `:core-ocr` | Bundled on-device ML Kit Text Recognition v2 (Latin, `OD-19`, no runtime model download) | Google ML Kit Terms of Service / Google APIs Terms of Service (proprietary binary AAR + bundled native model) | **`NOT VERIFIED` (`PENDING-HUMAN-LEGAL` / `OD-07`)** |
+| `com.google.mlkit:text-recognition-devanagari:16.0.1` | `:core-ocr` | Bundled on-device ML Kit Text Recognition v2 (Devanagari, `OD-19`, no runtime model download) | Google ML Kit Terms of Service / Google APIs Terms of Service (proprietary binary AAR + bundled native model) | **`NOT VERIFIED` (`PENDING-HUMAN-LEGAL` / `OD-07`)** |
 | AndroidX Core / Lifecycle / Compose UI / Material 3 | `:app` | App shell UI framework | Apache-2.0 | `PENDING-HUMAN-LEGAL` (`OD-07`) |
-| 28 binary-only Google SDK entries (planned Play Services / ML Kit / Drive artifacts) | Future phases | Planned optional SDKs | Proprietary / Google Android SDK binary terms | **`PENDING-HUMAN-LEGAL`** |
+| 28 binary-only Google SDK entries (Play Services / ML Kit / Drive binary artifacts) | `:core-ocr` (ML Kit S2) & future phases | Bundled ML Kit S2 + planned optional SDKs | Proprietary / Google Android SDK & ML Kit binary terms | **`NOT VERIFIED` / `PENDING-HUMAN-LEGAL`** |
+
+> **Phase S2 ML Kit Manifest & Offline Note:** Both `com.google.mlkit:text-recognition:16.0.1` and `com.google.mlkit:text-recognition-devanagari:16.0.1` bundle their models inside the APK (no runtime Play Services model download). Because ML Kit transitively pulls `com.google.android.datatransport:transport-backend-cct` (which declares `INTERNET` and `ACCESS_NETWORK_STATE` in its AAR manifest), `core-ocr/src/main/AndroidManifest.xml` explicitly removes both permissions via `tools:node="remove"`, keeping the merged APK free of network permissions in Phase S2. Legal terms for ML Kit remain **`NOT VERIFIED`** until human legal review (`OD-07`).
 
 ---
 

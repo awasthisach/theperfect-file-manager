@@ -23,7 +23,7 @@
 | P8 | Signed release build, SBOM, exact-SHA ORT gate, physical-device journeys & real benchmarks (`OD-17`) | NOT VERIFIED | — | PLANNED (requires physical Android hardware + GitHub CI) |
 | S0 | Owner decisions addendum (`OD-20`–`OD-22`, `S-1`–`S-5`) & `SEMANTIC_SEARCH_V2_PLAN.md` recorded | SANDBOX-PASS | `docs/PHASE_S_0_EVIDENCE.md` | `OD-12`/`OD-15` wording revision remains `PENDING OWNER REVISION` |
 | S1 | File inventory & metadata index (Room v3 `MIGRATION_2_3`, internal+SD enumeration, skip rules, vault exclusion, no-network static test, no ML) | SANDBOX-PASS (Unit & Static Checks) | `docs/PHASE_S_1_EVIDENCE.md` | Sandbox JVM tests only; GitHub CI & real Android storage/SD checks `NOT VERIFIED` |
-| S2 | On-device ML Kit OCR extraction (Latin + Devanagari, `OD-19`) | NOT VERIFIED | — | PLANNED |
+| S2 | On-device ML Kit OCR extraction (Latin + Devanagari, `OD-19`, Room v4 `MIGRATION_3_4`, bundled models, no network) | SANDBOX-PASS (Unit, Migration & Static Checks) | `docs/PHASE_S_2_EVIDENCE.md` | Real device ML Kit OCR output, SQLCipher disk encryption, ML Kit legal terms, & GitHub CI remain `NOT VERIFIED` |
 | S3 | On-device embedding provider & model (`S-3`) | NOT VERIFIED | — | PLANNED (**BLOCKED on human S-3 model license verification before shipping**) |
 | S4 | Search UI & honest readiness states (`OD-12` revision required before "semantic search" UI copy) | NOT VERIFIED | — | PLANNED |
 | S5 | Incremental resume, thermal/battery pause, exclusions, crash-injection tests | NOT VERIFIED | — | PLANNED |
