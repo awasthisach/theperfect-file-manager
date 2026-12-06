@@ -33,6 +33,13 @@ object DatabaseMigrations {
     "CREATE INDEX IF NOT EXISTS `index_ocr_text_entries_updated_at_epoch_ms` ON `ocr_text_entries` (`updated_at_epoch_ms`)",
   )
 
+  val MIGRATION_4_5_STATEMENTS: List<String> = listOf(
+    "CREATE TABLE IF NOT EXISTS `embedding_vectors` (`canonical_path` TEXT NOT NULL, `chunk_index` INTEGER NOT NULL, `modality` TEXT NOT NULL, `model_id` TEXT NOT NULL, `vector_dimension` INTEGER NOT NULL, `vector_blob` BLOB NOT NULL, `source_size_bytes` INTEGER NOT NULL, `source_last_modified_epoch_ms` INTEGER NOT NULL, `updated_at_epoch_ms` INTEGER NOT NULL, PRIMARY KEY(`canonical_path`, `chunk_index`, `modality`), FOREIGN KEY(`canonical_path`) REFERENCES `indexed_files`(`canonical_path`) ON UPDATE CASCADE ON DELETE CASCADE )",
+    "CREATE INDEX IF NOT EXISTS `index_embedding_vectors_canonical_path` ON `embedding_vectors` (`canonical_path`)",
+    "CREATE INDEX IF NOT EXISTS `index_embedding_vectors_modality_model_id` ON `embedding_vectors` (`modality`, `model_id`)",
+    "CREATE INDEX IF NOT EXISTS `index_embedding_vectors_updated_at_epoch_ms` ON `embedding_vectors` (`updated_at_epoch_ms`)",
+  )
+
   val MIGRATION_1_2: Migration = object : Migration(1, 2) {
     override fun migrate(db: SupportSQLiteDatabase) {
       db.execSQL("PRAGMA foreign_keys = ON")
@@ -60,9 +67,19 @@ object DatabaseMigrations {
     }
   }
 
+  val MIGRATION_4_5: Migration = object : Migration(4, 5) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+      db.execSQL("PRAGMA foreign_keys = ON")
+      for (statement in MIGRATION_4_5_STATEMENTS) {
+        db.execSQL(statement)
+      }
+    }
+  }
+
   val ALL: Array<Migration> = arrayOf(
     MIGRATION_1_2,
     MIGRATION_2_3,
     MIGRATION_3_4,
+    MIGRATION_4_5,
   )
 }

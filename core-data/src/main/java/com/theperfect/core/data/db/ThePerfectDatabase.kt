@@ -2,11 +2,13 @@ package com.theperfect.core.data.db
 
 import androidx.room.Database
 import androidx.room.RoomDatabase
+import com.theperfect.core.data.dao.EmbeddingVectorDao
 import com.theperfect.core.data.dao.FolderDao
 import com.theperfect.core.data.dao.IndexedFileDao
 import com.theperfect.core.data.dao.OcrTextDao
 import com.theperfect.core.data.dao.TagDao
 import com.theperfect.core.data.dao.VaultItemDao
+import com.theperfect.core.data.entity.EmbeddingVectorEntity
 import com.theperfect.core.data.entity.FolderEntity
 import com.theperfect.core.data.entity.IndexedFileEntity
 import com.theperfect.core.data.entity.ItemTagCrossRefEntity
@@ -22,6 +24,7 @@ import com.theperfect.core.data.entity.VaultItemEntity
     ItemTagCrossRefEntity::class,
     IndexedFileEntity::class,
     OcrTextEntity::class,
+    EmbeddingVectorEntity::class,
   ],
   version = ThePerfectDatabase.SCHEMA_VERSION,
   exportSchema = true,
@@ -37,8 +40,10 @@ abstract class ThePerfectDatabase : RoomDatabase() {
 
   abstract fun ocrTextDao(): OcrTextDao
 
+  abstract fun embeddingVectorDao(): EmbeddingVectorDao
+
   companion object {
     const val DATABASE_NAME: String = "the_perfect_vault.db"
-    const val SCHEMA_VERSION: Int = 4
+    const val SCHEMA_VERSION: Int = 5
   }
 }

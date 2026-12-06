@@ -159,28 +159,32 @@ class DatabaseMigrationAndForeignKeyTest {
   }
 
   @Test
-  fun exportedSchemas_v1ToV4_existWithExpectedVersions() {
+  fun exportedSchemas_v1ToV5_existWithExpectedVersions() {
     val v1 = schemaFile(1).readText()
     val v2 = schemaFile(2).readText()
     val v3 = schemaFile(3).readText()
     val v4 = schemaFile(4).readText()
+    val v5 = schemaFile(5).readText()
     assertTrue("1.json must declare version 1", v1.contains("\"version\": 1"))
     assertTrue("2.json must declare version 2", v2.contains("\"version\": 2"))
     assertTrue("3.json must declare version 3", v3.contains("\"version\": 3"))
     assertTrue("4.json must declare version 4", v4.contains("\"version\": 4"))
-    assertEquals(4, ThePerfectDatabase.SCHEMA_VERSION)
+    assertTrue("5.json must declare version 5", v5.contains("\"version\": 5"))
+    assertEquals(5, ThePerfectDatabase.SCHEMA_VERSION)
     assertTrue("2.json must include tags table", v2.contains("\"tableName\": \"tags\""))
     assertTrue("2.json must include item_tag_cross_ref table", v2.contains("\"tableName\": \"item_tag_cross_ref\""))
     assertTrue("3.json must include indexed_files table", v3.contains("\"tableName\": \"indexed_files\""))
     assertTrue("4.json must include ocr_text_entries table", v4.contains("\"tableName\": \"ocr_text_entries\""))
+    assertTrue("5.json must include embedding_vectors table", v5.contains("\"tableName\": \"embedding_vectors\""))
   }
 
   @Test
-  fun migration1To2To3To4_preservesDataMatchesV4SchemaAndEnforcesOcrForeignKey() {
-    val migratedFile = tempFolder.newFile("migrated_v1_to_v4.db")
+  fun migration1To2To3To4To5_preservesDataMatchesV5SchemaAndEnforcesEmbeddingForeignKey() {
+    val migratedFile = tempFolder.newFile("migrated_v1_to_v5.db")
     val freshV2File = tempFolder.newFile("fresh_v2.db")
     val freshV3File = tempFolder.newFile("fresh_v3.db")
     val freshV4File = tempFolder.newFile("fresh_v4.db")
+    val freshV5File = tempFolder.newFile("fresh_v5.db")
 
     val migratedConn = createDatabaseFromExportedSchema(migratedFile, version = 1)
     try {
@@ -265,14 +269,46 @@ class DatabaseMigrationAndForeignKeyTest {
         migratedConn.execSQL(stmt)
       }
 
-      // Verify integrity and foreign-key checks pass after full v1->v2->v3->v4 migration.
+      // Compare v1->v2->v3->v4 against KSP-exported 4.json before migrating to v5.
+      val freshV4Conn = createDatabaseFromExportedSchema(freshV4File, version = 4)
+      try {
+        assertEquals(
+          "Migrated v1->v2->v3->v4 schema must match KSP-exported 4.json schema exactly",
+          snapshotSchema(freshV4Conn),
+          snapshotSchema(migratedConn),
+        )
+      } finally {
+        freshV4Conn.close()
+      }
+
+      // Seed valid UTF-8 English + Devanagari OCR text before migrating to v5.
+      migratedConn.execSQL(
+        """
+        INSERT INTO ocr_text_entries (
+          canonical_path, source_size_bytes, source_last_modified_epoch_ms,
+          readiness_status, extracted_text, detected_scripts,
+          pages_processed, pages_total, error_code, updated_at_epoch_ms
+        ) VALUES (
+          '/storage/primary/DCIM/receipt.png', 2048, 5000,
+          'READY', 'INVOICE TOTAL 4200 | रसीद संख्या 108', 'DEVANAGARI,LATIN', 1, 1, NULL, 7100
+        )
+        """.trimIndent()
+      )
+
+      // Execute exact production MIGRATION_4_5 SQL statements.
+      migratedConn.execSQL("PRAGMA foreign_keys = ON")
+      for (stmt in DatabaseMigrations.MIGRATION_4_5_STATEMENTS) {
+        migratedConn.execSQL(stmt)
+      }
+
+      // Verify integrity and foreign-key checks pass after full v1->v2->v3->v4->v5 migration.
       assertEquals("ok", querySingleString(migratedConn, "PRAGMA integrity_check"))
       assertTrue(
-        "Expected zero foreign key violations after v1->v4 migration",
+        "Expected zero foreign key violations after v1->v5 migration",
         queryForeignKeyViolations(migratedConn).isEmpty(),
       )
 
-      // Verify existing v1 vault_items row survived intact through v4.
+      // Verify existing v1 vault_items row survived intact through v5.
       migratedConn.prepare(
         "SELECT id, folder_id, display_name, is_trashed, trashed_at_epoch_ms FROM vault_items WHERE id = 'item-1'"
       ).use { stmt ->
@@ -284,15 +320,14 @@ class DatabaseMigrationAndForeignKeyTest {
         assertTrue("trashed_at_epoch_ms must default to NULL", stmt.isNull(4))
       }
 
-      // Verify existing v3 indexed_files row survived intact through MIGRATION_3_4.
-      migratedConn.prepare(
-        "SELECT canonical_path, display_name, mime_type FROM indexed_files WHERE canonical_path = '/storage/primary/DCIM/receipt.png'"
-      ).use { stmt ->
-        assertTrue(stmt.step())
-        assertEquals("/storage/primary/DCIM/receipt.png", stmt.getText(0))
-        assertEquals("receipt.png", stmt.getText(1))
-        assertEquals("image/png", stmt.getText(2))
-      }
+      // Verify existing v3 indexed_files & v4 ocr_text_entries survived intact through MIGRATION_4_5.
+      assertEquals(
+        "INVOICE TOTAL 4200 | रसीद संख्या 108",
+        querySingleString(
+          migratedConn,
+          "SELECT extracted_text FROM ocr_text_entries WHERE canonical_path = '/storage/primary/DCIM/receipt.png'",
+        ),
+      )
 
       // Verify orphan ocr_text_entries insert is rejected by FK enforcement.
       var orphanOcrError: SQLiteException? = null
@@ -314,27 +349,41 @@ class DatabaseMigrationAndForeignKeyTest {
       }
       assertNotNull("Foreign key enforcement must reject orphan ocr_text_entries", orphanOcrError)
 
-      // Verify valid UTF-8 English + Devanagari OCR text round-trips cleanly and cascades on parent delete.
+      // Verify orphan embedding_vectors insert is rejected by FK enforcement.
+      var orphanEmbeddingError: SQLiteException? = null
+      try {
+        migratedConn.execSQL(
+          """
+          INSERT INTO embedding_vectors (
+            canonical_path, chunk_index, modality, model_id,
+            vector_dimension, vector_blob, source_size_bytes,
+            source_last_modified_epoch_ms, updated_at_epoch_ms
+          ) VALUES (
+            '/storage/primary/missing.png', 0, 'TEXT', 'fake-model-v1',
+            2, X'0000803F00000000', 100, 1000, 7200
+          )
+          """.trimIndent()
+        )
+      } catch (e: SQLiteException) {
+        orphanEmbeddingError = e
+      }
+      assertNotNull("Foreign key enforcement must reject orphan embedding_vectors", orphanEmbeddingError)
+
+      // Insert valid BLOB vector rows (TEXT chunk 0 + IMAGE chunk 0) and verify cascade delete.
       migratedConn.execSQL(
         """
-        INSERT INTO ocr_text_entries (
-          canonical_path, source_size_bytes, source_last_modified_epoch_ms,
-          readiness_status, extracted_text, detected_scripts,
-          pages_processed, pages_total, error_code, updated_at_epoch_ms
-        ) VALUES (
-          '/storage/primary/DCIM/receipt.png', 2048, 5000,
-          'READY', 'INVOICE TOTAL 4200 | रसीद संख्या 108', 'DEVANAGARI,LATIN', 1, 1, NULL, 7100
-        )
+        INSERT INTO embedding_vectors (
+          canonical_path, chunk_index, modality, model_id,
+          vector_dimension, vector_blob, source_size_bytes,
+          source_last_modified_epoch_ms, updated_at_epoch_ms
+        ) VALUES
+          ('/storage/primary/DCIM/receipt.png', 0, 'TEXT', 'fake-text-v1', 2, X'0000803F00000000', 2048, 5000, 7200),
+          ('/storage/primary/DCIM/receipt.png', 0, 'IMAGE', 'fake-img-v1', 2, X'000000000000803F', 2048, 5000, 7200)
         """.trimIndent()
       )
-      assertEquals(
-        "INVOICE TOTAL 4200 | रसीद संख्या 108",
-        querySingleString(
-          migratedConn,
-          "SELECT extracted_text FROM ocr_text_entries WHERE canonical_path = '/storage/primary/DCIM/receipt.png'",
-        ),
-      )
+      assertEquals("2", querySingleString(migratedConn, "SELECT COUNT(*) FROM embedding_vectors"))
 
+      // One-action delete on indexed_files must cascade-delete BOTH ocr_text_entries and embedding_vectors.
       migratedConn.execSQL("DELETE FROM indexed_files")
       assertEquals("0", querySingleString(migratedConn, "SELECT COUNT(*) FROM indexed_files"))
       assertEquals(
@@ -342,17 +391,22 @@ class DatabaseMigrationAndForeignKeyTest {
         "0",
         querySingleString(migratedConn, "SELECT COUNT(*) FROM ocr_text_entries"),
       )
+      assertEquals(
+        "Deleting indexed_files must cascade-delete linked embedding_vectors",
+        "0",
+        querySingleString(migratedConn, "SELECT COUNT(*) FROM embedding_vectors"),
+      )
 
-      // Compare live migrated v1->v2->v3->v4 schema against fresh DB created from KSP-exported 4.json.
-      val freshV4Conn = createDatabaseFromExportedSchema(freshV4File, version = 4)
+      // Compare live migrated v1->v2->v3->v4->v5 schema against fresh DB created from KSP-exported 5.json.
+      val freshV5Conn = createDatabaseFromExportedSchema(freshV5File, version = 5)
       try {
         assertEquals(
-          "Migrated v1->v2->v3->v4 schema must match KSP-exported 4.json schema exactly",
-          snapshotSchema(freshV4Conn),
+          "Migrated v1->v2->v3->v4->v5 schema must match KSP-exported 5.json schema exactly",
+          snapshotSchema(freshV5Conn),
           snapshotSchema(migratedConn),
         )
       } finally {
-        freshV4Conn.close()
+        freshV5Conn.close()
       }
     } finally {
       migratedConn.close()

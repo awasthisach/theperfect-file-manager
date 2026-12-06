@@ -5,10 +5,12 @@ import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.sqlite.db.SupportSQLiteDatabase
 import androidx.sqlite.db.SupportSQLiteOpenHelper
+import com.theperfect.core.data.repository.RoomEmbeddingIndexStore
 import com.theperfect.core.data.repository.RoomFileInventoryStore
 import com.theperfect.core.data.repository.RoomOcrTextStore
 import com.theperfect.core.data.repository.RoomVaultCatalogRepository
 import com.theperfect.core.model.VaultCatalogRepository
+import com.theperfect.core.model.search.EmbeddingIndexStore
 import com.theperfect.core.model.search.FileInventoryStore
 import com.theperfect.core.model.search.OcrTextStore
 import java.io.Closeable
@@ -94,6 +96,10 @@ class EncryptedVaultSession internal constructor(
 
   val ocrTextStore: OcrTextStore = RoomOcrTextStore(
     ocrTextDao = database.ocrTextDao(),
+  )
+
+  val embeddingIndexStore: EmbeddingIndexStore = RoomEmbeddingIndexStore(
+    embeddingVectorDao = database.embeddingVectorDao(),
   )
 
   override fun close() {
