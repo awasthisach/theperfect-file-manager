@@ -59,7 +59,6 @@ class SemanticEmbeddingIndexer(
 
     val indexedFiles = fileInventoryStore.getAllIndexedFiles()
     val ocrByPath = ocrTextStore.getAllOcrRecords().associateBy { it.canonicalPath }
-    val existingByPath = embeddingIndexStore.getAllEmbeddings().groupBy { it.canonicalPath }
 
     var filesEmbedded = 0
     var chunksWritten = 0
@@ -72,9 +71,7 @@ class SemanticEmbeddingIndexer(
       val canonical = canonicalPathOrNull(File(file.canonicalPath)) ?: file.canonicalPath
       if (isVaultOrDatabasePath(canonical, normalizedVaultRoots)) {
         // Defensively purge any pre-existing embeddings if a vault path ever appeared.
-        if (existingByPath.containsKey(file.canonicalPath)) {
-          embeddingIndexStore.deleteByCanonicalPath(file.canonicalPath)
-        }
+        embeddingIndexStore.deleteByCanonicalPath(file.canonicalPath)
         vaultRejected++
         continue
       }
@@ -84,7 +81,13 @@ class SemanticEmbeddingIndexer(
         continue
       }
 
-      val existingForFile = existingByPath[file.canonicalPath].orEmpty()
+      val needsEmbeddingLookup = textProvider.readiness == EmbeddingModelReadiness.READY ||
+        (file.mediaType == IndexableMediaType.IMAGE && imageProvider.readiness == EmbeddingModelReadiness.READY)
+      val existingForFile = if (needsEmbeddingLookup) {
+        embeddingIndexStore.getEmbeddingsForFile(file.canonicalPath)
+      } else {
+        emptyList()
+      }
       var fileUpdatedAnyModality = false
       var fileHadUnchangedModality = false
       var fileFailedAnyModality = false

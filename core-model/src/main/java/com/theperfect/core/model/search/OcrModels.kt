@@ -67,6 +67,25 @@ interface OcrTextStore {
 
   suspend fun getAllOcrRecords(): List<OcrTextRecord>
 
+  suspend fun searchReadyByExtractedText(
+    query: String,
+    limit: Int,
+    afterCanonicalPath: String = "",
+  ): List<OcrTextRecord> {
+    if (limit <= 0) return emptyList()
+    val needle = query.lowercase()
+    return getAllOcrRecords()
+      .asSequence()
+      .filter {
+        it.status == OcrReadinessState.READY &&
+          it.canonicalPath > afterCanonicalPath &&
+          it.extractedText.lowercase().contains(needle)
+      }
+      .sortedBy { it.canonicalPath }
+      .take(limit)
+      .toList()
+  }
+
   suspend fun upsertOcrRecord(record: OcrTextRecord)
 
   suspend fun deleteByCanonicalPath(canonicalPath: String)

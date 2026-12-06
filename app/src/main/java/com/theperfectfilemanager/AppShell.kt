@@ -256,6 +256,13 @@ internal fun createUnwiredSearchViewModel(): SearchUiViewModel {
 private class UnwiredFileInventoryStore : FileInventoryStore {
   override fun observeIndexedFiles(): Flow<List<IndexedFileMetadata>> = emptyFlow()
   override suspend fun getAllIndexedFiles(): List<IndexedFileMetadata> = emptyList()
+  override suspend fun countIndexedFiles(): Int = 0
+  override suspend fun getIndexedFilesByPaths(canonicalPaths: Collection<String>): List<IndexedFileMetadata> = emptyList()
+  override suspend fun searchByDisplayName(
+    query: String,
+    limit: Int,
+    afterCanonicalPath: String,
+  ): List<IndexedFileMetadata> = emptyList()
   override suspend fun upsertFile(record: IndexedFileMetadata) = Unit
   override suspend fun deleteByCanonicalPath(canonicalPath: String) = Unit
   override suspend fun deleteAll() = Unit
@@ -265,6 +272,11 @@ private class UnwiredOcrTextStore : OcrTextStore {
   override fun observeAllOcrRecords(): Flow<List<OcrTextRecord>> = emptyFlow()
   override suspend fun getOcrRecord(canonicalPath: String): OcrTextRecord? = null
   override suspend fun getAllOcrRecords(): List<OcrTextRecord> = emptyList()
+  override suspend fun searchReadyByExtractedText(
+    query: String,
+    limit: Int,
+    afterCanonicalPath: String,
+  ): List<OcrTextRecord> = emptyList()
   override suspend fun upsertOcrRecord(record: OcrTextRecord) = Unit
   override suspend fun deleteByCanonicalPath(canonicalPath: String) = Unit
   override suspend fun deleteAll() = Unit
@@ -275,6 +287,7 @@ private class UnwiredEmbeddingIndexStore : EmbeddingIndexStore {
   override suspend fun getEmbeddingsForFile(canonicalPath: String): List<EmbeddingVectorRecord> = emptyList()
   override suspend fun getEmbeddingsByModality(modality: EmbeddingModality): List<EmbeddingVectorRecord> = emptyList()
   override suspend fun getAllEmbeddings(): List<EmbeddingVectorRecord> = emptyList()
+  override suspend fun countEmbeddedFiles(): Int = 0
   override suspend fun replaceEmbeddingsForFile(
     canonicalPath: String,
     modality: EmbeddingModality,

@@ -6,6 +6,7 @@ import com.theperfect.core.model.search.OcrReadinessState
 import com.theperfect.core.model.search.OcrScript
 import com.theperfect.core.model.search.OcrTextRecord
 import com.theperfect.core.model.search.OcrTextStore
+import java.util.Locale
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
@@ -21,6 +22,20 @@ class RoomOcrTextStore(
 
   override suspend fun getAllOcrRecords(): List<OcrTextRecord> =
     ocrTextDao.getAll().map { it.toDomain() }
+
+  override suspend fun searchReadyByExtractedText(
+    query: String,
+    limit: Int,
+    afterCanonicalPath: String,
+  ): List<OcrTextRecord> {
+    if (limit <= 0) return emptyList()
+    return ocrTextDao.searchReadyByExtractedText(
+      readyStatus = OcrReadinessState.READY.name,
+      queryPattern = toSqlLikePattern(query),
+      afterCanonicalPath = afterCanonicalPath,
+      limit = limit,
+    ).map { it.toDomain() }
+  }
 
   override suspend fun upsertOcrRecord(record: OcrTextRecord) {
     ocrTextDao.upsert(record.toEntity())
@@ -87,6 +102,17 @@ class RoomOcrTextStore(
           }
         }
         .toSet()
+    }
+
+    fun toSqlLikePattern(rawQuery: String): String = buildString(rawQuery.length + 2) {
+      append('%')
+      for (ch in rawQuery.lowercase(Locale.ROOT)) {
+        if (ch == '\\' || ch == '%' || ch == '_') {
+          append('\\')
+        }
+        append(ch)
+      }
+      append('%')
     }
   }
 }

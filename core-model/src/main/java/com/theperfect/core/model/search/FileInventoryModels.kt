@@ -106,6 +106,29 @@ interface FileInventoryStore {
 
   suspend fun getAllIndexedFiles(): List<IndexedFileMetadata>
 
+  suspend fun countIndexedFiles(): Int = getAllIndexedFiles().size
+
+  suspend fun getIndexedFilesByPaths(canonicalPaths: Collection<String>): List<IndexedFileMetadata> {
+    if (canonicalPaths.isEmpty()) return emptyList()
+    val pathSet = canonicalPaths.toSet()
+    return getAllIndexedFiles().filter { it.canonicalPath in pathSet }
+  }
+
+  suspend fun searchByDisplayName(
+    query: String,
+    limit: Int,
+    afterCanonicalPath: String = "",
+  ): List<IndexedFileMetadata> {
+    if (limit <= 0) return emptyList()
+    val needle = query.lowercase()
+    return getAllIndexedFiles()
+      .asSequence()
+      .filter { it.canonicalPath > afterCanonicalPath && it.displayName.lowercase().contains(needle) }
+      .sortedBy { it.canonicalPath }
+      .take(limit)
+      .toList()
+  }
+
   suspend fun upsertFile(record: IndexedFileMetadata)
 
   suspend fun deleteByCanonicalPath(canonicalPath: String)

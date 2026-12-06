@@ -192,12 +192,104 @@ class RoomMapperSafeEnumParsingTest {
     assertEquals(EmbeddingModality.TEXT, forUnknownFile.single().modality)
   }
 
+  @Test
+  fun roomStores_escapeSqlLikeWildcards_andDelegateFilteredQueriesWithoutGetAll() = runTest {
+    assertEquals("%100\\%\\_tax\\\\q%", RoomFileInventoryStore.toSqlLikePattern("100%_Tax\\Q"))
+    assertEquals("%रसीद\\%108%", RoomOcrTextStore.toSqlLikePattern("रसीद%108"))
+
+    val fileDao = FakeIndexedFileDao(
+      listOf(
+        IndexedFileEntity(
+          canonicalPath = "/storage/emulated/0/docs/tax_2026.pdf",
+          volumeId = "primary",
+          displayName = "tax_2026.pdf",
+          mimeType = "application/pdf",
+          mediaType = "PDF",
+          sizeBytes = 100L,
+          lastModifiedEpochMs = 1_000L,
+          indexedAtEpochMs = 2_000L,
+        ),
+      ),
+    )
+    val ocrDao = FakeOcrTextDao(
+      listOf(
+        OcrTextEntity(
+          canonicalPath = "/storage/emulated/0/docs/tax_2026.pdf",
+          sourceSizeBytes = 100L,
+          sourceLastModifiedEpochMs = 1_000L,
+          readinessStatus = "READY",
+          extractedText = "रसीद 108",
+          detectedScripts = "DEVANAGARI",
+          pagesProcessed = 1,
+          pagesTotal = 1,
+          errorCode = null,
+          updatedAtEpochMs = 2_000L,
+        ),
+      ),
+    )
+    val blob = FloatVectorBlobCodec.encode(floatArrayOf(1f, 0f))
+    val embeddingDao = FakeEmbeddingVectorDao(
+      listOf(
+        EmbeddingVectorEntity(
+          canonicalPath = "/storage/emulated/0/docs/tax_2026.pdf",
+          chunkIndex = 0,
+          modality = "TEXT",
+          modelId = "m1",
+          vectorDimension = 2,
+          vectorBlob = blob,
+          sourceSizeBytes = 100L,
+          sourceLastModifiedEpochMs = 1_000L,
+          updatedAtEpochMs = 2_000L,
+        ),
+        EmbeddingVectorEntity(
+          canonicalPath = "/storage/emulated/0/docs/tax_2026.pdf",
+          chunkIndex = 1,
+          modality = "TEXT",
+          modelId = "m1",
+          vectorDimension = 2,
+          vectorBlob = blob,
+          sourceSizeBytes = 100L,
+          sourceLastModifiedEpochMs = 1_000L,
+          updatedAtEpochMs = 2_000L,
+        ),
+      ),
+    )
+
+    val fileStore = RoomFileInventoryStore(fileDao)
+    val ocrStore = RoomOcrTextStore(ocrDao)
+    val embeddingStore = RoomEmbeddingIndexStore(embeddingDao)
+
+    assertEquals(1, fileStore.countIndexedFiles())
+    assertEquals(1, fileStore.searchByDisplayName(query = "tax", limit = 5).size)
+    assertEquals(1, fileStore.getIndexedFilesByPaths(listOf("/storage/emulated/0/docs/tax_2026.pdf")).size)
+    assertEquals(1, ocrStore.searchReadyByExtractedText(query = "रसीद", limit = 5).size)
+    assertEquals(1, embeddingStore.countEmbeddedFiles())
+    assertEquals(0, fileDao.getAllCalls)
+    assertEquals(0, ocrDao.getAllCalls)
+    assertEquals(0, embeddingDao.getAllCalls)
+  }
+
   private class FakeIndexedFileDao(
     private val rows: List<IndexedFileEntity>,
   ) : IndexedFileDao {
+    var getAllCalls: Int = 0
     override suspend fun upsert(entity: IndexedFileEntity) = Unit
     override fun observeAll(): Flow<List<IndexedFileEntity>> = flowOf(rows)
-    override suspend fun getAll(): List<IndexedFileEntity> = rows
+    override suspend fun getAll(): List<IndexedFileEntity> {
+      getAllCalls++
+      return rows
+    }
+    override suspend fun countAll(): Int = rows.size
+    override suspend fun getByPaths(canonicalPaths: List<String>): List<IndexedFileEntity> =
+      rows.filter { it.canonicalPath in canonicalPaths }
+    override suspend fun searchByDisplayName(
+      queryPattern: String,
+      afterCanonicalPath: String,
+      limit: Int,
+    ): List<IndexedFileEntity> = rows
+      .filter { it.canonicalPath > afterCanonicalPath }
+      .sortedBy { it.canonicalPath }
+      .take(limit)
     override suspend fun deleteByPath(canonicalPath: String) = Unit
     override suspend fun deleteAll() = Unit
   }
@@ -205,12 +297,25 @@ class RoomMapperSafeEnumParsingTest {
   private class FakeOcrTextDao(
     private val rows: List<OcrTextEntity>,
   ) : OcrTextDao {
+    var getAllCalls: Int = 0
     override suspend fun upsert(entity: OcrTextEntity) = Unit
     override fun observeAll(): Flow<List<OcrTextEntity>> = flowOf(rows)
     override suspend fun getByPath(canonicalPath: String): OcrTextEntity? =
       rows.firstOrNull { it.canonicalPath == canonicalPath }
 
-    override suspend fun getAll(): List<OcrTextEntity> = rows
+    override suspend fun getAll(): List<OcrTextEntity> {
+      getAllCalls++
+      return rows
+    }
+    override suspend fun searchReadyByExtractedText(
+      readyStatus: String,
+      queryPattern: String,
+      afterCanonicalPath: String,
+      limit: Int,
+    ): List<OcrTextEntity> = rows
+      .filter { it.readinessStatus == readyStatus && it.canonicalPath > afterCanonicalPath }
+      .sortedBy { it.canonicalPath }
+      .take(limit)
     override suspend fun deleteByPath(canonicalPath: String) = Unit
     override suspend fun deleteAll() = Unit
   }
@@ -231,14 +336,19 @@ class RoomMapperSafeEnumParsingTest {
   private class FakeEmbeddingVectorDao(
     private val rows: List<EmbeddingVectorEntity>,
   ) : EmbeddingVectorDao {
+    var getAllCalls: Int = 0
     override fun observeCount(): Flow<Int> = flowOf(rows.size)
+    override suspend fun countDistinctFiles(): Int = rows.map { it.canonicalPath }.distinct().size
     override suspend fun getByPath(canonicalPath: String): List<EmbeddingVectorEntity> =
       rows.filter { it.canonicalPath == canonicalPath }
 
     override suspend fun getByModality(modality: String): List<EmbeddingVectorEntity> =
       rows.filter { it.modality == modality }
 
-    override suspend fun getAll(): List<EmbeddingVectorEntity> = rows
+    override suspend fun getAll(): List<EmbeddingVectorEntity> {
+      getAllCalls++
+      return rows
+    }
     override suspend fun insertAll(entities: List<EmbeddingVectorEntity>) = Unit
     override suspend fun deleteByPathAndModality(canonicalPath: String, modality: String) = Unit
     override suspend fun deleteByPath(canonicalPath: String) = Unit

@@ -139,6 +139,9 @@ interface EmbeddingIndexStore {
 
   suspend fun getAllEmbeddings(): List<EmbeddingVectorRecord>
 
+  suspend fun countEmbeddedFiles(): Int =
+    getAllEmbeddings().asSequence().map { it.canonicalPath }.distinct().count()
+
   /**
    * Atomically replaces all vectors for [canonicalPath] and [modality] in a single transaction
    * (docs/SEMANTIC_SEARCH_V2_PLAN.md Section 3: "Write one transaction per file").

@@ -22,6 +22,8 @@ class RoomEmbeddingIndexStore(
   override suspend fun getAllEmbeddings(): List<EmbeddingVectorRecord> =
     embeddingVectorDao.getAll().map { it.toDomain() }
 
+  override suspend fun countEmbeddedFiles(): Int = embeddingVectorDao.countDistinctFiles()
+
   override suspend fun replaceEmbeddingsForFile(
     canonicalPath: String,
     modality: EmbeddingModality,

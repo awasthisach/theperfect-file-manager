@@ -65,21 +65,10 @@ class LocalFileSearchCoordinator(
       .mapNotNull { SemanticEmbeddingIndexer.canonicalPathOrNull(File(it)) }
       .toSet()
 
-    val safeFiles = fileInventoryStore.getAllIndexedFiles().filter { file ->
-      val canonical = SemanticEmbeddingIndexer.canonicalPathOrNull(File(file.canonicalPath))
-        ?: file.canonicalPath
-      !SemanticEmbeddingIndexer.isVaultOrDatabasePath(canonical, normalizedVaultRoots)
-    }
-    val safePaths = safeFiles.mapTo(hashSetOf()) { it.canonicalPath }
+    val indexedFileCount = fileInventoryStore.countIndexedFiles()
     val skippedCount = checkpoint?.skippedFilesCount ?: 0
     val isIndexing = checkpoint?.status == IndexRunStatus.RUNNING
-
-    val embeddedFileCount = embeddingIndexStore.getAllEmbeddings()
-      .asSequence()
-      .filter { it.canonicalPath in safePaths }
-      .map { it.canonicalPath }
-      .distinct()
-      .count()
+    val embeddedFileCount = embeddingIndexStore.countEmbeddedFiles()
 
     if (useSemanticMode) {
       if (textProvider.readiness != EmbeddingModelReadiness.READY) {
@@ -87,7 +76,7 @@ class LocalFileSearchCoordinator(
           readiness = SearchReadinessState.NOT_SUPPORTED,
           modelReadiness = textProvider.readiness,
           results = emptyList(),
-          indexedFileCount = safeFiles.size,
+          indexedFileCount = indexedFileCount,
           embeddedFileCount = embeddedFileCount,
           skippedFileCount = skippedCount,
         )
@@ -124,7 +113,7 @@ class LocalFileSearchCoordinator(
 
     val trimmedQuery = query.trim()
     val readiness = computeLocalReadiness(
-      indexedFileCount = safeFiles.size,
+      indexedFileCount = indexedFileCount,
       skippedFileCount = skippedCount,
       checkpoint = checkpoint,
     )
@@ -134,7 +123,7 @@ class LocalFileSearchCoordinator(
         readiness = readiness,
         modelReadiness = textProvider.readiness,
         results = emptyList(),
-        indexedFileCount = safeFiles.size,
+        indexedFileCount = indexedFileCount,
         embeddedFileCount = embeddedFileCount,
         skippedFileCount = skippedCount,
       )
@@ -143,28 +132,74 @@ class LocalFileSearchCoordinator(
     val needle = trimmedQuery.lowercase(Locale.ROOT)
     val resultsByPath = LinkedHashMap<String, UnifiedSearchResultItem>()
 
-    // 1. Filename matches first (fast metadata match).
-    for (file in safeFiles) {
-      if (resultsByPath.size >= limit) break
-      if (file.displayName.lowercase(Locale.ROOT).contains(needle)) {
-        resultsByPath[file.canonicalPath] = UnifiedSearchResultItem(
-          canonicalPath = file.canonicalPath,
-          displayName = file.displayName,
-          mimeType = file.mimeType,
-          matchType = SearchMatchType.FILENAME,
-        )
+    // 1. Filename matches first (filtered and LIMIT-bounded in store/SQL, defensively vault-excluded).
+    var filenameCursor = ""
+    while (resultsByPath.size < limit) {
+      val remaining = limit - resultsByPath.size
+      val candidates = fileInventoryStore.searchByDisplayName(
+        query = trimmedQuery,
+        limit = remaining,
+        afterCanonicalPath = filenameCursor,
+      )
+      if (candidates.isEmpty()) break
+      for (file in candidates) {
+        val canonical = SemanticEmbeddingIndexer.canonicalPathOrNull(File(file.canonicalPath))
+          ?: file.canonicalPath
+        if (SemanticEmbeddingIndexer.isVaultOrDatabasePath(canonical, normalizedVaultRoots)) {
+          continue
+        }
+        if (file.displayName.lowercase(Locale.ROOT).contains(needle)) {
+          resultsByPath[file.canonicalPath] = UnifiedSearchResultItem(
+            canonicalPath = file.canonicalPath,
+            displayName = file.displayName,
+            mimeType = file.mimeType,
+            matchType = SearchMatchType.FILENAME,
+          )
+          if (resultsByPath.size >= limit) break
+        }
       }
+      if (candidates.size < remaining) break
+      val nextCursor = candidates.last().canonicalPath
+      if (nextCursor <= filenameCursor) break
+      filenameCursor = nextCursor
     }
 
-    // 2. Indexed OCR text matches for remaining slots (bounded, vault-excluded).
-    if (resultsByPath.size < limit) {
-      val filesByPath = safeFiles.associateBy { it.canonicalPath }
-      val ocrRecords = ocrTextStore.getAllOcrRecords()
-      for (ocr in ocrRecords) {
+    // 2. Indexed OCR text matches for remaining slots (filtered and LIMIT-bounded, vault-excluded).
+    var ocrCursor = ""
+    while (resultsByPath.size < limit) {
+      val remaining = limit - resultsByPath.size
+      val ocrCandidates = ocrTextStore.searchReadyByExtractedText(
+        query = trimmedQuery,
+        limit = remaining,
+        afterCanonicalPath = ocrCursor,
+      )
+      if (ocrCandidates.isEmpty()) break
+
+      val candidatePaths = ocrCandidates
+        .asSequence()
+        .filter { it.status == OcrReadinessState.READY && it.canonicalPath !in resultsByPath }
+        .filter { ocr ->
+          val canonical = SemanticEmbeddingIndexer.canonicalPathOrNull(File(ocr.canonicalPath))
+            ?: ocr.canonicalPath
+          !SemanticEmbeddingIndexer.isVaultOrDatabasePath(canonical, normalizedVaultRoots)
+        }
+        .map { it.canonicalPath }
+        .toList()
+
+      val filesByPath = if (candidatePaths.isEmpty()) {
+        emptyMap()
+      } else {
+        fileInventoryStore.getIndexedFilesByPaths(candidatePaths).associateBy { it.canonicalPath }
+      }
+
+      for (ocr in ocrCandidates) {
         if (resultsByPath.size >= limit) break
         if (ocr.status != OcrReadinessState.READY) continue
         if (ocr.canonicalPath in resultsByPath) continue
         val file = filesByPath[ocr.canonicalPath] ?: continue
+        val canonical = SemanticEmbeddingIndexer.canonicalPathOrNull(File(file.canonicalPath))
+          ?: file.canonicalPath
+        if (SemanticEmbeddingIndexer.isVaultOrDatabasePath(canonical, normalizedVaultRoots)) continue
         val matchIdx = ocr.extractedText.lowercase(Locale.ROOT).indexOf(needle)
         if (matchIdx >= 0) {
           val snippetStart = maxOf(0, matchIdx - 24)
@@ -179,13 +214,18 @@ class LocalFileSearchCoordinator(
           )
         }
       }
+
+      if (ocrCandidates.size < remaining) break
+      val nextCursor = ocrCandidates.last().canonicalPath
+      if (nextCursor <= ocrCursor) break
+      ocrCursor = nextCursor
     }
 
     return LocalSearchSnapshot(
       readiness = readiness,
       modelReadiness = textProvider.readiness,
       results = resultsByPath.values.toList(),
-      indexedFileCount = safeFiles.size,
+      indexedFileCount = indexedFileCount,
       embeddedFileCount = embeddedFileCount,
       skippedFileCount = skippedCount,
     )

@@ -13,6 +13,9 @@ interface EmbeddingVectorDao {
   @Query("SELECT COUNT(*) FROM embedding_vectors")
   fun observeCount(): Flow<Int>
 
+  @Query("SELECT COUNT(DISTINCT canonical_path) FROM embedding_vectors")
+  suspend fun countDistinctFiles(): Int
+
   @Query(
     """
     SELECT * FROM embedding_vectors
