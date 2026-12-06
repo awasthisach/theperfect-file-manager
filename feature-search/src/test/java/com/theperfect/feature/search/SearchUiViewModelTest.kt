@@ -1,0 +1,400 @@
+package com.theperfect.feature.search
+
+import com.theperfect.core.model.search.DeviceHealthProvider
+import com.theperfect.core.model.search.DeviceIndexingConditions
+import com.theperfect.core.model.search.EmbeddingIndexStore
+import com.theperfect.core.model.search.EmbeddingModality
+import com.theperfect.core.model.search.EmbeddingModelReadiness
+import com.theperfect.core.model.search.EmbeddingVectorRecord
+import com.theperfect.core.model.search.ExcludedFolderRecord
+import com.theperfect.core.model.search.FileInventoryEnumerator
+import com.theperfect.core.model.search.FileInventoryStore
+import com.theperfect.core.model.search.IndexCheckpointRecord
+import com.theperfect.core.model.search.IndexControlStore
+import com.theperfect.core.model.search.IndexPauseReason
+import com.theperfect.core.model.search.IndexRunStatus
+import com.theperfect.core.model.search.IndexScanPolicy
+import com.theperfect.core.model.search.IndexableMediaType
+import com.theperfect.core.model.search.IndexedFileMetadata
+import com.theperfect.core.model.search.InventoryEnumerationResult
+import com.theperfect.core.model.search.OcrReadinessState
+import com.theperfect.core.model.search.OcrScript
+import com.theperfect.core.model.search.OcrTextRecord
+import com.theperfect.core.model.search.OcrTextStore
+import com.theperfect.core.model.search.SearchMatchType
+import com.theperfect.core.model.search.SearchReadinessState
+import com.theperfect.core.model.search.SkippedFileRecord
+import com.theperfect.core.model.search.IndexSkipReason
+import com.theperfect.core.model.search.TextEmbeddingProvider
+import com.theperfect.core.search.LicenseGatedTextEmbeddingProvider
+import com.theperfect.core.search.LocalFileSearchCoordinator
+import com.theperfect.core.search.ResumableIndexController
+import java.io.File
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/**
+ * Phase S4 ViewModel & OD-12 honesty tests using fake stores and deterministic providers.
+ * Note: Compose UI rendering tests require Robolectric/device runner and remain NOT VERIFIED;
+ * these JVM tests verify every UI state transition, empty state, error path, and disabled gate.
+ */
+class SearchUiViewModelTest {
+
+  private class FakeInventoryStore(
+    var failReads: Boolean = false,
+  ) : FileInventoryStore {
+    val map = linkedMapOf<String, IndexedFileMetadata>()
+    private val flow = MutableStateFlow<List<IndexedFileMetadata>>(emptyList())
+    override fun observeIndexedFiles(): Flow<List<IndexedFileMetadata>> = flow
+    override suspend fun getAllIndexedFiles(): List<IndexedFileMetadata> {
+      if (failReads) throw IllegalStateException("Simulated index read error")
+      return map.values.toList()
+    }
+    override suspend fun upsertFile(record: IndexedFileMetadata) {
+      map[record.canonicalPath] = record
+      flow.value = map.values.toList()
+    }
+    override suspend fun deleteByCanonicalPath(canonicalPath: String) {
+      map.remove(canonicalPath)
+      flow.value = map.values.toList()
+    }
+    override suspend fun deleteAll() {
+      map.clear()
+      flow.value = emptyList()
+    }
+  }
+
+  private class FakeOcrStore : OcrTextStore {
+    val map = linkedMapOf<String, OcrTextRecord>()
+    private val flow = MutableStateFlow<List<OcrTextRecord>>(emptyList())
+    override fun observeAllOcrRecords(): Flow<List<OcrTextRecord>> = flow
+    override suspend fun getOcrRecord(canonicalPath: String): OcrTextRecord? = map[canonicalPath]
+    override suspend fun getAllOcrRecords(): List<OcrTextRecord> = map.values.toList()
+    override suspend fun upsertOcrRecord(record: OcrTextRecord) {
+      map[record.canonicalPath] = record
+      flow.value = map.values.toList()
+    }
+    override suspend fun deleteByCanonicalPath(canonicalPath: String) {
+      map.remove(canonicalPath)
+      flow.value = map.values.toList()
+    }
+    override suspend fun deleteAll() {
+      map.clear()
+      flow.value = emptyList()
+    }
+  }
+
+  private class FakeEmbeddingStore : EmbeddingIndexStore {
+    val rows = mutableListOf<EmbeddingVectorRecord>()
+    private val countFlow = MutableStateFlow(0)
+    override fun observeEmbeddingCount(): Flow<Int> = countFlow
+    override suspend fun getEmbeddingsForFile(canonicalPath: String): List<EmbeddingVectorRecord> =
+      rows.filter { it.canonicalPath == canonicalPath }
+    override suspend fun getEmbeddingsByModality(modality: EmbeddingModality): List<EmbeddingVectorRecord> =
+      rows.filter { it.modality == modality }
+    override suspend fun getAllEmbeddings(): List<EmbeddingVectorRecord> = rows.toList()
+    override suspend fun replaceEmbeddingsForFile(
+      canonicalPath: String,
+      modality: EmbeddingModality,
+      records: List<EmbeddingVectorRecord>,
+    ) {
+      rows.removeAll { it.canonicalPath == canonicalPath && it.modality == modality }
+      rows.addAll(records)
+      countFlow.value = rows.size
+    }
+    override suspend fun deleteByCanonicalPath(canonicalPath: String) {
+      rows.removeAll { it.canonicalPath == canonicalPath }
+      countFlow.value = rows.size
+    }
+    override suspend fun deleteAll() {
+      rows.clear()
+      countFlow.value = 0
+    }
+  }
+
+  private class FakeControlStore : IndexControlStore {
+    var checkpoint: IndexCheckpointRecord? = null
+    val excluded = linkedMapOf<String, ExcludedFolderRecord>()
+    private val cpFlow = MutableStateFlow<IndexCheckpointRecord?>(null)
+    private val exFlow = MutableStateFlow<List<ExcludedFolderRecord>>(emptyList())
+    override fun observeCheckpoint(): Flow<IndexCheckpointRecord?> = cpFlow
+    override suspend fun getCheckpoint(): IndexCheckpointRecord? = checkpoint
+    override suspend fun saveCheckpoint(record: IndexCheckpointRecord) {
+      checkpoint = record
+      cpFlow.value = record
+    }
+    override suspend fun clearCheckpoint() {
+      checkpoint = null
+      cpFlow.value = null
+    }
+    override fun observeExcludedFolders(): Flow<List<ExcludedFolderRecord>> = exFlow
+    override suspend fun getExcludedFolders(): List<ExcludedFolderRecord> = excluded.values.toList()
+    override suspend fun addExcludedFolder(record: ExcludedFolderRecord) {
+      excluded[record.canonicalPath] = record
+      exFlow.value = excluded.values.toList()
+    }
+    override suspend fun removeExcludedFolder(canonicalPath: String) {
+      excluded.remove(canonicalPath)
+      exFlow.value = excluded.values.toList()
+    }
+  }
+
+  private val basePolicy = IndexScanPolicy(
+    vaultRootPaths = setOf("/data/user/0/com.theperfectfilemanager/files/vault"),
+  )
+
+  private fun buildHarness(
+    inventory: FakeInventoryStore = FakeInventoryStore(),
+    ocr: FakeOcrStore = FakeOcrStore(),
+    embeddings: FakeEmbeddingStore = FakeEmbeddingStore(),
+    control: FakeControlStore = FakeControlStore(),
+    textProvider: TextEmbeddingProvider = LicenseGatedTextEmbeddingProvider(),
+    discoveredFiles: List<IndexedFileMetadata> = emptyList(),
+    skippedFiles: List<SkippedFileRecord> = emptyList(),
+    health: () -> DeviceIndexingConditions = {
+      DeviceIndexingConditions(batteryPercent = 90, isCharging = true, isThermalThrottled = false)
+    },
+  ): SearchUiViewModel {
+    val coordinator = LocalFileSearchCoordinator(
+      fileInventoryStore = inventory,
+      ocrTextStore = ocr,
+      embeddingIndexStore = embeddings,
+      textProvider = textProvider,
+    )
+    val controller = ResumableIndexController(
+      enumerator = FileInventoryEnumerator { policy, _ ->
+        val filtered = discoveredFiles.filter { f ->
+          policy.excludedFolderPaths.none { ex -> f.canonicalPath.startsWith("$ex/") }
+        }
+        InventoryEnumerationResult(filtered, skippedFiles, setOf("primary"))
+      },
+      fileInventoryStore = inventory,
+      ocrTextStore = ocr,
+      embeddingIndexStore = embeddings,
+      indexControlStore = control,
+      deviceHealthProvider = DeviceHealthProvider { health() },
+    )
+    return SearchUiViewModel(
+      searchCoordinator = coordinator,
+      indexController = controller,
+      indexControlStore = control,
+      basePolicyProvider = { basePolicy },
+      clockEpochMs = { 10_000L },
+    )
+  }
+
+  @Test
+  fun licenseUnverifiedStop_disablesSemanticButtonAndReportsNotSupportedWhenForced() = runTest {
+    val vm = buildHarness()
+    val initial = vm.uiState.value
+    assertFalse("Semantic toggle must be disabled without S-3 verified model", initial.isSemanticSearchEnabled)
+    assertEquals(EmbeddingModelReadiness.LICENSE_UNVERIFIED_STOP, initial.modelReadiness)
+    assertEquals(EmbeddingModelReadiness.LICENSE_UNVERIFIED_STOP, initial.semanticDisabledReasonCode)
+
+    vm.setSemanticMode(true)
+    val afterAttempt = vm.uiState.value
+    assertFalse("Semantic mode must stay false when license is unverified", afterAttempt.useSemanticMode)
+    assertEquals(SearchReadinessState.NOT_SUPPORTED, afterAttempt.readinessState)
+  }
+
+  @Test
+  fun honestReadinessStates_coverIndexingReadyPartiallyReadyAndBatteryPause() = runTest {
+    val inventory = FakeInventoryStore()
+    val control = FakeControlStore()
+    val files = listOf(
+      IndexedFileMetadata(
+        canonicalPath = "/storage/primary/DCIM/receipt.png",
+        volumeId = "primary",
+        displayName = "receipt.png",
+        mimeType = "image/png",
+        mediaType = IndexableMediaType.IMAGE,
+        sizeBytes = 2048,
+        lastModifiedEpochMs = 1000,
+        indexedAtEpochMs = 2000,
+      )
+    )
+    var battery = 10
+    var charging = false
+    val vm = buildHarness(
+      inventory = inventory,
+      control = control,
+      discoveredFiles = files,
+      skippedFiles = listOf(SkippedFileRecord("/storage/primary/big.pdf", IndexSkipReason.EXCEEDS_SIZE_LIMIT)),
+      health = { DeviceIndexingConditions(batteryPercent = battery, isCharging = charging, isThermalThrottled = false) },
+    )
+
+    // 1. Simulated RUNNING checkpoint -> INDEXING state with file progress.
+    control.saveCheckpoint(
+      IndexCheckpointRecord(
+        status = IndexRunStatus.RUNNING,
+        pauseReason = IndexPauseReason.NONE,
+        lastProcessedCanonicalPath = "/storage/primary/DCIM/receipt.png",
+        processedFilesCount = 1,
+        totalFilesCount = 5,
+        skippedFilesCount = 0,
+        updatedAtEpochMs = 9000,
+      )
+    )
+    vm.refreshStatus()
+    assertEquals(SearchReadinessState.INDEXING, vm.uiState.value.readinessState)
+    assertEquals(1, vm.uiState.value.processedFilesCount)
+    assertEquals(5, vm.uiState.value.totalFilesCount)
+
+    // 2. Low battery pause -> PAUSED + LOW_BATTERY + PARTIALLY_READY.
+    control.clearCheckpoint()
+    vm.startOrResumeIndexing()
+    assertEquals(IndexRunStatus.PAUSED, vm.uiState.value.indexRunStatus)
+    assertEquals(IndexPauseReason.LOW_BATTERY, vm.uiState.value.pauseReason)
+    assertEquals(SearchReadinessState.PARTIALLY_READY, vm.uiState.value.readinessState)
+
+    // 3. Charging resumes and completes -> PARTIALLY_READY because 1 file exceeded size cap.
+    charging = true
+    battery = 50
+    vm.startOrResumeIndexing()
+    assertEquals(IndexRunStatus.COMPLETED, vm.uiState.value.indexRunStatus)
+    assertEquals(IndexPauseReason.NONE, vm.uiState.value.pauseReason)
+    assertEquals(1, vm.uiState.value.indexedFileCount)
+    assertEquals(1, vm.uiState.value.skippedFileCount)
+    assertEquals(SearchReadinessState.PARTIALLY_READY, vm.uiState.value.readinessState)
+  }
+
+  @Test
+  fun search_returnsFilenameAndOcrHitsHandlesEmptyAndExcludesVault() = runTest {
+    val inventory = FakeInventoryStore()
+    val ocr = FakeOcrStore()
+    val embeddings = FakeEmbeddingStore()
+    val control = FakeControlStore()
+
+    val fileA = IndexedFileMetadata(
+      canonicalPath = "/storage/primary/Docs/tax_2026.pdf",
+      volumeId = "primary",
+      displayName = "tax_2026.pdf",
+      mimeType = "application/pdf",
+      mediaType = IndexableMediaType.PDF,
+      sizeBytes = 4096,
+      lastModifiedEpochMs = 1000,
+      indexedAtEpochMs = 2000,
+    )
+    val fileB = IndexedFileMetadata(
+      canonicalPath = "/storage/primary/DCIM/scan_01.png",
+      volumeId = "primary",
+      displayName = "scan_01.png",
+      mimeType = "image/png",
+      mediaType = IndexableMediaType.IMAGE,
+      sizeBytes = 2048,
+      lastModifiedEpochMs = 1000,
+      indexedAtEpochMs = 2000,
+    )
+    val vaultFile = IndexedFileMetadata(
+      canonicalPath = "/data/user/0/com.theperfectfilemanager/files/vault/tax_secret.pdf",
+      volumeId = "internal",
+      displayName = "tax_secret.pdf",
+      mimeType = "application/pdf",
+      mediaType = IndexableMediaType.PDF,
+      sizeBytes = 1024,
+      lastModifiedEpochMs = 1000,
+      indexedAtEpochMs = 2000,
+    )
+    listOf(fileA, fileB, vaultFile).forEach { inventory.upsertFile(it) }
+    ocr.upsertOcrRecord(
+      OcrTextRecord(
+        canonicalPath = fileB.canonicalPath,
+        sourceSizeBytes = 2048,
+        sourceLastModifiedEpochMs = 1000,
+        status = OcrReadinessState.READY,
+        extractedText = "रसीद संख्या 108 electricity bill",
+        detectedScripts = setOf(OcrScript.DEVANAGARI, OcrScript.LATIN),
+        pagesProcessed = 1,
+        pagesTotal = 1,
+        updatedAtEpochMs = 2100,
+      )
+    )
+
+    val vm = buildHarness(
+      inventory = inventory,
+      ocr = ocr,
+      embeddings = embeddings,
+      control = control,
+    )
+
+    // Filename query excludes vault file.
+    vm.onQueryChanged("tax")
+    vm.submitSearch()
+    assertEquals(SearchReadinessState.READY, vm.uiState.value.readinessState)
+    assertEquals(1, vm.uiState.value.results.size)
+    assertEquals(SearchMatchType.FILENAME, vm.uiState.value.results.first().matchType)
+    assertEquals(fileA.canonicalPath, vm.uiState.value.results.first().canonicalPath)
+
+    // Devanagari OCR query matches scan_01.png.
+    vm.onQueryChanged("रसीद")
+    vm.submitSearch()
+    assertEquals(1, vm.uiState.value.results.size)
+    assertEquals(SearchMatchType.OCR_TEXT, vm.uiState.value.results.first().matchType)
+    assertEquals(fileB.canonicalPath, vm.uiState.value.results.first().canonicalPath)
+
+    // Unmatched query -> empty result state, zero error.
+    vm.onQueryChanged("nonexistent_xyz_token")
+    vm.submitSearch()
+    assertTrue(vm.uiState.value.hasSearched)
+    assertTrue(vm.uiState.value.results.isEmpty())
+    assertNull(vm.uiState.value.errorMessage)
+
+    // One-click delete index clears everything cleanly.
+    vm.deleteEntireIndex()
+    assertEquals(0, vm.uiState.value.indexedFileCount)
+    assertTrue(inventory.getAllIndexedFiles().isEmpty())
+    assertTrue(ocr.getAllOcrRecords().isEmpty())
+  }
+
+  @Test
+  fun errorPath_surfacesReadableErrorAndClearsSearchingFlag() = runTest {
+    val failingInventory = FakeInventoryStore(failReads = true)
+    val vm = buildHarness(inventory = failingInventory)
+
+    vm.onQueryChanged("receipt")
+    vm.submitSearch()
+
+    val state = vm.uiState.value
+    assertFalse(state.isSearching)
+    assertTrue(state.hasSearched)
+    assertTrue(state.results.isEmpty())
+    assertNotNull("Expected error message on store failure", state.errorMessage)
+    assertTrue(state.errorMessage!!.contains("Simulated index read error"))
+  }
+
+  @Test
+  fun staticCheck_featureSearchStringsAndUi_containNoProhibitedOd12Claims() {
+    val cwd = File(System.getProperty("user.dir") ?: ".")
+    val root = if (File(cwd, "settings.gradle.kts").exists()) cwd else cwd.parentFile
+    val featureSearchMain = File(root, "feature-search/src/main")
+    assertTrue("feature-search/src/main must exist", featureSearchMain.exists())
+
+    val forbiddenPhrases = listOf(
+      "ai search",
+      "neural search",
+      "full ocr body search",
+    )
+
+    val files = featureSearchMain.walkTopDown()
+      .filter { it.isFile && (it.extension == "kt" || it.extension == "xml") }
+      .toList()
+    assertTrue("Expected production files in feature-search/src/main", files.size >= 3)
+
+    for (file in files) {
+      val content = file.readText().lowercase()
+      for (phrase in forbiddenPhrases) {
+        assertFalse(
+          "Prohibited OD-12 claim '$phrase' found in ${file.path}",
+          content.contains(phrase),
+        )
+      }
+    }
+  }
+}

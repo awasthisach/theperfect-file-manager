@@ -40,6 +40,11 @@ object DatabaseMigrations {
     "CREATE INDEX IF NOT EXISTS `index_embedding_vectors_updated_at_epoch_ms` ON `embedding_vectors` (`updated_at_epoch_ms`)",
   )
 
+  val MIGRATION_5_6_STATEMENTS: List<String> = listOf(
+    "CREATE TABLE IF NOT EXISTS `index_control_checkpoint` (`id` INTEGER NOT NULL, `status` TEXT NOT NULL, `pause_reason` TEXT NOT NULL, `last_processed_canonical_path` TEXT, `processed_files_count` INTEGER NOT NULL, `total_files_count` INTEGER NOT NULL, `skipped_files_count` INTEGER NOT NULL, `last_error_code` TEXT, `updated_at_epoch_ms` INTEGER NOT NULL, PRIMARY KEY(`id`))",
+    "CREATE TABLE IF NOT EXISTS `excluded_folders` (`canonical_path` TEXT NOT NULL, `added_at_epoch_ms` INTEGER NOT NULL, PRIMARY KEY(`canonical_path`))",
+  )
+
   val MIGRATION_1_2: Migration = object : Migration(1, 2) {
     override fun migrate(db: SupportSQLiteDatabase) {
       db.execSQL("PRAGMA foreign_keys = ON")
@@ -76,10 +81,20 @@ object DatabaseMigrations {
     }
   }
 
+  val MIGRATION_5_6: Migration = object : Migration(5, 6) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+      db.execSQL("PRAGMA foreign_keys = ON")
+      for (statement in MIGRATION_5_6_STATEMENTS) {
+        db.execSQL(statement)
+      }
+    }
+  }
+
   val ALL: Array<Migration> = arrayOf(
     MIGRATION_1_2,
     MIGRATION_2_3,
     MIGRATION_3_4,
     MIGRATION_4_5,
+    MIGRATION_5_6,
   )
 }
