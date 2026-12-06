@@ -35,6 +35,74 @@ class PassphrasePolicyAndWrapperTest {
   }
 
   @Test
+  fun passphrasePolicy_rejectsExcessiveRepetitionAndSequentialRuns() {
+    val weakCandidates = listOf(
+      "aaaaaaaaabcd" to PassphrasePolicy.REASON_EXCESSIVE_REPETITION,
+      "aaaaaaa!@#12" to PassphrasePolicy.REASON_EXCESSIVE_REPETITION,
+      "abcdefghijkl" to PassphrasePolicy.REASON_SEQUENTIAL_CHARS,
+      "zyxwvutsrqpo" to PassphrasePolicy.REASON_SEQUENTIAL_CHARS,
+      "123456789012" to PassphrasePolicy.REASON_DIGITS_ONLY_PIN_FORBIDDEN,
+      "vault!123999" to PassphrasePolicy.REASON_SEQUENTIAL_CHARS,
+      "vault!987444" to PassphrasePolicy.REASON_SEQUENTIAL_CHARS,
+      "Vault!AbC999" to PassphrasePolicy.REASON_SEQUENTIAL_CHARS,
+    )
+
+    for ((candidate, expectedReason) in weakCandidates) {
+      var thrown: WeakPassphraseException? = null
+      try {
+        PassphrasePolicy.validate(candidate.toCharArray())
+      } catch (e: WeakPassphraseException) {
+        thrown = e
+      }
+      assertNotNull("Expected WeakPassphraseException for '$candidate'", thrown)
+      assertEquals("Unexpected reasonCode for '$candidate'", expectedReason, thrown!!.reasonCode)
+    }
+  }
+
+  @Test
+  fun passphrasePolicy_acceptsValidPassphrasesAtBoundaryAndDoesNotBlockLegacyUnlock() {
+    // Exactly half of length (6 'a' out of 12) with no 3-char sequence is allowed.
+    PassphrasePolicy.validate("a!a@a#a\$a%a^".toCharArray())
+    // Strong multi-word passphrase with 2-char adjacent pairs (e.g. "rs", "st") is allowed.
+    PassphrasePolicy.validate("correct-horse-battery-staple-2026".toCharArray())
+
+    // Existing vault created with an older low-entropy passphrase must still unwrap/unlock.
+    val legacyPassphrase = "aaaaaaaaabcd"
+    val masterDek = ByteArray(VaultCryptoConstants.MASTER_DEK_BYTES).also { SecureRandom().nextBytes(it) }
+    val salt = ByteArray(PassphraseKeyWrapper.SALT_BYTES).also { SecureRandom().nextBytes(it) }
+    val iv = ByteArray(VaultCryptoConstants.GCM_IV_BYTES).also { SecureRandom().nextBytes(it) }
+    val iterations = 20_000
+
+    val factory = javax.crypto.SecretKeyFactory.getInstance(PassphraseKeyWrapper.KDF_ALGORITHM)
+    val keySpec = javax.crypto.spec.PBEKeySpec(
+      legacyPassphrase.toCharArray(),
+      salt,
+      iterations,
+      VaultCryptoConstants.AES_KEY_BITS,
+    )
+    val derived = factory.generateSecret(keySpec).encoded
+    keySpec.clearPassword()
+    val cipher = javax.crypto.Cipher.getInstance(VaultCryptoConstants.AES_GCM_TRANSFORMATION)
+    cipher.init(
+      javax.crypto.Cipher.ENCRYPT_MODE,
+      javax.crypto.spec.SecretKeySpec(derived, "AES"),
+      javax.crypto.spec.GCMParameterSpec(VaultCryptoConstants.GCM_TAG_BITS, iv),
+    )
+    cipher.updateAAD("the_perfect_vault_dek_v1|passphrase".toByteArray(Charsets.UTF_8))
+    val legacyWrapped = PassphraseWrappedDek(
+      salt = salt,
+      iv = iv,
+      ciphertextWithTag = cipher.doFinal(masterDek),
+      iterations = iterations,
+      kdfAlgorithm = PassphraseKeyWrapper.KDF_ALGORITHM,
+    )
+
+    val wrapper = PassphraseKeyWrapper(iterations = iterations)
+    val unlockedDek = wrapper.unwrapDek(legacyPassphrase.toCharArray(), legacyWrapped)
+    assertArrayEquals(masterDek, unlockedDek)
+  }
+
+  @Test
   fun passphraseWrapper_roundTripsDekWipesPassphraseBufferAndRejectsWrongOrTamperedInput() {
     assertTrue(
       "Production PBKDF2 default must be >= 600,000 iterations",

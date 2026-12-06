@@ -12,18 +12,23 @@ import javax.crypto.spec.PBEKeySpec
 import javax.crypto.spec.SecretKeySpec
 
 /**
- * Enforces OD-05 passphrase strength rules:
+ * Enforces OD-05 passphrase strength rules (creation/rotation only; never applied on unlock):
  * - Sole 4-6 digit PINs (and any digits-only PINs) are strictly rejected.
  * - Minimum length is 12 non-blank characters with at least 4 distinct characters.
+ * - No single character may exceed half of the total passphrase length.
+ * - No run of 3 or more consecutive ascending or descending characters is allowed.
  */
 object PassphrasePolicy {
   const val MIN_PASSPHRASE_LENGTH: Int = 12
   const val MIN_DISTINCT_CHARS: Int = 4
+  const val MIN_SEQUENTIAL_RUN_LENGTH: Int = 3
 
   const val REASON_BLANK: String = "PASSPHRASE_BLANK"
   const val REASON_TOO_SHORT: String = "PASSPHRASE_TOO_SHORT"
   const val REASON_DIGITS_ONLY_PIN_FORBIDDEN: String = "DIGITS_ONLY_PIN_FORBIDDEN"
   const val REASON_LOW_VARIETY: String = "PASSPHRASE_LOW_VARIETY"
+  const val REASON_EXCESSIVE_REPETITION: String = "PASSPHRASE_EXCESSIVE_REPETITION"
+  const val REASON_SEQUENTIAL_CHARS: String = "PASSPHRASE_SEQUENTIAL_CHARS"
 
   fun validate(passphrase: CharArray) {
     if (passphrase.isEmpty() || passphrase.all { it.isWhitespace() }) {
@@ -44,13 +49,48 @@ object PassphrasePolicy {
         message = "Vault passphrase must be at least $MIN_PASSPHRASE_LENGTH characters.",
       )
     }
-    val distinctCount = passphrase.toSet().size
-    if (distinctCount < MIN_DISTINCT_CHARS) {
+    val frequencyByChar = HashMap<Char, Int>()
+    var maxFrequency = 0
+    for (ch in passphrase) {
+      val count = (frequencyByChar[ch] ?: 0) + 1
+      frequencyByChar[ch] = count
+      if (count > maxFrequency) {
+        maxFrequency = count
+      }
+    }
+    if (frequencyByChar.size < MIN_DISTINCT_CHARS) {
       throw WeakPassphraseException(
         reasonCode = REASON_LOW_VARIETY,
         message = "Vault passphrase must contain at least $MIN_DISTINCT_CHARS distinct characters.",
       )
     }
+    if (maxFrequency > passphrase.size / 2) {
+      throw WeakPassphraseException(
+        reasonCode = REASON_EXCESSIVE_REPETITION,
+        message = "No single character may make up more than half of the vault passphrase.",
+      )
+    }
+    if (hasSequentialRun(passphrase)) {
+      throw WeakPassphraseException(
+        reasonCode = REASON_SEQUENTIAL_CHARS,
+        message = "Vault passphrase must not contain $MIN_SEQUENTIAL_RUN_LENGTH or more consecutive ascending or descending characters.",
+      )
+    }
+  }
+
+  private fun hasSequentialRun(passphrase: CharArray): Boolean {
+    if (passphrase.size < MIN_SEQUENTIAL_RUN_LENGTH) return false
+    for (i in 0..passphrase.size - MIN_SEQUENTIAL_RUN_LENGTH) {
+      val first = passphrase[i].lowercaseChar().code
+      val second = passphrase[i + 1].lowercaseChar().code
+      val third = passphrase[i + 2].lowercaseChar().code
+      val firstStep = second - first
+      val secondStep = third - second
+      if ((firstStep == 1 && secondStep == 1) || (firstStep == -1 && secondStep == -1)) {
+        return true
+      }
+    }
+    return false
   }
 }
 
