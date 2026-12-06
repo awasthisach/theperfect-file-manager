@@ -7,9 +7,6 @@ import com.theperfect.core.model.search.OcrReadinessState
 import com.theperfect.core.model.search.OcrScript
 import com.theperfect.core.model.search.OcrTextRecord
 import com.theperfect.core.model.search.OcrTextStore
-import java.awt.Color
-import java.awt.Font
-import java.awt.image.BufferedImage
 import java.io.File
 import javax.imageio.ImageIO
 import kotlinx.coroutines.flow.Flow
@@ -17,6 +14,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -24,16 +22,16 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 
 /**
- * JVM fixture contract tests for known-text English and Devanagari PNG image fixtures.
+ * JVM fixture contract tests validating the committed static OCR fixtures on disk:
+ * - `ocr_fixtures/english_sample.png`
+ * - `ocr_fixtures/devanagari_sample.png`
+ * - `ocr_fixtures/scanned_sample.pdf`
  *
  * IMPORTANT HONESTY NOTICE (DEVICE-ONLY BOUNDARY):
- * Real ML Kit native inference (`MlKitBundledTextRecognizer` + native `.so` models) cannot execute
- * on a Linux JVM without an Android device/emulator. Therefore, this test verifies:
- * 1. Ground-truth English and Devanagari fixtures load cleanly and render valid PNG files on disk.
- * 2. [OnDeviceOcrProcessor] decodes, merges scripts, and persists expected UTF-8 Latin & Devanagari
- *    text via a fixture-backed fake recognizer.
- * Real ML Kit recognition accuracy on these fixtures remains `DEVICE-ONLY / NOT VERIFIED` until
- * executed on physical Android hardware.
+ * Real ML Kit native inference (`MlKitBundledTextRecognizer` + `AndroidOcrPageDecoder`) cannot run
+ * on a Linux JVM without an Android device. Real ML Kit recognition accuracy against these exact
+ * fixtures lives in `core-ocr/src/androidTest/java/com/theperfect/core/ocr/MlKitDeviceOcrTest.kt`
+ * and remains `NOT VERIFIED` until executed on physical Android hardware.
  */
 class OcrFixtureContractTest {
 
@@ -61,61 +59,81 @@ class OcrFixtureContractTest {
     }
   }
 
-  private fun readExpectedFixtureText(resourceName: String): String {
+  private fun readResourceBytes(resourceName: String): ByteArray {
     val stream = javaClass.classLoader?.getResourceAsStream("ocr_fixtures/$resourceName")
-    assertNotNull("Expected test fixture resource missing: ocr_fixtures/$resourceName", stream)
-    return stream!!.bufferedReader(Charsets.UTF_8).use { it.readText().trim() }
+    assertNotNull("Expected committed fixture missing: ocr_fixtures/$resourceName", stream)
+    return stream!!.use { it.readBytes() }
   }
 
-  private fun renderPngFixture(
-    file: File,
-    lines: List<String>,
-  ): Pair<Int, Int> {
-    System.setProperty("java.awt.headless", "true")
-    val width = 480
-    val height = 160
-    val image = BufferedImage(width, height, BufferedImage.TYPE_INT_RGB)
-    val graphics = image.createGraphics()
-    try {
-      graphics.color = Color.WHITE
-      graphics.fillRect(0, 0, width, height)
-      graphics.color = Color.BLACK
-      graphics.font = Font(Font.SANS_SERIF, Font.PLAIN, 24)
-      lines.forEachIndexed { idx, line ->
-        graphics.drawString(line, 24, 52 + (idx * 44))
+  private fun readExpectedFixtureText(resourceName: String): String =
+    readResourceBytes(resourceName).toString(Charsets.UTF_8).trim()
+
+  private fun countDarkPixels(file: File): Int {
+    val img = ImageIO.read(file)
+    assertNotNull("ImageIO must decode ${file.name}", img)
+    var dark = 0
+    for (y in 0 until img.height) {
+      for (x in 0 until img.width) {
+        val rgb = img.getRGB(x, y)
+        val r = (rgb shr 16) and 0xFF
+        val g = (rgb shr 8) and 0xFF
+        val b = rgb and 0xFF
+        if (r < 128 && g < 128 && b < 128) dark++
       }
-    } finally {
-      graphics.dispose()
     }
-    assertTrue("Failed to write PNG fixture ${file.name}", ImageIO.write(image, "png", file))
-    return width to height
+    return dark
   }
 
   @Test
-  fun englishAndDevanagariPngFixtures_validatePngFormatAndPipelineContract_realMlKitIsDeviceOnly() = runTest {
+  fun committedBinaryFixtures_existUnder100KbWithValidPngAndScannedPdfStructure() {
+    val englishBytes = readResourceBytes("english_sample.png")
+    val devanagariBytes = readResourceBytes("devanagari_sample.png")
+    val scannedPdfBytes = readResourceBytes("scanned_sample.pdf")
+
+    val totalBytes = englishBytes.size + devanagariBytes.size + scannedPdfBytes.size
+    assertTrue("All 3 binary fixtures must be non-empty", englishBytes.isNotEmpty() && devanagariBytes.isNotEmpty() && scannedPdfBytes.isNotEmpty())
+    assertTrue("Total binary fixture size ($totalBytes bytes) must remain under 100 KB", totalBytes < 100 * 1024)
+
+    val pngMagic = byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A)
+    assertArrayEquals("english_sample.png must have valid PNG header", pngMagic, englishBytes.copyOfRange(0, 8))
+    assertArrayEquals("devanagari_sample.png must have valid PNG header", pngMagic, devanagariBytes.copyOfRange(0, 8))
+
+    val fixturesDir = tempFolder.newFolder("verify_fixtures")
+    val englishFile = File(fixturesDir, "english_sample.png").apply { writeBytes(englishBytes) }
+    val devanagariFile = File(fixturesDir, "devanagari_sample.png").apply { writeBytes(devanagariBytes) }
+
+    val enImg = ImageIO.read(englishFile)
+    val hiImg = ImageIO.read(devanagariFile)
+    assertEquals(640, enImg.width)
+    assertEquals(210, enImg.height)
+    assertEquals(640, hiImg.width)
+    assertEquals(210, hiImg.height)
+    assertTrue("english_sample.png must contain rendered text strokes", countDarkPixels(englishFile) > 500)
+    assertTrue("devanagari_sample.png must contain rendered Devanagari strokes", countDarkPixels(devanagariFile) > 500)
+
+    // Verify scanned_sample.pdf is a valid 1-page PDF 1.4 containing an embedded raster image (no text layer).
+    val pdfAscii = scannedPdfBytes.toString(Charsets.ISO_8859_1)
+    assertTrue("scanned_sample.pdf must start with %PDF-1.4", pdfAscii.startsWith("%PDF-1.4"))
+    assertTrue("scanned_sample.pdf must declare 1 page", pdfAscii.contains("/Count 1"))
+    assertTrue("scanned_sample.pdf must embed a raster image XObject", pdfAscii.contains("/Subtype /Image"))
+    assertTrue("scanned_sample.pdf must end with %%EOF", pdfAscii.trimEnd().endsWith("%%EOF"))
+    assertFalse("scanned_sample.pdf must be image-only (no PDF text Tj operator)", pdfAscii.contains(" Tj"))
+  }
+
+  @Test
+  fun committedFixtures_exerciseOcrProcessorPipelineContractOnJvm_realMlKitIsDeviceOnly() = runTest {
     val englishExpected = readExpectedFixtureText("english_sample.expected.txt")
     val devanagariExpected = readExpectedFixtureText("devanagari_sample.expected.txt")
+    val scannedPdfExpected = readExpectedFixtureText("scanned_sample.expected.txt")
     assertTrue(OcrScriptMerger.containsLatin(englishExpected))
     assertTrue(OcrScriptMerger.containsDevanagari(devanagariExpected))
+    assertTrue(OcrScriptMerger.containsLatin(scannedPdfExpected))
 
     val vaultDir = tempFolder.newFolder("vault")
     val fixturesDir = tempFolder.newFolder("fixtures")
-    val englishPng = File(fixturesDir, "english_sample.png")
-    val devanagariPng = File(fixturesDir, "devanagari_sample.png")
-
-    renderPngFixture(englishPng, englishExpected.lines())
-    renderPngFixture(devanagariPng, devanagariExpected.lines())
-
-    // Verify genuine PNG magic signature and readable raster dimensions via ImageIO.
-    val pngMagic = byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A)
-    for (png in listOf(englishPng, devanagariPng)) {
-      val header = png.inputStream().use { it.readNBytes(8) }
-      assertArrayEquals("Fixture ${png.name} must have valid PNG magic bytes", pngMagic, header)
-      val decoded = ImageIO.read(png)
-      assertNotNull("ImageIO must decode ${png.name}", decoded)
-      assertEquals(480, decoded.width)
-      assertEquals(160, decoded.height)
-    }
+    val englishPng = File(fixturesDir, "english_sample.png").apply { writeBytes(readResourceBytes("english_sample.png")) }
+    val devanagariPng = File(fixturesDir, "devanagari_sample.png").apply { writeBytes(readResourceBytes("devanagari_sample.png")) }
+    val scannedPdf = File(fixturesDir, "scanned_sample.pdf").apply { writeBytes(readResourceBytes("scanned_sample.pdf")) }
 
     val fixtureDecoder = object : OcrPageDecoder {
       override suspend fun decodePages(
@@ -124,6 +142,10 @@ class OcrFixtureContractTest {
         maxPdfPages: Int,
         onPage: suspend (pageIndex: Int, totalPages: Int, page: OcrPageHandle) -> Unit,
       ): Int {
+        if (mimeType == "application/pdf") {
+          onPage(0, 1, OcrPageHandle.FixturePageHandle(file.canonicalPath, 0, 640, 210))
+          return 1
+        }
         val img = ImageIO.read(file)
           ?: throw OcrDecodeException(OcrErrorCodes.DECODE_FAILED, "Fixture PNG unreadable")
         onPage(0, 1, OcrPageHandle.FixturePageHandle(file.canonicalPath, 0, img.width, img.height))
@@ -136,7 +158,11 @@ class OcrFixtureContractTest {
       override val isBundledOnDevice: Boolean = true
       override suspend fun recognize(page: OcrPageHandle): String {
         val handle = page as OcrPageHandle.FixturePageHandle
-        return if (handle.fixturePath == englishPng.canonicalPath) englishExpected else ""
+        return when (handle.fixturePath) {
+          englishPng.canonicalPath -> englishExpected
+          scannedPdf.canonicalPath -> scannedPdfExpected
+          else -> ""
+        }
       }
       override fun close() = Unit
     }
@@ -188,6 +214,20 @@ class OcrFixtureContractTest {
       policy = policy,
       nowEpochMs = 3100L,
     )
+    val scannedPdfRecord = processor.processFile(
+      file = IndexedFileMetadata(
+        canonicalPath = scannedPdf.canonicalPath,
+        volumeId = "primary",
+        displayName = scannedPdf.name,
+        mimeType = "application/pdf",
+        mediaType = IndexableMediaType.PDF,
+        sizeBytes = scannedPdf.length(),
+        lastModifiedEpochMs = 1000L,
+        indexedAtEpochMs = 2000L,
+      ),
+      policy = policy,
+      nowEpochMs = 3200L,
+    )
 
     assertEquals(OcrReadinessState.READY, englishRecord.status)
     assertEquals(englishExpected, englishRecord.extractedText)
@@ -196,5 +236,11 @@ class OcrFixtureContractTest {
     assertEquals(OcrReadinessState.READY, devanagariRecord.status)
     assertEquals(devanagariExpected, devanagariRecord.extractedText)
     assertEquals(setOf(OcrScript.DEVANAGARI), devanagariRecord.detectedScripts)
+
+    assertEquals(OcrReadinessState.READY, scannedPdfRecord.status)
+    assertEquals(scannedPdfExpected, scannedPdfRecord.extractedText)
+    assertEquals(setOf(OcrScript.LATIN), scannedPdfRecord.detectedScripts)
+    assertEquals(1, scannedPdfRecord.pagesProcessed)
+    assertEquals(1, scannedPdfRecord.pagesTotal)
   }
 }

@@ -8,6 +8,13 @@ android {
 
   defaultConfig {
     minSdk = 26
+    testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+  }
+
+  sourceSets {
+    getByName("androidTest") {
+      assets.srcDir("src/test/resources")
+    }
   }
 
   compileOptions {
@@ -30,4 +37,8 @@ dependencies {
   testImplementation(project(":core-testing"))
   testImplementation(libs.junit)
   testImplementation(libs.kotlinx.coroutines.test)
+
+  androidTestImplementation(libs.junit)
+  androidTestImplementation(libs.kotlinx.coroutines.test)
+  androidTestImplementation(libs.androidx.test.runner)
 }
