@@ -9,7 +9,7 @@ composeBom = "2024.09.00"
 room = "2.7.0"
 sqlite = "2.5.0"
 sqlcipherAndroid = "4.6.1"
-coroutines = "1.10.2"
+coroutines = "1.11.0"
 mlkitTextRecognition = "16.0.1"
 junit = "4.13.2"
 
