@@ -1,13 +1,24 @@
 # Phase S3 — On-Device Embedding Model License Review (`S-3`)
 
 Status: **STOP / PENDING-HUMAN-LEGAL (`NOT VERIFIED`)**
+**S3b (real embedding model) is BLOCKED until a human legal reviewer signs off.**
 Owner Decision Reference: `docs/OWNER_DECISIONS_ADDENDUM_2026-12-06.md` (`S-3`, `OD-20`) & `docs/SEMANTIC_SEARCH_V2_PLAN.md` Sections 5, 6, 7.
+
+## Required Legal Review Fields Checklist (Human Legal Reviewer Only)
+
+Before S3b can proceed, a human legal reviewer must inspect and sign off on all of the following fields for every selected model artifact:
+
+- [ ] **License text:** Full verbatim upstream `LICENSE` text verified at the exact pinned revision/commit SHA.
+- [ ] **Weights license:** Explicit license governing the trained model weights (distinct from inference code license where applicable).
+- [ ] **Redistribution terms:** Conditions or restrictions on bundling, redistributing, or packaging weights inside an APK or distributing to end users.
+- [ ] **Attribution:** Required `NOTICE`, copyright headers, citation, or in-app attribution obligations.
+- [ ] **Model size:** Exact on-disk quantized weight size (bytes/MB) and measured APK / device storage impact.
 
 ## Current Code State
 
 - **Zero ML model binaries** (`.tflite`, `.onnx`, `.task`, `.ort`, `.gguf`) and **zero new ML runtime AARs** have been bundled into the repository or APK.
 - `core-search` ships with `LicenseGatedTextEmbeddingProvider` and `LicenseGatedImageEmbeddingProvider` by default, which honestly report `EmbeddingModelReadiness.LICENSE_UNVERIFIED_STOP` and `SearchReadinessState.NOT_SUPPORTED`, write zero vectors, and never fall back to hash/heuristic fakes.
-- Once the owner completes legal verification below and records an approved pick (model ID, exact upstream commit/checksum, delivery mode: bundled in APK vs. user-imported local file, and target runtime), a concrete provider implementing `TextEmbeddingProvider` and/or `ImageEmbeddingProvider` will be wired in S3b.
+- Once a human legal reviewer signs off on the required fields above and the owner records a written pick (model ID, exact upstream commit/checksum, delivery mode: bundled in APK vs. user-imported local file, and target runtime), a concrete provider implementing `TextEmbeddingProvider` and/or `ImageEmbeddingProvider` will be wired in S3b.
 
 ## Candidate On-Device Models for Owner Legal Verification
 

@@ -49,3 +49,13 @@
 | **OD-META** | Root `metadata.json` (`MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API`): keep unchanged as-is inside AI Studio (ignored by Android OS, Gradle, and APK; zero Gemini SDK/API calls exist in Android code). Owner to decide later whether to keep or remove `metadata.json` in standalone GitHub repo. | **KEEP AS-IS IN AI STUDIO / PENDING FINAL OWNER DECISION** | Do not modify or delete `metadata.json` inside AI Studio |
 | **STOP-SEC** | Any secret, token, key, or credential needed or discovered | **STOP** | Never commit or invent credentials; ask owner immediately |
 | **STOP-PERM** | Any unapproved broad permission outside `OD-04` / personal-use `S-2` | **STOP** | Do not add unapproved permissions; `OD-21` Play declaration required before any publishing |
+
+---
+
+## Assistant defaults (not owner-approved)
+
+| ID | Topic | Assistant Default / Technical Note | Status |
+|---|---|---|---|
+| **OD-05** | Vault KDF | Assistant default: `PBKDF2WithHmacSHA256`, `600,000` iterations (deviates from Argon2id; OWASP-acceptable). | **ASSISTANT DEFAULT, PENDING OWNER CONFIRMATION** |
+| **OD-05** | Known Lockout Limitation | Assistant default implementation note: lockout counter is file-based (`FileLockoutStateStore`); clearing app data resets it. | **DOCUMENTED LIMITATION** |
+| **OD-09** | Google Drive Scope | Assistant default: `drive.appdata` as `PROVISIONAL DEFAULT`. | **PENDING WRITTEN OWNER CONFIRMATION** |

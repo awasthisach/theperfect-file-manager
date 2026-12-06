@@ -1,79 +1,39 @@
 # Phase S4 Evidence — Search UI & Honest Readiness States (`com.theperfectfilemanager`)
 
-Status: **SANDBOX-PASS (ViewModel Unit Tests, OD-12 Static Policy Check, Lint & Debug APK Build)**
-Compose UI Rendering Tests, Real Device Search & GitHub CI: **NOT VERIFIED**
+Status: **VERIFIED (CI)** — `origin/main` commit `959c33b` (`"feat(search): implement search UI and index control"`)
+Device-Only Checks (Compose UI Rendering, Real On-Device Model Search): **NOT VERIFIED**
 
-## 1. Scope Implemented
+## 1. CI Verification Record (`origin/main`)
 
-- **`:feature-search` (`SearchScreen.kt`, `SearchUiState.kt`, `SearchUiViewModel.kt`, `strings.xml`, `build.gradle.kts`):**
-  - Material 3 Jetpack Compose search screen with query input box, clear button, search button, and bounded results list displaying file display name, canonical path, match type chip (`Filename match`, `Indexed OCR text`, `Text vector match`, `Image vector match`), and optional snippet/score.
-  - Honest readiness status card displaying all required states:
-    - `INDEXING` (`Indexing (X of Y files)` + progress bar)
-    - `READY` (`Ready (N files indexed)`)
-    - `PARTIALLY_READY` (`Partially ready (N indexed, M skipped or pending)`)
-    - `LICENSE_UNVERIFIED_STOP` (explicit banner stating no license-approved on-device embedding model is installed)
-    - `NOT_SUPPORTED` (explicit disabled reason)
-    - Pause banners (`Paused: Low battery`, `Paused: Device thermal pressure`, `Paused by user`).
-  - Vector/semantic search toggle chip is strictly disabled (`enabled = state.isSemanticSearchEnabled`) whenever `modelReadiness != EmbeddingModelReadiness.READY`, and `SearchUiViewModel.setSemanticMode(true)` refuses to enable it without a verified model.
-  - Index control card exposing Start/Resume, Pause, Excluded Folders add/remove list, and One-Click Delete Index with confirmation dialog.
-  - Zero prohibited OD-12 marketing strings anywhere in `feature-search/src/main` (enforced by static test `staticCheck_featureSearchStringsAndUi_containNoProhibitedOd12Claims`).
-  - Zero new dependencies added to `gradle/libs.versions.toml` (reused existing pinned Compose BOM, Material 3, and Coroutines catalog aliases).
-- **`:core-search` (`LocalFileSearchCoordinator.kt`):**
-  - Coordinates local filename matching, indexed OCR text matching, and license-gated vector search with defensive vault/DB path exclusion and `HARD_MAX_RESULTS = 100`.
-- **UI Test Note:**
-  - Robolectric and AndroidX Compose UI test runner dependencies are not pinned in `gradle/libs.versions.toml` (avoiding unapproved `OD-07` dependency additions). All UI state transitions, disabled semantic button behavior, empty state, error state, vault exclusion, and OD-12 copy compliance are verified via JVM `SearchUiViewModelTest`; Compose rendering / touch interaction tests on a device or Robolectric remain `NOT VERIFIED`.
+- **Commit:** `959c33b` (`"feat(search): implement search UI and index control"`)
+- **GitHub Actions CI Status:** **GREEN — VERIFIED (CI)**
+  - Unit tests across all 14 modules: **33 suites, 77 tests, 0 failures**
+  - Android Lint (`lintDebug`): **PASS**
+  - Debug APK build (`:app:assembleDebug`): **PASS**
+  - Artifacts: `ci-reports` uploaded
+- **Room Schema:** `ThePerfectDatabase.SCHEMA_VERSION = 6` (`6.json` exported)
+- **Security & Privacy Invariants (CI-checked):**
+  - Zero ML model binaries (`.tflite`, `.onnx`, `.task`, `.ort`, `.gguf`) in the repository
+  - Zero `INTERNET` or `MANAGE_EXTERNAL_STORAGE` permissions in merged manifests (`core-ocr` contains only a `tools:node="remove"` rule for `INTERNET`)
+  - `android:allowBackup="false"`
 
-## 2. Sandbox Commands & Verbatim Results
+## 2. Deliverables Mapped to Covering Test Classes
 
-### A. Unit Tests (All 14 Modules)
-Command:
-```text
-gradle testDebugUnitTest --rerun --console=plain
-```
-Exit code: `0`
-Result:
-```text
-BUILD SUCCESSFUL in 12s
-TOTAL_SUITES=33 TOTAL_TESTS=77 FAILURES=0 ERRORS=0 SKIPPED=0
-```
-Phase S4 test suites included in the run:
-- `com.theperfect.feature.search.SearchUiViewModelTest`: tests=5, failures=0, errors=0, skipped=0
-- `com.theperfect.feature.search.FeatureSearchSkeletonTest`: tests=1, failures=0, errors=0, skipped=0
-- `com.theperfect.core.search.SearchModuleNoNetworkPolicyTest`: tests=1, failures=0, errors=0, skipped=0
-- `com.theperfect.core.search.S3HonestyAndNoHeuristicPolicyTest`: tests=3, failures=0, errors=0, skipped=0
+| Deliverable | Files | Covering Test Class(es) |
+|---|---|---|
+| Material 3 Compose Search UI (`SearchScreen`, `SearchUiState`, `SearchUiViewModel`, `strings.xml`) — query box, result list (filename, canonical path, match type), index controls | `feature-search/src/main/java/com/theperfect/feature/search/SearchScreen.kt`, `SearchUiState.kt`, `SearchUiViewModel.kt`, `feature-search/src/main/res/values/strings.xml` | `com.theperfect.feature.search.SearchUiViewModelTest`, `com.theperfect.feature.search.FeatureSearchSkeletonTest` |
+| Honest readiness states (`INDEXING` with file progress, `READY`, `PARTIALLY_READY`, `LICENSE_UNVERIFIED_STOP`, `NOT_SUPPORTED`, pause reasons) | `SearchUiState.kt`, `SearchUiViewModel.kt`, `SearchScreen.kt` | `com.theperfect.feature.search.SearchUiViewModelTest` |
+| Disabled vector/semantic search toggle & explicit disabled reason when model is not `READY` | `SearchUiState.kt`, `SearchUiViewModel.kt`, `SearchScreen.kt` | `com.theperfect.feature.search.SearchUiViewModelTest`, `com.theperfect.core.search.S3HonestyAndNoHeuristicPolicyTest` |
+| Local search coordinator (filename match, indexed OCR text match, license-gated vector path, bounded result limit, vault exclusion) | `core-search/src/main/java/com/theperfect/core/search/LocalFileSearchCoordinator.kt` | `com.theperfect.feature.search.SearchUiViewModelTest`, `com.theperfect.core.search.SemanticEmbeddingIndexerAndSearchTest` |
+| OD-12 claims discipline (zero prohibited claims in `feature-search/src/main`) & no-network policy | `feature-search/src/main/**`, `core-search/src/main/**` | `com.theperfect.feature.search.SearchUiViewModelTest`, `com.theperfect.core.search.SearchModuleNoNetworkPolicyTest`, `com.theperfectfilemanager.ManifestSecurityPolicyTest`, `com.theperfectfilemanager.VersionCatalogPolicyTest` |
 
-*(Note: During initial verification, `staticCheck_featureSearchStringsAndUi_containNoProhibitedOd12Claims` caught prohibited OD-12 phrase strings inside a KDoc comment in `SearchScreen.kt`; the comment was reworded and the full suite was re-run cleanly to 0 failures.)*
+## 3. Device-Only Checks (`NOT VERIFIED`)
 
-### B. Android Lint & Debug APK Assembly
-Commands:
-```text
-gradle lintDebug --console=plain
-gradle :app:assembleDebug --console=plain
-compile_applet
-```
-Exit codes: `0`
-Results:
-```text
-gradle lintDebug --console=plain -> BUILD SUCCESSFUL in 1m
-gradle :app:assembleDebug --console=plain -> BUILD SUCCESSFUL in 10s
-compile_applet -> Build succeeded - the applet is compiled
-```
-
-### C. Merged Debug Manifest Permission Check
-Command:
-```text
-grep -E 'uses-permission|android:allowBackup' app/build/intermediates/merged_manifests/debug/processDebugManifest/AndroidManifest.xml
-```
-Exit code: `0`
-Output:
-```xml
-    <uses-permission android:name="com.theperfectfilemanager.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION" />
-        android:allowBackup="false"
-```
-Zero `INTERNET`, zero `ACCESS_NETWORK_STATE`, and zero `MANAGE_EXTERNAL_STORAGE` permissions added.
-
-## 3. Explicitly NOT VERIFIED Items
-
-1. **Compose UI rendering / instrumented touch tests:** `NOT VERIFIED` (JVM ViewModel tests only; no emulator/device or Robolectric runner in sandbox).
-2. **Real on-device semantic/vector search execution:** `NOT VERIFIED` (still gated behind `S-3` human model license verification; no model binary bundled).
-3. **GitHub Actions CI on remote `origin/main`:** `NOT VERIFIED` until owner pushes via AI Studio GitHub Push.
+| Check | Status | Exact Verification Test or Manual Step Required |
+|---|---|---|
+| Compose `SearchScreen` rendering, layout, accessibility touch targets, and interactive tap flows | `NOT VERIFIED` | Run an AndroidX Compose UI instrumented test (`createComposeRule()` / `androidTest`) on a physical Android device or emulator exercising `search_query_input`, `semantic_search_toggle` disabled state, `readiness_status_card`, and `confirm_delete_index_button`. |
+| Real on-device vector/semantic search quality & latency | `NOT VERIFIED` | Blocked on human `S-3` legal sign-off (`docs/S3_MODEL_LICENSE_REVIEW.md`); after S3b wires a legally verified model, run an on-device retrieval test on a physical Android phone with fixture images and bilingual text. |
+| On-device ML Kit OCR accuracy (Latin + Devanagari) | `NOT VERIFIED` | Execute `MlKitDeviceOcrTest` (`core-ocr/src/androidTest`) on a physical Android device against `english_sample.png`, `devanagari_sample.png`, and `scanned_sample.pdf`. |
+| Keystore TEE/StrongBox & `BiometricPrompt` unlock flow | `NOT VERIFIED` | Run manual unlock/lock/wrong-passphrase journey and instrumented Keystore test on a physical Android device with lock screen and biometrics enrolled. |
+| SQLCipher AES-256 on-disk encryption (`libsqlcipher.so`) | `NOT VERIFIED` | Open `the_perfect_vault.db` on a physical Android device, pull the database file in debug mode, verify non-SQLite ciphertext header and wrong-key rejection. |
+| Debug/Release APK size measurement | `NOT VERIFIED` | Build APK on target configuration after S3b model selection and measure exact APK size via `ls -lh app/build/outputs/apk/...` or Android Studio APK Analyzer. |
