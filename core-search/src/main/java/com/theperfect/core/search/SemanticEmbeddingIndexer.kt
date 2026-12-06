@@ -7,11 +7,14 @@ import com.theperfect.core.model.search.EmbeddingVectorRecord
 import com.theperfect.core.model.search.FileInventoryStore
 import com.theperfect.core.model.search.ImageEmbeddingProvider
 import com.theperfect.core.model.search.IndexScanPolicy
+import com.theperfect.core.model.search.IndexSkipReason
 import com.theperfect.core.model.search.IndexableMediaType
 import com.theperfect.core.model.search.IndexedFileMetadata
 import com.theperfect.core.model.search.OcrReadinessState
 import com.theperfect.core.model.search.OcrTextStore
+import com.theperfect.core.model.search.SkippedFileRecord
 import com.theperfect.core.model.search.TextEmbeddingProvider
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
 
@@ -24,6 +27,7 @@ data class EmbeddingIndexSummary(
   val skippedFileCount: Int,
   val vaultRejectedCount: Int,
   val failedFileCount: Int,
+  val skippedFiles: List<SkippedFileRecord> = emptyList(),
 )
 
 /**
@@ -60,10 +64,12 @@ class SemanticEmbeddingIndexer(
     val indexedFiles = fileInventoryStore.getAllIndexedFiles()
     val ocrByPath = ocrTextStore.getAllOcrRecords().associateBy { it.canonicalPath }
 
+    val effectiveMaxBytes = minOf(policy.maxFileSizeBytes, MAX_INDEXABLE_BYTES)
     var filesEmbedded = 0
     var chunksWritten = 0
     var unchangedFiles = 0
     var skippedFiles = 0
+    val skippedFileRecords = mutableListOf<SkippedFileRecord>()
     var vaultRejected = 0
     var failedFiles = 0
 
@@ -76,8 +82,16 @@ class SemanticEmbeddingIndexer(
         continue
       }
 
-      if (file.sizeBytes > policy.maxFileSizeBytes) {
+      val diskFile = File(file.canonicalPath)
+      val actualDiskBytes = if (diskFile.isFile) diskFile.length() else 0L
+      if (file.sizeBytes > effectiveMaxBytes || actualDiskBytes > effectiveMaxBytes) {
         skippedFiles++
+        skippedFileRecords.add(
+          SkippedFileRecord(
+            path = file.canonicalPath,
+            reason = IndexSkipReason.EXCEEDS_SIZE_LIMIT,
+          )
+        )
         continue
       }
 
@@ -198,6 +212,7 @@ class SemanticEmbeddingIndexer(
       skippedFileCount = skippedFiles,
       vaultRejectedCount = vaultRejected,
       failedFileCount = failedFiles,
+      skippedFiles = skippedFileRecords.toList(),
     )
   }
 
@@ -248,6 +263,8 @@ class SemanticEmbeddingIndexer(
   }
 
   companion object {
+    const val MAX_INDEXABLE_BYTES: Long = 10L * 1024L * 1024L
+    private const val READ_BUFFER_BYTES: Int = 8 * 1024
     internal const val VAULT_DB_PREFIX: String = "the_perfect_vault.db"
 
     internal fun isVaultOrDatabasePath(
@@ -269,24 +286,37 @@ class SemanticEmbeddingIndexer(
         null
       }
 
-    private fun defaultPlainTextReader(file: IndexedFileMetadata): String? {
-      val diskFile = File(file.canonicalPath)
+    internal fun readBoundedBytes(
+      diskFile: File,
+      maxBytes: Long = MAX_INDEXABLE_BYTES,
+    ): ByteArray? {
       if (!diskFile.isFile || !diskFile.canRead()) return null
+      if (diskFile.length() > maxBytes) return null
       return try {
-        diskFile.readText(Charsets.UTF_8)
+        diskFile.inputStream().use { input ->
+          val output = ByteArrayOutputStream()
+          val buffer = ByteArray(READ_BUFFER_BYTES)
+          var totalRead = 0L
+          while (true) {
+            val read = input.read(buffer)
+            if (read < 0) break
+            totalRead += read
+            if (totalRead > maxBytes) return null
+            output.write(buffer, 0, read)
+          }
+          output.toByteArray()
+        }
       } catch (_: IOException) {
         null
       }
     }
 
-    private fun defaultImageBytesReader(file: IndexedFileMetadata): ByteArray? {
-      val diskFile = File(file.canonicalPath)
-      if (!diskFile.isFile || !diskFile.canRead()) return null
-      return try {
-        diskFile.readBytes()
-      } catch (_: IOException) {
-        null
-      }
+    private fun defaultPlainTextReader(file: IndexedFileMetadata): String? {
+      val bytes = readBoundedBytes(File(file.canonicalPath), MAX_INDEXABLE_BYTES) ?: return null
+      return String(bytes, Charsets.UTF_8)
     }
+
+    private fun defaultImageBytesReader(file: IndexedFileMetadata): ByteArray? =
+      readBoundedBytes(File(file.canonicalPath), MAX_INDEXABLE_BYTES)
   }
 }
