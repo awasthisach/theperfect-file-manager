@@ -44,6 +44,22 @@ class BundledMlKitPolicyTest {
   }
 
   @Test
+  fun staticCheck_coreOcrBuild_declaresExifInterfaceExplicitly() {
+    val root = repoRoot()
+    val toml = File(root, "gradle/libs.versions.toml").readText()
+    val ocrGradle = File(root, "core-ocr/build.gradle.kts").readText()
+
+    assertTrue(
+      "libs.versions.toml must explicitly declare androidx.exifinterface:exifinterface",
+      toml.contains("""group = "androidx.exifinterface", name = "exifinterface""""),
+    )
+    assertTrue(
+      "core-ocr/build.gradle.kts must explicitly declare implementation(libs.androidx.exifinterface)",
+      ocrGradle.contains("implementation(libs.androidx.exifinterface)"),
+    )
+  }
+
+  @Test
   fun staticCheck_coreOcrManifest_onlyRemovesTransitiveNetworkPermissionsAndAddsNone() {
     val manifestFile = File(repoRoot(), "core-ocr/src/main/AndroidManifest.xml")
     assertTrue("core-ocr AndroidManifest.xml must exist", manifestFile.exists())

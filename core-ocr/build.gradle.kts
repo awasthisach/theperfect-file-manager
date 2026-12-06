@@ -33,6 +33,7 @@ dependencies {
   implementation(libs.kotlinx.coroutines.core)
   implementation(libs.mlkit.text.recognition)
   implementation(libs.mlkit.text.recognition.devanagari)
+  implementation(libs.androidx.exifinterface)
 
   testImplementation(project(":core-testing"))
   testImplementation(libs.junit)
