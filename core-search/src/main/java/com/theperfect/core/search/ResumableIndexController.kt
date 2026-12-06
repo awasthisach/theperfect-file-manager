@@ -37,8 +37,9 @@ data class ResumableIndexRunResult(
  * - Incremental: re-processes a file only when it is new or its size / lastModifiedEpochMs / MIME changed.
  * - Pause & resume: halts cleanly on user pause, low battery (< [minBatteryPercent] while discharging),
  *   or thermal throttling, saving durable progress to [IndexControlStore].
- * - Crash-safe resume: persists a checkpoint after every committed file so a crash or restart resumes
- *   strictly after `lastProcessedCanonicalPath`.
+ * - Crash-safe resume: persists a checkpoint after every committed file so a crash or restart skips
+ *   already-committed unchanged prefix files while still processing any new or modified files before
+ *   `lastProcessedCanonicalPath`.
  * - Folder exclusions: merges user-excluded folders into [IndexScanPolicy] and purges excluded entries.
  * - Vault safety: unconditionally rejects vault roots and `the_perfect_vault.db*`.
  * - One-action index wipe: [deleteEntireIndex] clears inventory (cascading in SQLite), OCR records,
@@ -141,9 +142,16 @@ class ResumableIndexController(
       ?.lastProcessedCanonicalPath
 
     val scan = enumerator.enumerate(policy = effectivePolicy, nowEpochMs = nowEpochMs)
-    val sortedCandidates = scan.discoveredFiles.sortedBy { it.canonicalPath }
+    val sortedCandidates = scan.discoveredFiles
+      .map { candidate ->
+        val canonical = canonicalPathOrNull(File(candidate.canonicalPath)) ?: candidate.canonicalPath
+        candidate.copy(canonicalPath = canonical)
+      }
+      .sortedBy { it.canonicalPath }
     val totalCount = sortedCandidates.size
-    val existingByPath = fileInventoryStore.getAllIndexedFiles().associateBy { it.canonicalPath }
+    val existingByPath = fileInventoryStore.getAllIndexedFiles().associateBy { record ->
+      canonicalPathOrNull(File(record.canonicalPath)) ?: record.canonicalPath
+    }
 
     var insertedOrUpdated = 0
     var unchanged = 0
@@ -194,7 +202,7 @@ class ResumableIndexController(
     )
 
     for (candidate in sortedCandidates) {
-      val canonical = canonicalPathOrNull(File(candidate.canonicalPath)) ?: candidate.canonicalPath
+      val canonical = candidate.canonicalPath
       if (SemanticEmbeddingIndexer.isVaultOrDatabasePath(canonical, normalizedVaultRoots)) {
         vaultRejected++
         continue
@@ -205,8 +213,16 @@ class ResumableIndexController(
 
       seenMountedPaths.add(canonical)
 
-      // Skip already-committed prefix when resuming from a pause or crash checkpoint.
-      if (resumeAfterPath != null && canonical <= resumeAfterPath) {
+      val previous = existingByPath[canonical]
+      val isUnchanged = previous != null &&
+        previous.sizeBytes == candidate.sizeBytes &&
+        previous.lastModifiedEpochMs == candidate.lastModifiedEpochMs &&
+        previous.mimeType == candidate.mimeType &&
+        previous.mediaType == candidate.mediaType
+
+      // Skip already-committed unchanged prefix entries when resuming from a pause or crash checkpoint.
+      // New or modified files alphabetically before the checkpoint must still be processed.
+      if (resumeAfterPath != null && canonical <= resumeAfterPath && isUnchanged) {
         processedCount++
         unchanged++
         continue
@@ -239,26 +255,20 @@ class ResumableIndexController(
         )
       }
 
-      val normalizedRecord = candidate.copy(canonicalPath = canonical)
-      beforeFileCommitHook(normalizedRecord)
-
-      val previous = existingByPath[canonical]
-      val isUnchanged = previous != null &&
-        previous.sizeBytes == normalizedRecord.sizeBytes &&
-        previous.lastModifiedEpochMs == normalizedRecord.lastModifiedEpochMs &&
-        previous.mimeType == normalizedRecord.mimeType &&
-        previous.mediaType == normalizedRecord.mediaType
+      beforeFileCommitHook(candidate)
 
       if (isUnchanged) {
         unchanged++
       } else {
-        fileInventoryStore.upsertFile(normalizedRecord)
-        onFileIndexed(normalizedRecord)
+        fileInventoryStore.upsertFile(candidate)
+        onFileIndexed(candidate)
         insertedOrUpdated++
       }
 
       processedCount++
-      lastCommittedPath = canonical
+      if (lastCommittedPath == null || canonical > lastCommittedPath) {
+        lastCommittedPath = canonical
+      }
 
       // Persist durable checkpoint after every committed file so crash-recovery never loses progress.
       indexControlStore.saveCheckpoint(
@@ -285,9 +295,10 @@ class ResumableIndexController(
         existingRecord.volumeId in scan.mountedVolumeIds && existingCanonical !in seenMountedPaths
 
       if (isVaultViolation || isExcluded || missingOnMountedVolume) {
-        embeddingIndexStore.deleteByCanonicalPath(existingPath)
-        ocrTextStore.deleteByCanonicalPath(existingPath)
-        fileInventoryStore.deleteByCanonicalPath(existingPath)
+        val storedPath = existingRecord.canonicalPath
+        embeddingIndexStore.deleteByCanonicalPath(storedPath)
+        ocrTextStore.deleteByCanonicalPath(storedPath)
+        fileInventoryStore.deleteByCanonicalPath(storedPath)
         removed++
       }
     }

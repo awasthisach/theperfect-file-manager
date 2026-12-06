@@ -442,4 +442,120 @@ class ResumableIndexControllerTest {
       processedOrder,
     )
   }
+
+  @Test
+  fun resumeAfterPauseAtC_doesNotSkipUnindexedFilesAAndBBeforeCheckpoint() = runTest {
+    val inventory = FakeInventoryStore()
+    val ocr = FakeOcrStore()
+    val embeddings = FakeEmbeddingStore()
+    val control = FakeControlStore()
+
+    val fileA = sampleFile("/storage/primary/Docs/A.txt")
+    val fileB = sampleFile("/storage/primary/Docs/B.txt")
+    val fileC = sampleFile("/storage/primary/Docs/C.txt")
+    val fileD = sampleFile("/storage/primary/Docs/D.txt")
+
+    var discovered = listOf(fileC, fileD)
+    val indexedPaths = mutableListOf<String>()
+
+    lateinit var controller: ResumableIndexController
+    controller = ResumableIndexController(
+      enumerator = FileInventoryEnumerator { _, _ ->
+        InventoryEnumerationResult(discovered, emptyList(), setOf("primary"))
+      },
+      fileInventoryStore = inventory,
+      ocrTextStore = ocr,
+      embeddingIndexStore = embeddings,
+      indexControlStore = control,
+      onFileIndexed = { record ->
+        indexedPaths.add(record.canonicalPath)
+        if (record.canonicalPath == fileC.canonicalPath) {
+          controller.requestPause()
+        }
+      },
+    )
+
+    // Run 1 commits C and pauses right after C.
+    val paused = controller.runOrResume(basePolicy, nowEpochMs = 8000)
+    assertEquals(IndexRunStatus.PAUSED, paused.status)
+    assertEquals(IndexPauseReason.USER_REQUESTED, paused.pauseReason)
+    assertEquals(fileC.canonicalPath, control.getCheckpoint()?.lastProcessedCanonicalPath)
+
+    // Before resume, A and B exist alongside C and D (all 4 files A, B, C, D on disk).
+    discovered = listOf(fileA, fileB, fileC, fileD)
+    controller.clearPauseRequest()
+    val resumed = controller.runOrResume(basePolicy, nowEpochMs = 8500)
+
+    assertEquals(IndexRunStatus.COMPLETED, resumed.status)
+    assertEquals(
+      "A, B, and D must not be skipped on resume after checkpoint C",
+      listOf(fileA.canonicalPath, fileB.canonicalPath, fileC.canonicalPath, fileD.canonicalPath),
+      inventory.getAllIndexedFiles().map { it.canonicalPath }.sorted(),
+    )
+    assertEquals(
+      "C must not be duplicated, while unfinished A, B, and D must all be processed",
+      listOf(fileC.canonicalPath, fileA.canonicalPath, fileB.canonicalPath, fileD.canonicalPath),
+      indexedPaths,
+    )
+    assertEquals(3, resumed.insertedOrUpdatedCount)
+    assertEquals(1, resumed.unchangedCount)
+  }
+
+  @Test
+  fun resumeAfterPauseAtC_reprocessesModifiedFileBeforeCheckpointAndCompletesRemaining() = runTest {
+    val inventory = FakeInventoryStore()
+    val ocr = FakeOcrStore()
+    val embeddings = FakeEmbeddingStore()
+    val control = FakeControlStore()
+
+    val fileA = sampleFile("/storage/primary/Docs/A.txt", sizeBytes = 100, lastModified = 1000)
+    val fileB = sampleFile("/storage/primary/Docs/B.txt", sizeBytes = 200, lastModified = 1000)
+    val fileC = sampleFile("/storage/primary/Docs/C.txt", sizeBytes = 300, lastModified = 1000)
+    val fileD = sampleFile("/storage/primary/Docs/D.txt", sizeBytes = 400, lastModified = 1000)
+
+    var discovered = listOf(fileA, fileB, fileC, fileD)
+    val indexedOnResume = mutableListOf<String>()
+    var isResumePhase = false
+
+    lateinit var controller: ResumableIndexController
+    controller = ResumableIndexController(
+      enumerator = FileInventoryEnumerator { _, _ ->
+        InventoryEnumerationResult(discovered, emptyList(), setOf("primary"))
+      },
+      fileInventoryStore = inventory,
+      ocrTextStore = ocr,
+      embeddingIndexStore = embeddings,
+      indexControlStore = control,
+      onFileIndexed = { record ->
+        if (isResumePhase) {
+          indexedOnResume.add(record.canonicalPath)
+        }
+        if (!isResumePhase && record.canonicalPath == fileC.canonicalPath) {
+          controller.requestPause()
+        }
+      },
+    )
+
+    // Run 1 indexes A, B, C and pauses right after C.
+    val paused = controller.runOrResume(basePolicy, nowEpochMs = 9000)
+    assertEquals(IndexRunStatus.PAUSED, paused.status)
+    assertEquals(fileC.canonicalPath, control.getCheckpoint()?.lastProcessedCanonicalPath)
+
+    // While paused, B is modified before resuming.
+    val modifiedFileB = fileB.copy(sizeBytes = 999, lastModifiedEpochMs = 9200)
+    discovered = listOf(fileA, modifiedFileB, fileC, fileD)
+    isResumePhase = true
+    controller.clearPauseRequest()
+
+    val resumed = controller.runOrResume(basePolicy, nowEpochMs = 9500)
+    assertEquals(IndexRunStatus.COMPLETED, resumed.status)
+    assertEquals(
+      "Modified B before checkpoint and unfinished D after checkpoint must both be processed",
+      listOf(fileB.canonicalPath, fileD.canonicalPath),
+      indexedOnResume,
+    )
+    assertEquals(999L, inventory.map[fileB.canonicalPath]?.sizeBytes)
+    assertEquals(2, resumed.insertedOrUpdatedCount)
+    assertEquals(2, resumed.unchangedCount)
+  }
 }
