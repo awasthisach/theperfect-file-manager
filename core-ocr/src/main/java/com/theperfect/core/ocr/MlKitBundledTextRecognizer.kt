@@ -29,7 +29,7 @@ class MlKitBundledTextRecognizer private constructor(
     val bitmapPage = requireNotNull(page as? OcrPageHandle.BitmapPageHandle) {
       "MlKitBundledTextRecognizer requires an Android BitmapPageHandle."
     }
-    val inputImage = InputImage.fromBitmap(bitmapPage.bitmap, 0)
+    val inputImage = InputImage.fromBitmap(bitmapPage.bitmap, bitmapPage.rotationDegrees)
     val result: Text = delegate.process(inputImage).awaitResult()
     return result.text
   }

@@ -8,6 +8,7 @@ import android.graphics.pdf.PdfRenderer
 import android.os.ParcelFileDescriptor
 import java.io.File
 import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -67,8 +68,9 @@ class AndroidOcrPageDecoder(
         message = "Image bitmap decode returned null.",
       )
 
+    val rotationDegrees = readExifRotationDegrees(file)
     try {
-      onPage(0, 1, OcrPageHandle.BitmapPageHandle(bitmap))
+      onPage(0, 1, OcrPageHandle.BitmapPageHandle(bitmap, rotationDegrees))
     } finally {
       if (!bitmap.isRecycled) {
         bitmap.recycle()
@@ -136,6 +138,7 @@ class AndroidOcrPageDecoder(
   companion object {
     const val DEFAULT_MAX_IMAGE_DIMENSION_PX: Int = 2048
     const val DEFAULT_MAX_PDF_DIMENSION_PX: Int = 1600
+    internal const val MAX_PDF_RENDER_SCALE: Float = 2.0f
 
     internal fun computeSampleSize(
       width: Int,
@@ -150,6 +153,18 @@ class AndroidOcrPageDecoder(
       return sample
     }
 
+    internal fun computePdfRenderScale(
+      pageWidth: Int,
+      pageHeight: Int,
+      maxDimensionPx: Int,
+    ): Float {
+      val safeW = max(1, pageWidth)
+      val safeH = max(1, pageHeight)
+      val safeMax = max(1, maxDimensionPx)
+      val largest = max(safeW, safeH)
+      return min(safeMax.toFloat() / largest.toFloat(), MAX_PDF_RENDER_SCALE)
+    }
+
     internal fun computePdfTargetDimensions(
       pageWidth: Int,
       pageHeight: Int,
@@ -157,11 +172,10 @@ class AndroidOcrPageDecoder(
     ): Pair<Int, Int> {
       val safeW = max(1, pageWidth)
       val safeH = max(1, pageHeight)
-      val largest = max(safeW, safeH)
-      val scale = maxDimensionPx.toFloat() / largest.toFloat()
-      val clampedScale = scale.coerceIn(0.25f, 2.0f)
-      val targetW = max(1, (safeW * clampedScale).roundToInt())
-      val targetH = max(1, (safeH * clampedScale).roundToInt())
+      val safeMax = max(1, maxDimensionPx)
+      val scale = computePdfRenderScale(safeW, safeH, safeMax)
+      val targetW = (safeW * scale).roundToInt().coerceIn(1, safeMax)
+      val targetH = (safeH * scale).roundToInt().coerceIn(1, safeMax)
       return targetW to targetH
     }
   }

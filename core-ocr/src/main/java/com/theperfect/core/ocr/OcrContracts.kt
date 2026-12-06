@@ -13,6 +13,7 @@ import java.io.File
 sealed interface OcrPageHandle {
   data class BitmapPageHandle(
     val bitmap: Bitmap,
+    val rotationDegrees: Int = 0,
   ) : OcrPageHandle
 
   data class FixturePageHandle(
