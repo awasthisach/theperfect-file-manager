@@ -38,9 +38,9 @@ Status definitions:
 
 | ID | Requirement | Acceptance Criteria | Status |
 |---|---|---|---|
-| REQ-P2-01 | Compromised-process-aware auth-bound Keystore key (`OD-05`) | Vault data key wrapped by Keystore KEK with `setUserAuthenticationRequired(true)` (biometric or device credential); passphrase option supported | PLANNED |
-| REQ-P2-02 | Lockout policy & no sole-PIN gate (`OD-05`) | 4–6 digit PIN alone forbidden; persisted exponential lockout covered by unit tests that fail if removed | PLANNED |
-| REQ-P2-03 | Vault lock lifecycle | Locks on timeout/user action; wipes active key material handles on lock | PLANNED |
+| REQ-P2-01 | Compromised-process-aware auth-bound Keystore key (`OD-05`) | Vault data key wrapped by Keystore KEK with `setUserAuthenticationRequired(true)` (biometric or device credential); passphrase option (`PBKDF2WithHmacSHA256`, 600k iterations + AES-256-GCM) and HKDF subkeys + AEAD file blob cipher | SANDBOX-VERIFIED — Unit & Static Checks (`docs/PHASE_2_EVIDENCE.md`); **Android Keystore TEE/StrongBox hardware execution: NOT VERIFIED** |
+| REQ-P2-02 | Lockout policy & no sole-PIN gate (`OD-05`) | 4–6 digit PIN alone forbidden (`PassphrasePolicy`); persisted exponential lockout (5 failures → 30s..30m cap, restart-persistent, clock-rollback resistant, auto-wipe disabled) covered by unit tests that fail if removed | SANDBOX-VERIFIED — Unit Tests (`PassphrasePolicyAndWrapperTest`, `PersistedVaultLockoutControllerTest`, `docs/PHASE_2_EVIDENCE.md`) |
+| REQ-P2-03 | Vault lock lifecycle | Locks on explicit user action or inactivity timeout; closes active DB session and wipes active key material handles on lock; enforces lock state in domain layer | SANDBOX-VERIFIED — Unit Tests (`VaultSessionControllerTest`, `docs/PHASE_2_EVIDENCE.md`) |
 
 ---
 

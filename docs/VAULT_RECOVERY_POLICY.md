@@ -1,7 +1,7 @@
 # Vault Recovery Policy (OD-05) — The Perfect
 
-> Scope: Policy documentation for `OD-05` prior to Phase 2 (`core-security`, `feature-vault`) implementation.
-> Status: **DELEGATED DEFAULT DOCUMENTED — PENDING WRITTEN OWNER CONFIRMATION (PHASE 2 BLOCKER).**
+> Scope: Policy documentation for `OD-05` governing Phase 2 (`core-security`, `feature-vault`) implementation.
+> Status: **ACTIVE — OWNER APPROVED DELEGATED DEFAULTS FOR PHASE 2 (2026-12-06); sandbox-verified on JVM, Android Keystore hardware/TEE runtime remains `NOT VERIFIED`.**
 
 ---
 

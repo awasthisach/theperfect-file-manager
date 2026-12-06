@@ -1,0 +1,183 @@
+package com.theperfect.feature.vault
+
+import com.theperfect.core.data.db.DatabaseKeyMaterial
+import com.theperfect.core.model.security.VaultAuthMethod
+import com.theperfect.core.model.security.VaultLockedException
+import com.theperfect.core.model.security.VaultRecoveryReason
+import com.theperfect.core.model.security.VaultState
+import com.theperfect.core.model.security.VaultUnlockOutcome
+import com.theperfect.core.security.AndroidKeystoreKekProvider
+import com.theperfect.core.security.FileLockoutStateStore
+import com.theperfect.core.security.FileVaultKeyEnvelopeStore
+import com.theperfect.core.security.KeystoreKekProvider
+import com.theperfect.core.security.KeystoreKeyInvalidatedException
+import com.theperfect.core.security.KeystoreWrappedDek
+import com.theperfect.core.security.PassphraseKeyWrapper
+import com.theperfect.core.security.PersistedVaultLockoutController
+import com.theperfect.core.security.VaultCryptoConstants
+import com.theperfect.core.security.VaultKeyManager
+import java.io.Closeable
+import java.io.File
+import java.security.SecureRandom
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+
+class VaultSessionControllerTest {
+
+  @get:Rule
+  val tempFolder: TemporaryFolder = TemporaryFolder()
+
+  private class FakeSession(
+    val openedKeyMaterial: DatabaseKeyMaterial,
+  ) : Closeable {
+    var closed: Boolean = false
+      private set
+
+    override fun close() {
+      closed = true
+    }
+  }
+
+  private class InMemoryFakeKeystore : KeystoreKekProvider {
+    override val keyAlias: String = AndroidKeystoreKekProvider.DEFAULT_KEY_ALIAS
+    override val requiresUserAuthentication: Boolean = true
+    private var key: SecretKey? = null
+    var invalidated: Boolean = false
+
+    override fun hasKey(): Boolean = key != null
+    override fun generateAuthBoundKey() {
+      key = KeyGenerator.getInstance("AES").apply { init(256, SecureRandom()) }.generateKey()
+      invalidated = false
+    }
+    override fun deleteKey() {
+      key = null
+    }
+    override fun createEncryptCipher(): Cipher {
+      if (invalidated) throw KeystoreKeyInvalidatedException()
+      val iv = ByteArray(VaultCryptoConstants.GCM_IV_BYTES).also { SecureRandom().nextBytes(it) }
+      return Cipher.getInstance(VaultCryptoConstants.AES_GCM_TRANSFORMATION).apply {
+        init(Cipher.ENCRYPT_MODE, requireNotNull(key), GCMParameterSpec(VaultCryptoConstants.GCM_TAG_BITS, iv))
+      }
+    }
+    override fun createDecryptCipher(iv: ByteArray): Cipher {
+      if (invalidated) throw KeystoreKeyInvalidatedException()
+      return Cipher.getInstance(VaultCryptoConstants.AES_GCM_TRANSFORMATION).apply {
+        init(Cipher.DECRYPT_MODE, requireNotNull(key), GCMParameterSpec(VaultCryptoConstants.GCM_TAG_BITS, iv))
+      }
+    }
+    override fun wrapDek(authenticatedCipher: Cipher, dekBytes: ByteArray): KeystoreWrappedDek {
+      authenticatedCipher.updateAAD(AndroidKeystoreKekProvider.KEYSTORE_WRAP_AAD)
+      return KeystoreWrappedDek(keyAlias, authenticatedCipher.iv.copyOf(), authenticatedCipher.doFinal(dekBytes))
+    }
+    override fun unwrapDek(authenticatedCipher: Cipher, wrapped: KeystoreWrappedDek): ByteArray {
+      if (invalidated) throw KeystoreKeyInvalidatedException()
+      authenticatedCipher.updateAAD(AndroidKeystoreKekProvider.KEYSTORE_WRAP_AAD)
+      return authenticatedCipher.doFinal(wrapped.ciphertextWithTag)
+    }
+  }
+
+  @Test
+  fun lifecycle_locksExplicitlyAndOnIdleTimeoutWipingKeyMaterialAndBlockingDomainAccess() {
+    val dir = tempFolder.newFolder("vault_lifecycle")
+    val keystore = InMemoryFakeKeystore()
+    val keyManager = VaultKeyManager(
+      keystoreKekProvider = keystore,
+      passphraseKeyWrapper = PassphraseKeyWrapper(iterations = 20_000),
+      envelopeStore = FileVaultKeyEnvelopeStore(File(dir, "env.properties")),
+      lockoutController = PersistedVaultLockoutController(FileLockoutStateStore(File(dir, "lockout.properties"))),
+    )
+    var now = 100_000L
+    val openedSessions = mutableListOf<FakeSession>()
+    val controller = VaultSessionController(
+      keyManager = keyManager,
+      sessionOpener = { keyMaterial -> FakeSession(keyMaterial).also { openedSessions.add(it) } },
+      idleTimeoutMs = 60_000L,
+      clock = { now },
+    )
+
+    assertEquals(VaultState.Uninitialized, controller.state.value)
+
+    // Initialize with passphrase -> automatically unlocked and session opened.
+    val unlockedState = controller.initializeWithPassphraseOnly("my-strong-vault-passphrase-99".toCharArray(), now)
+    assertTrue(unlockedState is VaultState.Unlocked)
+    assertEquals(1, openedSessions.size)
+    assertFalse(openedSessions[0].closed)
+    assertFalse(openedSessions[0].openedKeyMaterial.isWiped())
+
+    // Privileged blob key access succeeds while unlocked and returns 32-byte key.
+    val keySize = controller.withUnlockedFileBlobKey(now + 10_000L) { it.size }
+    assertEquals(32, keySize)
+
+    // Explicit lock closes DB session and wipes DatabaseKeyMaterial.
+    val lockedState = controller.lock(now + 15_000L)
+    assertTrue(lockedState is VaultState.Locked)
+    assertTrue("Locking vault must close active DB session", openedSessions[0].closed)
+    assertTrue("Locking vault must wipe DatabaseKeyMaterial", openedSessions[0].openedKeyMaterial.isWiped())
+
+    // Domain access while locked MUST throw VaultLockedException.
+    var lockedError: VaultLockedException? = null
+    try {
+      controller.withUnlockedSession(now + 16_000L) { it }
+    } catch (e: VaultLockedException) {
+      lockedError = e
+    }
+    assertNotNull("Locked vault must block session access in domain layer", lockedError)
+
+    // Unlock again, then advance clock past idle timeout -> automatic lock & wipe!
+    val unlockOutcome = controller.unlockWithPassphrase("my-strong-vault-passphrase-99".toCharArray(), now + 20_000L)
+    assertEquals(VaultUnlockOutcome.Success(VaultAuthMethod.PASSPHRASE_KDF), unlockOutcome)
+    assertEquals(2, openedSessions.size)
+    assertFalse(openedSessions[1].closed)
+
+    val afterIdleTime = now + 20_000L + 60_001L
+    var idleError: VaultLockedException? = null
+    try {
+      controller.withUnlockedFileBlobKey(afterIdleTime) { it.size }
+    } catch (e: VaultLockedException) {
+      idleError = e
+    }
+    assertNotNull("Idle timeout must auto-lock vault and reject access", idleError)
+    assertTrue(controller.state.value is VaultState.Locked)
+    assertTrue("Auto-lock must close DB session", openedSessions[1].closed)
+    assertTrue("Auto-lock must wipe DatabaseKeyMaterial", openedSessions[1].openedKeyMaterial.isWiped())
+  }
+
+  @Test
+  fun keystoreInvalidationWithoutPassphrase_transitionsHonestlyToRecoveryRequired() {
+    val dir = tempFolder.newFolder("vault_recovery")
+    val keystore = InMemoryFakeKeystore()
+    val keyManager = VaultKeyManager(
+      keystoreKekProvider = keystore,
+      passphraseKeyWrapper = PassphraseKeyWrapper(iterations = 20_000),
+      envelopeStore = FileVaultKeyEnvelopeStore(File(dir, "env.properties")),
+      lockoutController = PersistedVaultLockoutController(FileLockoutStateStore(File(dir, "lockout.properties"))),
+    )
+    val controller = VaultSessionController(
+      keyManager = keyManager,
+      sessionOpener = { FakeSession(it) },
+    )
+
+    val enrollCipher = controller.prepareKeystoreEnrollmentCipher()
+    controller.initializeWithAuthenticatedKeystoreCipher(enrollCipher, optionalPassphrase = null, nowEpochMs = 1_000L)
+    controller.lock(nowEpochMs = 2_000L)
+
+    // Simulate biometric re-enrollment invalidating the Keystore key with no passphrase fallback.
+    keystore.invalidated = true
+    val cipher = controller.prepareKeystoreUnlockCipher(nowEpochMs = 3_000L)
+    assertNull(cipher)
+    assertEquals(
+      VaultState.RecoveryRequired(VaultRecoveryReason.KEYSTORE_KEY_PERMANENTLY_INVALIDATED_NO_PASSPHRASE),
+      controller.state.value,
+    )
+  }
+}

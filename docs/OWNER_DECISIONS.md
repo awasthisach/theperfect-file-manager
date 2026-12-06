@@ -39,9 +39,9 @@
 
 | ID | Topic | Status | Blocker Scope |
 |---|---|---|---|
-| **OD-05** | Vault Auth, Lockout & Recovery (compromised process in scope, auth-bound Keystore key, passphrase option, persisted lockout, no sole PIN; see `docs/VAULT_RECOVERY_POLICY.md`) | **DELEGATED DEFAULT — PENDING WRITTEN OWNER CONFIRMATION (PHASE 2 BLOCKER)** | Do NOT start Phase 2 until owner confirms `OD-05` in writing |
+| **OD-05** | Vault Auth, Lockout & Recovery (compromised process in scope, auth-bound Keystore key, passphrase option, persisted lockout, no sole PIN; see `docs/VAULT_RECOVERY_POLICY.md`) | **OWNER APPROVED DELEGATED DEFAULTS FOR PHASE 2 (2026-12-06)** | Implemented in Phase 2 (`:core-security`, `:feature-vault`); real Android Keystore TEE/StrongBox execution remains `NOT VERIFIED` until device test |
 | **OD-07** | Repository `LICENSE` & Legal Review (Proprietary / Apache-2.0 / MIT / GPL; copyleft policy) + **28 binary-only Google SDK entries** *(strictly License/Legal — never OCR)* | **TBD / `PENDING-HUMAN-LEGAL` (STOP — UNAPPROVED)** | Required before any sharing; do not add `LICENSE` or approve SDK entries autonomously |
-| **OD-09** | Google Drive Scope (Phase 6): `drive.appdata` vs `drive.file` vs full Drive | **PENDING WRITTEN OWNER CONFIRMATION (NOT DECIDED)** | Conflicts with provisional default; owner must confirm in writing before Phase 2 / Phase 6 |
+| **OD-09** | Google Drive Scope (Phase 6): `drive.appdata` vs `drive.file` vs full Drive | **PENDING WRITTEN OWNER CONFIRMATION (NOT DECIDED)** | Owner must confirm in writing before Phase 6 |
 | **OD-12 / OD-15** | Revision wording for AI/neural search product claims (`OD-12`) & embedding worker (`OD-15`) | **PENDING OWNER REVISION** | Do not rewrite claims wording or display "semantic search" in UI until owner approves new text |
 | **S-3 License** | On-device model license verification & legal sign-off | **NOT VERIFIED / HUMAN-ONLY** | Required before S3 ships in any build and before any sharing |
 | **OD-PRIV / OD-22** | Privacy Policy Contact & Distribution: support email (`TBD`), public Privacy Policy URL (`TBD`), and distribution channel | **DEFERRED (`OD-20` personal use only) / TBD** | Owner must provide real values before any sharing |

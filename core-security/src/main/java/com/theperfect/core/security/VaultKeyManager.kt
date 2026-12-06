@@ -1,0 +1,417 @@
+package com.theperfect.core.security
+
+import com.theperfect.core.model.security.VaultAuthMethod
+import com.theperfect.core.model.security.VaultLockoutStatus
+import com.theperfect.core.model.security.VaultUnlockOutcome
+import java.io.Closeable
+import java.io.File
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
+import java.security.SecureRandom
+import java.util.Arrays
+import java.util.Base64
+import java.util.Properties
+import javax.crypto.Cipher
+
+data class VaultKeyEnvelopes(
+  val keystoreWrappedDek: KeystoreWrappedDek? = null,
+  val passphraseWrappedDek: PassphraseWrappedDek? = null,
+) {
+  val isInitialized: Boolean
+    get() = keystoreWrappedDek != null || passphraseWrappedDek != null
+}
+
+interface VaultKeyEnvelopeStore {
+  fun read(): VaultKeyEnvelopes?
+
+  fun write(envelopes: VaultKeyEnvelopes)
+
+  fun clear()
+}
+
+/**
+ * Persists wrapped DEK envelopes ONLY (never plaintext keys) atomically via temp file + rename.
+ */
+class FileVaultKeyEnvelopeStore(
+  private val envelopeFile: File,
+) : VaultKeyEnvelopeStore {
+
+  @Synchronized
+  override fun read(): VaultKeyEnvelopes? {
+    if (!envelopeFile.exists()) return null
+    val props = Properties()
+    envelopeFile.inputStream().use { props.load(it) }
+
+    val ksAlias = props.getProperty(KEY_KS_ALIAS)
+    val ksIv = props.getProperty(KEY_KS_IV)?.let { Base64.getDecoder().decode(it) }
+    val ksCt = props.getProperty(KEY_KS_CT)?.let { Base64.getDecoder().decode(it) }
+    val ksWrap = if (ksAlias != null && ksIv != null && ksCt != null) {
+      KeystoreWrappedDek(keyAlias = ksAlias, iv = ksIv, ciphertextWithTag = ksCt)
+    } else {
+      null
+    }
+
+    val pwSalt = props.getProperty(KEY_PW_SALT)?.let { Base64.getDecoder().decode(it) }
+    val pwIv = props.getProperty(KEY_PW_IV)?.let { Base64.getDecoder().decode(it) }
+    val pwCt = props.getProperty(KEY_PW_CT)?.let { Base64.getDecoder().decode(it) }
+    val pwIter = props.getProperty(KEY_PW_ITER)?.toIntOrNull()
+    val pwAlg = props.getProperty(KEY_PW_ALG)
+    val pwWrap = if (pwSalt != null && pwIv != null && pwCt != null && pwIter != null && pwAlg != null) {
+      PassphraseWrappedDek(
+        salt = pwSalt,
+        iv = pwIv,
+        ciphertextWithTag = pwCt,
+        iterations = pwIter,
+        kdfAlgorithm = pwAlg,
+      )
+    } else {
+      null
+    }
+
+    val result = VaultKeyEnvelopes(keystoreWrappedDek = ksWrap, passphraseWrappedDek = pwWrap)
+    return if (result.isInitialized) result else null
+  }
+
+  @Synchronized
+  override fun write(envelopes: VaultKeyEnvelopes) {
+    require(envelopes.isInitialized) { "Cannot write empty VaultKeyEnvelopes." }
+    val parent = envelopeFile.parentFile ?: error("Envelope file must have a parent directory.")
+    parent.mkdirs()
+    val encoder = Base64.getEncoder()
+    val props = Properties().apply {
+      setProperty(KEY_SCHEMA_VERSION, "1")
+      envelopes.keystoreWrappedDek?.let { ks ->
+        setProperty(KEY_KS_ALIAS, ks.keyAlias)
+        setProperty(KEY_KS_IV, encoder.encodeToString(ks.iv))
+        setProperty(KEY_KS_CT, encoder.encodeToString(ks.ciphertextWithTag))
+      }
+      envelopes.passphraseWrappedDek?.let { pw ->
+        setProperty(KEY_PW_SALT, encoder.encodeToString(pw.salt))
+        setProperty(KEY_PW_IV, encoder.encodeToString(pw.iv))
+        setProperty(KEY_PW_CT, encoder.encodeToString(pw.ciphertextWithTag))
+        setProperty(KEY_PW_ITER, pw.iterations.toString())
+        setProperty(KEY_PW_ALG, pw.kdfAlgorithm)
+      }
+    }
+    val tmp = File(parent, ".${envelopeFile.name}.tmp")
+    tmp.outputStream().use { props.store(it, "vault-envelopes-v1") }
+    Files.move(
+      tmp.toPath(),
+      envelopeFile.toPath(),
+      StandardCopyOption.REPLACE_EXISTING,
+      StandardCopyOption.ATOMIC_MOVE,
+    )
+  }
+
+  @Synchronized
+  override fun clear() {
+    if (envelopeFile.exists()) {
+      envelopeFile.delete()
+    }
+  }
+
+  companion object {
+    private const val KEY_SCHEMA_VERSION = "schema_version"
+    private const val KEY_KS_ALIAS = "ks.alias"
+    private const val KEY_KS_IV = "ks.iv"
+    private const val KEY_KS_CT = "ks.ct"
+    private const val KEY_PW_SALT = "pw.salt"
+    private const val KEY_PW_IV = "pw.iv"
+    private const val KEY_PW_CT = "pw.ct"
+    private const val KEY_PW_ITER = "pw.iterations"
+    private const val KEY_PW_ALG = "pw.kdf"
+  }
+}
+
+/**
+ * Active in-memory handle for unlocked vault keys.
+ * Calling [close] / [wipe] immediately zeroes all held byte arrays in memory (best-effort; never
+ * claims flash or JVM GC zeroization).
+ */
+class VaultKeyHandle internal constructor(
+  private val masterDek: ByteArray,
+  private val databaseKey: ByteArray,
+  private val fileBlobKey: ByteArray,
+) : Closeable {
+  @Volatile
+  private var wiped: Boolean = false
+
+  fun isWiped(): Boolean = wiped
+
+  fun copyDatabaseKeyBytes(): ByteArray {
+    check(!wiped) { "VaultKeyHandle has been wiped." }
+    return databaseKey.copyOf()
+  }
+
+  fun copyFileBlobKeyBytes(): ByteArray {
+    check(!wiped) { "VaultKeyHandle has been wiped." }
+    return fileBlobKey.copyOf()
+  }
+
+  internal fun copyMasterDekBytes(): ByteArray {
+    check(!wiped) { "VaultKeyHandle has been wiped." }
+    return masterDek.copyOf()
+  }
+
+  fun wipe() {
+    if (!wiped) {
+      Arrays.fill(masterDek, 0.toByte())
+      Arrays.fill(databaseKey, 0.toByte())
+      Arrays.fill(fileBlobKey, 0.toByte())
+      wiped = true
+    }
+  }
+
+  override fun close() {
+    wipe()
+  }
+
+  companion object {
+    internal fun fromMasterDek(masterDekBytes: ByteArray): VaultKeyHandle {
+      require(masterDekBytes.size == VaultCryptoConstants.MASTER_DEK_BYTES) {
+        "Master DEK must be 32 bytes."
+      }
+      val dekCopy = masterDekBytes.copyOf()
+      val dbKey = VaultSubkeyDeriver.deriveDatabaseKey(dekCopy)
+      val blobKey = VaultSubkeyDeriver.deriveFileBlobKey(dekCopy)
+      return VaultKeyHandle(
+        masterDek = dekCopy,
+        databaseKey = dbKey,
+        fileBlobKey = blobKey,
+      )
+    }
+  }
+}
+
+data class VaultUnlockResult(
+  val outcome: VaultUnlockOutcome,
+  val keyHandle: VaultKeyHandle? = null,
+)
+
+/**
+ * Coordinates auth-bound Keystore KEK wrapping, optional passphrase KDF wrapping,
+ * persisted lockout enforcement, and recovery re-wrapping (OD-05).
+ */
+class VaultKeyManager(
+  private val keystoreKekProvider: KeystoreKekProvider,
+  private val passphraseKeyWrapper: PassphraseKeyWrapper,
+  private val envelopeStore: VaultKeyEnvelopeStore,
+  private val lockoutController: PersistedVaultLockoutController,
+  private val secureRandom: SecureRandom = SecureRandom(),
+) {
+  init {
+    require(keystoreKekProvider.requiresUserAuthentication) {
+      "Keystore KEK provider must enforce user authentication (OD-05)."
+    }
+  }
+
+  fun readEnvelopes(): VaultKeyEnvelopes? = envelopeStore.read()
+
+  fun isInitialized(): Boolean = envelopeStore.read()?.isInitialized == true
+
+  fun currentLockoutStatus(nowEpochMs: Long): VaultLockoutStatus =
+    lockoutController.currentStatus(nowEpochMs)
+
+  /**
+   * Generates a new auth-bound Keystore KEK and returns an encrypt Cipher to pass into
+   * BiometricPrompt.CryptoObject before calling [initializeWithAuthenticatedKeystoreCipher].
+   */
+  fun prepareKeystoreEnrollmentCipher(): Cipher {
+    keystoreKekProvider.generateAuthBoundKey()
+    return keystoreKekProvider.createEncryptCipher()
+  }
+
+  /**
+   * Initializes a brand-new vault with a random 256-bit Master DEK wrapped by the authenticated
+   * Keystore KEK cipher and an optional strong user passphrase.
+   */
+  fun initializeWithAuthenticatedKeystoreCipher(
+    authenticatedEncryptCipher: Cipher,
+    optionalPassphrase: CharArray? = null,
+  ): VaultKeyHandle {
+    val masterDek = ByteArray(VaultCryptoConstants.MASTER_DEK_BYTES).also { secureRandom.nextBytes(it) }
+    try {
+      val ksWrap = keystoreKekProvider.wrapDek(authenticatedEncryptCipher, masterDek)
+      val pwWrap = optionalPassphrase?.let { passphraseKeyWrapper.wrapDek(it, masterDek) }
+      envelopeStore.write(
+        VaultKeyEnvelopes(
+          keystoreWrappedDek = ksWrap,
+          passphraseWrappedDek = pwWrap,
+        ),
+      )
+      lockoutController.recordSuccessfulUnlock()
+      return VaultKeyHandle.fromMasterDek(masterDek)
+    } finally {
+      Arrays.fill(masterDek, 0.toByte())
+      optionalPassphrase?.let { Arrays.fill(it, '\u0000') }
+    }
+  }
+
+  /**
+   * Initializes a brand-new vault protected solely by a strong user passphrase (no weak PINs).
+   */
+  fun initializeWithPassphraseOnly(passphrase: CharArray): VaultKeyHandle {
+    val masterDek = ByteArray(VaultCryptoConstants.MASTER_DEK_BYTES).also { secureRandom.nextBytes(it) }
+    try {
+      val pwWrap = passphraseKeyWrapper.wrapDek(passphrase, masterDek)
+      envelopeStore.write(
+        VaultKeyEnvelopes(
+          keystoreWrappedDek = null,
+          passphraseWrappedDek = pwWrap,
+        ),
+      )
+      lockoutController.recordSuccessfulUnlock()
+      return VaultKeyHandle.fromMasterDek(masterDek)
+    } finally {
+      Arrays.fill(masterDek, 0.toByte())
+      Arrays.fill(passphrase, '\u0000')
+    }
+  }
+
+  /**
+   * Prepares a decrypt Cipher bound to the persisted Keystore envelope IV for BiometricPrompt.
+   * Throws [KeystoreKeyInvalidatedException] if biometric enrollment invalidated the KEK.
+   */
+  fun prepareKeystoreUnlockCipher(): Cipher {
+    val envelopes = envelopeStore.read()
+      ?: throw IllegalStateException("Vault is not initialized.")
+    val ksWrap = envelopes.keystoreWrappedDek
+      ?: throw IllegalStateException("Vault has no Keystore key wrap configured.")
+    return keystoreKekProvider.createDecryptCipher(ksWrap.iv)
+  }
+
+  fun unlockWithAuthenticatedKeystoreCipher(
+    authenticatedDecryptCipher: Cipher,
+    nowEpochMs: Long,
+  ): VaultUnlockResult {
+    val envelopes = envelopeStore.read()
+      ?: return VaultUnlockResult(VaultUnlockOutcome.VaultNotInitialized)
+    val lockout = lockoutController.currentStatus(nowEpochMs)
+    if (lockout.isLockedOut) {
+      return VaultUnlockResult(VaultUnlockOutcome.LockedOut(lockout))
+    }
+    val ksWrap = envelopes.keystoreWrappedDek
+      ?: return VaultUnlockResult(
+        VaultUnlockOutcome.InvalidCredentials(lockoutController.recordFailedAttempt(nowEpochMs)),
+      )
+
+    return try {
+      val masterDek = keystoreKekProvider.unwrapDek(authenticatedDecryptCipher, ksWrap)
+      try {
+        lockoutController.recordSuccessfulUnlock()
+        VaultUnlockResult(
+          outcome = VaultUnlockOutcome.Success(VaultAuthMethod.KEYSTORE_AUTH_BOUND),
+          keyHandle = VaultKeyHandle.fromMasterDek(masterDek),
+        )
+      } finally {
+        Arrays.fill(masterDek, 0.toByte())
+      }
+    } catch (_: KeystoreKeyInvalidatedException) {
+      VaultUnlockResult(
+        VaultUnlockOutcome.KeyPermanentlyInvalidated(
+          canRecoverWithPassphrase = envelopes.passphraseWrappedDek != null,
+        ),
+      )
+    } catch (_: Exception) {
+      val updated = lockoutController.recordFailedAttempt(nowEpochMs)
+      val outcome = if (updated.isLockedOut) {
+        VaultUnlockOutcome.LockedOut(updated)
+      } else {
+        VaultUnlockOutcome.InvalidCredentials(updated)
+      }
+      VaultUnlockResult(outcome)
+    }
+  }
+
+  fun unlockWithPassphrase(
+    passphrase: CharArray,
+    nowEpochMs: Long,
+  ): VaultUnlockResult {
+    val envelopes = envelopeStore.read()
+    if (envelopes == null) {
+      Arrays.fill(passphrase, '\u0000')
+      return VaultUnlockResult(VaultUnlockOutcome.VaultNotInitialized)
+    }
+    val lockout = lockoutController.currentStatus(nowEpochMs)
+    if (lockout.isLockedOut) {
+      Arrays.fill(passphrase, '\u0000')
+      return VaultUnlockResult(VaultUnlockOutcome.LockedOut(lockout))
+    }
+    val pwWrap = envelopes.passphraseWrappedDek
+    if (pwWrap == null) {
+      Arrays.fill(passphrase, '\u0000')
+      val updated = lockoutController.recordFailedAttempt(nowEpochMs)
+      return VaultUnlockResult(
+        if (updated.isLockedOut) VaultUnlockOutcome.LockedOut(updated) else VaultUnlockOutcome.InvalidCredentials(updated),
+      )
+    }
+
+    return try {
+      val masterDek = passphraseKeyWrapper.unwrapDek(passphrase, pwWrap)
+      try {
+        lockoutController.recordSuccessfulUnlock()
+        VaultUnlockResult(
+          outcome = VaultUnlockOutcome.Success(VaultAuthMethod.PASSPHRASE_KDF),
+          keyHandle = VaultKeyHandle.fromMasterDek(masterDek),
+        )
+      } finally {
+        Arrays.fill(masterDek, 0.toByte())
+      }
+    } catch (_: VaultPassphraseMismatchException) {
+      val updated = lockoutController.recordFailedAttempt(nowEpochMs)
+      val outcome = if (updated.isLockedOut) {
+        VaultUnlockOutcome.LockedOut(updated)
+      } else {
+        VaultUnlockOutcome.InvalidCredentials(updated)
+      }
+      VaultUnlockResult(outcome)
+    }
+  }
+
+  /**
+   * Re-wraps an active Vault Master DEK under a newly generated auth-bound Keystore KEK
+   * (for example, after passphrase recovery following biometric enrollment invalidation).
+   */
+  fun rewrapKeystoreWithActiveHandle(
+    activeHandle: VaultKeyHandle,
+    authenticatedEncryptCipher: Cipher,
+  ) {
+    val existing = envelopeStore.read()
+      ?: throw IllegalStateException("Vault is not initialized.")
+    val dekCopy = activeHandle.copyMasterDekBytes()
+    try {
+      val newKsWrap = keystoreKekProvider.wrapDek(authenticatedEncryptCipher, dekCopy)
+      envelopeStore.write(existing.copy(keystoreWrappedDek = newKsWrap))
+    } finally {
+      Arrays.fill(dekCopy, 0.toByte())
+    }
+  }
+
+  /**
+   * Adds or rotates the passphrase wrap while keeping an existing Keystore wrap intact.
+   */
+  fun setOrRotatePassphraseWithActiveHandle(
+    activeHandle: VaultKeyHandle,
+    newPassphrase: CharArray,
+  ) {
+    val existing = envelopeStore.read()
+      ?: throw IllegalStateException("Vault is not initialized.")
+    val dekCopy = activeHandle.copyMasterDekBytes()
+    try {
+      val newPwWrap = passphraseKeyWrapper.wrapDek(newPassphrase, dekCopy)
+      envelopeStore.write(existing.copy(passphraseWrappedDek = newPwWrap))
+    } finally {
+      Arrays.fill(dekCopy, 0.toByte())
+      Arrays.fill(newPassphrase, '\u0000')
+    }
+  }
+
+  fun reportHardwareBiometricLockout(permanent: Boolean): VaultUnlockOutcome =
+    VaultUnlockOutcome.HardwareLockout(permanent = permanent)
+
+  fun resetVaultKeys() {
+    keystoreKekProvider.deleteKey()
+    envelopeStore.clear()
+    lockoutController.recordSuccessfulUnlock()
+  }
+}

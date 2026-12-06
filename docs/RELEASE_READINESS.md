@@ -13,7 +13,7 @@
 | P1 | SQLCipher (`net.zetetic:sqlcipher-android:4.6.1`) compile, lint, key-material tests & static factory check | SANDBOX-PASS (Compile & Static Check) | `docs/PHASE_1_EVIDENCE.md` | Does **not** prove runtime disk encryption |
 | P1 | **SQLCipher AES-256 on-disk encryption & wrong-key rejection (`libsqlcipher.so`)** | **NOT VERIFIED** | `docs/PHASE_1_EVIDENCE.md` | Requires Android device/emulator (unavailable in sandbox) |
 | P1 | Platform/Toolchain Verification (`OD-01`) | SANDBOX-PASS (with `OD-07` STOP) | `docs/PLATFORM_VERIFICATION.md` | Legal/license approval remains human `OD-07` PENDING/STOP gate |
-| P2 | Auth-bound Keystore keys, passphrase option, lockout & vault lifecycle (`OD-05`) | NOT VERIFIED | — | BLOCKED until written owner confirmation of `OD-05` & `OD-09`, green GitHub CI run, and fresh Phase 1 evidence |
+| P2 | Auth-bound Keystore keys, passphrase KDF, AEAD blob cipher, persisted lockout & vault lifecycle (`OD-05`) | SANDBOX-PASS (Unit & Static Checks) | `docs/PHASE_2_EVIDENCE.md` | JVM unit/policy tests & `AppGraph` wiring only; real Android Keystore TEE/StrongBox, `BiometricPrompt`, SQLCipher disk encryption & GitHub CI remain `NOT VERIFIED` |
 | P3 | File browser, staged import/export, SAF + MediaStore only (`OD-04`) | NOT VERIFIED | — | PLANNED |
 | P4 | Write-barrier snapshot backup & staged integrity-checked restore + crash-injection tests | NOT VERIFIED | — | PLANNED (`OD-14`: scheduled cloud backup disabled) |
 | P5 | On-device ML Kit OCR (Latin + Devanagari, honest readiness) & paged normalized search | NOT VERIFIED | — | PLANNED (`OD-12`: no AI/neural/full-OCR-body claims) |
