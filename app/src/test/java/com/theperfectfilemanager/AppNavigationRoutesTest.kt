@@ -25,5 +25,8 @@ class AppNavigationRoutesTest {
     val state = viewModel.uiState.value
     assertEquals(EmbeddingModelReadiness.LICENSE_UNVERIFIED_STOP, state.modelReadiness)
     assertFalse(state.isSemanticSearchEnabled)
+    assertFalse(state.isIndexStoreWired)
+    assertFalse(state.isStartOrResumeEnabled)
+    assertFalse(state.isPauseEnabled)
   }
 }

@@ -25,10 +25,12 @@ class SearchUiViewModel(
   private val indexControlStore: IndexControlStore,
   private val basePolicyProvider: () -> IndexScanPolicy,
   private val clockEpochMs: () -> Long = System::currentTimeMillis,
+  private val isIndexStoreWired: Boolean = true,
 ) {
   private val _uiState = MutableStateFlow(
     SearchUiState(
       modelReadiness = searchCoordinator.activeModelReadiness(),
+      isIndexStoreWired = isIndexStoreWired,
     )
   )
   val uiState: StateFlow<SearchUiState> = _uiState.asStateFlow()
@@ -153,6 +155,7 @@ class SearchUiViewModel(
   }
 
   suspend fun startOrResumeIndexing() {
+    if (!isIndexStoreWired) return
     indexController.clearPauseRequest()
     _uiState.update {
       it.copy(
@@ -189,6 +192,7 @@ class SearchUiViewModel(
   }
 
   fun requestPauseIndexing() {
+    if (!isIndexStoreWired) return
     indexController.requestPause()
     _uiState.update {
       it.copy(

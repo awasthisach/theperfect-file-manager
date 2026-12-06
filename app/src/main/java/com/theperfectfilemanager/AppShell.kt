@@ -249,6 +249,7 @@ internal fun createUnwiredSearchViewModel(): SearchUiViewModel {
     indexController = indexController,
     indexControlStore = indexControlStore,
     basePolicyProvider = { IndexScanPolicy(vaultRootPaths = emptySet()) },
+    isIndexStoreWired = false,
   )
 }
 

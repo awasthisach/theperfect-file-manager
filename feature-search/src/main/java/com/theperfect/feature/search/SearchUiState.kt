@@ -28,6 +28,7 @@ data class SearchUiState(
   val isSearching: Boolean = false,
   val hasSearched: Boolean = false,
   val errorMessage: String? = null,
+  val isIndexStoreWired: Boolean = true,
 ) {
   /**
    * Semantic / vector search toggle is strictly disabled whenever no license-approved on-device
@@ -42,4 +43,16 @@ data class SearchUiState(
    */
   val semanticDisabledReasonCode: EmbeddingModelReadiness?
     get() = modelReadiness.takeUnless { it == EmbeddingModelReadiness.READY }
+
+  /**
+   * Start / Resume indexing is enabled only when a real or test index store is wired.
+   */
+  val isStartOrResumeEnabled: Boolean
+    get() = isIndexStoreWired
+
+  /**
+   * Pause indexing is enabled only when an index store is wired and indexing is actively running.
+   */
+  val isPauseEnabled: Boolean
+    get() = isIndexStoreWired && indexRunStatus == IndexRunStatus.RUNNING
 }

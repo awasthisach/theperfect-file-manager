@@ -19,6 +19,7 @@
     <string name="search_pause_thermal">Paused: Device thermal pressure</string>
     <string name="search_pause_user">Paused by user</string>
     <string name="search_controls_title">Index Controls</string>
+    <string name="search_indexing_unavailable_notice">Indexing is not available in this build yet.</string>
     <string name="search_action_start_resume">Start / Resume</string>
     <string name="search_action_pause">Pause</string>
     <string name="search_action_delete_index">Delete Index</string>

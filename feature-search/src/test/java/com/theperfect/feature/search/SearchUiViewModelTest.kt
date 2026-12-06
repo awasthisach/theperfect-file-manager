@@ -161,6 +161,7 @@ class SearchUiViewModelTest {
     health: () -> DeviceIndexingConditions = {
       DeviceIndexingConditions(batteryPercent = 90, isCharging = true, isThermalThrottled = false)
     },
+    isIndexStoreWired: Boolean = true,
   ): SearchUiViewModel {
     val coordinator = LocalFileSearchCoordinator(
       fileInventoryStore = inventory,
@@ -187,6 +188,7 @@ class SearchUiViewModelTest {
       indexControlStore = control,
       basePolicyProvider = { basePolicy },
       clockEpochMs = { 10_000L },
+      isIndexStoreWired = isIndexStoreWired,
     )
   }
 
@@ -202,6 +204,43 @@ class SearchUiViewModelTest {
     val afterAttempt = vm.uiState.value
     assertFalse("Semantic mode must stay false when license is unverified", afterAttempt.useSemanticMode)
     assertEquals(SearchReadinessState.NOT_SUPPORTED, afterAttempt.readinessState)
+  }
+
+  @Test
+  fun indexControls_disabledWithoutStore_andEnabledWithFakeStore() = runTest {
+    val unwiredVm = buildHarness(isIndexStoreWired = false)
+    val unwiredInitial = unwiredVm.uiState.value
+    assertFalse("isIndexStoreWired must be false when no store is wired", unwiredInitial.isIndexStoreWired)
+    assertFalse("Start/Resume must be disabled when no store is wired", unwiredInitial.isStartOrResumeEnabled)
+    assertFalse("Pause must be disabled when no store is wired", unwiredInitial.isPauseEnabled)
+
+    unwiredVm.startOrResumeIndexing()
+    assertEquals(IndexRunStatus.IDLE, unwiredVm.uiState.value.indexRunStatus)
+    assertFalse(unwiredVm.uiState.value.isPauseEnabled)
+
+    unwiredVm.requestPauseIndexing()
+    assertEquals(IndexRunStatus.IDLE, unwiredVm.uiState.value.indexRunStatus)
+    assertEquals(IndexPauseReason.NONE, unwiredVm.uiState.value.pauseReason)
+
+    val control = FakeControlStore()
+    val wiredVm = buildHarness(control = control, isIndexStoreWired = true)
+    assertTrue("isIndexStoreWired must be true with fake store", wiredVm.uiState.value.isIndexStoreWired)
+    assertTrue("Start/Resume must be enabled with fake store", wiredVm.uiState.value.isStartOrResumeEnabled)
+    assertFalse("Pause stays disabled while idle", wiredVm.uiState.value.isPauseEnabled)
+
+    control.saveCheckpoint(
+      IndexCheckpointRecord(
+        status = IndexRunStatus.RUNNING,
+        pauseReason = IndexPauseReason.NONE,
+        lastProcessedCanonicalPath = "/storage/primary/DCIM/a.png",
+        processedFilesCount = 1,
+        totalFilesCount = 3,
+        skippedFilesCount = 0,
+        updatedAtEpochMs = 9500,
+      )
+    )
+    wiredVm.refreshStatus()
+    assertTrue("Pause must be enabled when fake store is actively running", wiredVm.uiState.value.isPauseEnabled)
   }
 
   @Test

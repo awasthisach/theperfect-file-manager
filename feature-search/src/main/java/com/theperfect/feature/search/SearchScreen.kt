@@ -436,12 +436,22 @@ private fun IndexControlsCard(
         style = MaterialTheme.typography.titleMedium,
       )
 
+      if (!state.isIndexStoreWired) {
+        Text(
+          text = stringResource(R.string.search_indexing_unavailable_notice),
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+          modifier = Modifier.testTag("indexing_unavailable_notice"),
+        )
+      }
+
       Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
       ) {
         FilledTonalButton(
           onClick = onStartOrResumeIndexing,
+          enabled = state.isStartOrResumeEnabled,
           modifier = Modifier
             .weight(1f)
             .minimumInteractiveComponentSize()
@@ -461,7 +471,7 @@ private fun IndexControlsCard(
 
         OutlinedButton(
           onClick = onPauseIndexing,
-          enabled = state.indexRunStatus == IndexRunStatus.RUNNING,
+          enabled = state.isPauseEnabled,
           modifier = Modifier
             .minimumInteractiveComponentSize()
             .testTag("index_pause_button"),
