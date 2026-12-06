@@ -25,7 +25,7 @@ class SearchUiViewModel(
   private val indexControlStore: IndexControlStore,
   private val basePolicyProvider: () -> IndexScanPolicy,
   private val clockEpochMs: () -> Long = System::currentTimeMillis,
-  private val isIndexStoreWired: Boolean = true,
+  private val isIndexStoreWired: Boolean = false,
 ) {
   private val _uiState = MutableStateFlow(
     SearchUiState(

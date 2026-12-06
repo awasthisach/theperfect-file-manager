@@ -161,7 +161,7 @@ class SearchUiViewModelTest {
     health: () -> DeviceIndexingConditions = {
       DeviceIndexingConditions(batteryPercent = 90, isCharging = true, isThermalThrottled = false)
     },
-    isIndexStoreWired: Boolean = true,
+    isIndexStoreWired: Boolean = false,
   ): SearchUiViewModel {
     val coordinator = LocalFileSearchCoordinator(
       fileInventoryStore = inventory,
@@ -204,6 +204,52 @@ class SearchUiViewModelTest {
     val afterAttempt = vm.uiState.value
     assertFalse("Semantic mode must stay false when license is unverified", afterAttempt.useSemanticMode)
     assertEquals(SearchReadinessState.NOT_SUPPORTED, afterAttempt.readinessState)
+  }
+
+  @Test
+  fun defaultConstructor_defaultsIsIndexStoreWiredToFalse() = runTest {
+    val inventory = FakeInventoryStore()
+    val ocr = FakeOcrStore()
+    val embeddings = FakeEmbeddingStore()
+    val control = FakeControlStore()
+    val coordinator = LocalFileSearchCoordinator(
+      fileInventoryStore = inventory,
+      ocrTextStore = ocr,
+      embeddingIndexStore = embeddings,
+      textProvider = LicenseGatedTextEmbeddingProvider(),
+    )
+    val controller = ResumableIndexController(
+      enumerator = FileInventoryEnumerator { _, _ ->
+        InventoryEnumerationResult(emptyList(), emptyList(), setOf("primary"))
+      },
+      fileInventoryStore = inventory,
+      ocrTextStore = ocr,
+      embeddingIndexStore = embeddings,
+      indexControlStore = control,
+      deviceHealthProvider = DeviceHealthProvider {
+        DeviceIndexingConditions(batteryPercent = 90, isCharging = true, isThermalThrottled = false)
+      },
+    )
+
+    val defaultState = SearchUiState()
+    assertFalse("SearchUiState must default isIndexStoreWired to false", defaultState.isIndexStoreWired)
+
+    val vm = SearchUiViewModel(
+      searchCoordinator = coordinator,
+      indexController = controller,
+      indexControlStore = control,
+      basePolicyProvider = { basePolicy },
+    )
+    val initial = vm.uiState.value
+    assertFalse("SearchUiViewModel must default isIndexStoreWired to false", initial.isIndexStoreWired)
+    assertFalse("Start/Resume must be disabled by default", initial.isStartOrResumeEnabled)
+    assertFalse("Pause must be disabled by default", initial.isPauseEnabled)
+
+    vm.startOrResumeIndexing()
+    assertEquals(IndexRunStatus.IDLE, vm.uiState.value.indexRunStatus)
+    vm.requestPauseIndexing()
+    assertEquals(IndexRunStatus.IDLE, vm.uiState.value.indexRunStatus)
+    assertEquals(IndexPauseReason.NONE, vm.uiState.value.pauseReason)
   }
 
   @Test
@@ -267,6 +313,7 @@ class SearchUiViewModelTest {
       discoveredFiles = files,
       skippedFiles = listOf(SkippedFileRecord("/storage/primary/big.pdf", IndexSkipReason.EXCEEDS_SIZE_LIMIT)),
       health = { DeviceIndexingConditions(batteryPercent = battery, isCharging = charging, isThermalThrottled = false) },
+      isIndexStoreWired = true,
     )
 
     // 1. Simulated RUNNING checkpoint -> INDEXING state with file progress.

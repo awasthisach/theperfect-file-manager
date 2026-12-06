@@ -28,7 +28,7 @@ data class SearchUiState(
   val isSearching: Boolean = false,
   val hasSearched: Boolean = false,
   val errorMessage: String? = null,
-  val isIndexStoreWired: Boolean = true,
+  val isIndexStoreWired: Boolean = false,
 ) {
   /**
    * Semantic / vector search toggle is strictly disabled whenever no license-approved on-device
