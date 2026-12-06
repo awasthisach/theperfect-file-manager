@@ -1,3 +1,7 @@
 <resources>
     <string name="app_name">The Perfect</string>
+    <string name="nav_search">Search</string>
+    <string name="nav_vault">Vault</string>
+    <string name="vault_screen_title">Vault</string>
+    <string name="vault_placeholder_message">Vault unlock arrives in a later step.</string>
 </resources>
