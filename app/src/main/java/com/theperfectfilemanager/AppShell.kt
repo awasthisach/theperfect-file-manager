@@ -6,6 +6,7 @@ import android.content.ContextWrapper
 import android.view.WindowManager
 import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.consumeWindowInsets
@@ -93,7 +94,6 @@ fun ThePerfectAppShell(
   val navController = rememberNavController()
   val navBackStackEntry by navController.currentBackStackEntryAsState()
   val currentDestination = navBackStackEntry?.destination
-  val searchState by searchViewModel.uiState.collectAsState()
   val scope = rememberCoroutineScope()
 
   Scaffold(
@@ -128,30 +128,35 @@ fun ThePerfectAppShell(
       }
     },
   ) { innerPadding ->
-    NavHost(
-      navController = navController,
-      startDestination = AppShellRoutes.START_DESTINATION,
+    Box(
       modifier = Modifier
         .fillMaxSize()
         .padding(innerPadding)
         .consumeWindowInsets(innerPadding),
     ) {
-      composable(route = AppShellRoutes.SEARCH) {
-        SearchScreen(
-          state = searchState,
-          onQueryChanged = searchViewModel::onQueryChanged,
-          onSubmitSearch = { scope.launch { searchViewModel.submitSearch() } },
-          onToggleSemanticMode = searchViewModel::setSemanticMode,
-          onStartOrResumeIndexing = { scope.launch { searchViewModel.startOrResumeIndexing() } },
-          onPauseIndexing = searchViewModel::requestPauseIndexing,
-          onAddExcludedFolder = { path -> scope.launch { searchViewModel.addExcludedFolder(path) } },
-          onRemoveExcludedFolder = { path -> scope.launch { searchViewModel.removeExcludedFolder(path) } },
-          onDeleteEntireIndex = { scope.launch { searchViewModel.deleteEntireIndex() } },
-        )
-      }
+      NavHost(
+        navController = navController,
+        startDestination = AppShellRoutes.START_DESTINATION,
+        modifier = Modifier.fillMaxSize(),
+      ) {
+        composable(route = AppShellRoutes.SEARCH) {
+          val searchState by searchViewModel.uiState.collectAsState()
+          SearchScreen(
+            state = searchState,
+            onQueryChanged = searchViewModel::onQueryChanged,
+            onSubmitSearch = { scope.launch { searchViewModel.submitSearch() } },
+            onToggleSemanticMode = searchViewModel::setSemanticMode,
+            onStartOrResumeIndexing = { scope.launch { searchViewModel.startOrResumeIndexing() } },
+            onPauseIndexing = searchViewModel::requestPauseIndexing,
+            onAddExcludedFolder = { path -> scope.launch { searchViewModel.addExcludedFolder(path) } },
+            onRemoveExcludedFolder = { path -> scope.launch { searchViewModel.removeExcludedFolder(path) } },
+            onDeleteEntireIndex = { scope.launch { searchViewModel.deleteEntireIndex() } },
+          )
+        }
 
-      composable(route = AppShellRoutes.VAULT) {
-        VaultPlaceholderDestination()
+        composable(route = AppShellRoutes.VAULT) {
+          VaultPlaceholderDestination()
+        }
       }
     }
   }
