@@ -71,12 +71,14 @@ The Perfect (previously Phase 0 working name "Trims") is a privacy-focused, offl
 
 ### 5. Search Index (`core-search`, `feature-search`)
 
+> No FTS entity or virtual table exists in Room schema v6; the FTS mitigations below are planned.
+
 | Threat Category | Specific Threat | Planned Mitigation & Verification Control |
 |---|---|---|
-| **Spoofing** | Search claims "full-text OCR body search" while only matching filename/tags. | FTS table indexes normalized full OCR body text + title/metadata; unit tests verify body-only terms match accurately. |
-| **Tampering** | Special FTS syntax characters (`*`, `"`, `NEAR`, `OR`, SQL metacharacters) cause query injection or crashes. | Parameterized Room/SQLite queries + deterministic FTS query sanitizer & Unicode normalizer tested with fuzz/adversarial inputs. |
-| **Repudiation** | Search results appear stale after file deletion or vault edit. | Transactional updates/triggers keep FTS index synchronized with document mutations; deleting a vault record purges its FTS rows. |
-| **Information Disclosure** | FTS index stored in separate plaintext DB or leaks snippets in logs/notifications. | FTS virtual table resides **inside** the SQLCipher-encrypted database; never log search queries or snippets. |
+| **Spoofing** | Search claims "full-text OCR body search" while only matching filename/tags. | Planned: an FTS table will index normalized full OCR body text + title/metadata, and unit tests will verify body-only terms match accurately. |
+| **Tampering** | Special FTS syntax characters (`*`, `"`, `NEAR`, `OR`, SQL metacharacters) cause query injection or crashes. | Planned: parameterized Room/SQLite queries plus a deterministic FTS query sanitizer & Unicode normalizer tested with fuzz/adversarial inputs. |
+| **Repudiation** | Search results appear stale after file deletion or vault edit. | Planned: transactional updates/triggers will keep the FTS index synchronized with document mutations, and deleting a vault record will purge its FTS rows. |
+| **Information Disclosure** | FTS index stored in separate plaintext DB or leaks snippets in logs/notifications. | Planned: the FTS virtual table will reside **inside** the SQLCipher-encrypted database; never log search queries or snippets. |
 | **Denial of Service** | Broad query (`"a"`) materializes tens of thousands of rows in memory causing OOM. | Mandatory strict paging (`LIMIT`/`OFFSET` or Paging 3); unit test enforces page size cap and rejects unbounded queries. |
 | **Elevation of Privilege** | Search returns vault entries while vault is locked. | Vault-scoped entries are unreachable when vault DB/session is locked. |
 
