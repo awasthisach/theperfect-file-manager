@@ -5,8 +5,6 @@ import com.theperfect.core.model.security.VaultLockoutStatus
 import com.theperfect.core.model.security.VaultUnlockOutcome
 import java.io.Closeable
 import java.io.File
-import java.nio.file.Files
-import java.nio.file.StandardCopyOption
 import java.security.SecureRandom
 import java.util.Arrays
 import java.util.Base64
@@ -94,13 +92,13 @@ class FileVaultKeyEnvelopeStore(
       }
     }
     val tmp = File(parent, ".${envelopeFile.name}.tmp")
-    tmp.outputStream().use { props.store(it, "vault-envelopes-v1") }
-    Files.move(
-      tmp.toPath(),
-      envelopeFile.toPath(),
-      StandardCopyOption.REPLACE_EXISTING,
-      StandardCopyOption.ATOMIC_MOVE,
-    )
+    try {
+      tmp.outputStream().use { props.store(it, "vault-envelopes-v1") }
+      moveFileAtomicallyWithFallback(tmp, envelopeFile)
+    } catch (e: Exception) {
+      tmp.delete()
+      throw e
+    }
   }
 
   @Synchronized

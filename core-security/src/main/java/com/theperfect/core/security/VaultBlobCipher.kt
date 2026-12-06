@@ -2,8 +2,6 @@ package com.theperfect.core.security
 
 import com.theperfect.core.model.security.VaultTamperException
 import java.io.File
-import java.nio.file.Files
-import java.nio.file.StandardCopyOption
 import java.security.SecureRandom
 import java.util.Arrays
 import javax.crypto.AEADBadTagException
@@ -152,12 +150,7 @@ class VaultBlobCipher(
     val tmp = File(parent, ".${destinationFile.name}.stage.tmp")
     try {
       tmp.writeBytes(plaintext)
-      Files.move(
-        tmp.toPath(),
-        destinationFile.toPath(),
-        StandardCopyOption.REPLACE_EXISTING,
-        StandardCopyOption.ATOMIC_MOVE,
-      )
+      moveFileAtomicallyWithFallback(tmp, destinationFile)
     } catch (e: Exception) {
       tmp.delete()
       throw e

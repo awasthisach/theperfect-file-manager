@@ -2,8 +2,6 @@ package com.theperfect.core.security
 
 import com.theperfect.core.model.security.VaultLockoutStatus
 import java.io.File
-import java.nio.file.Files
-import java.nio.file.StandardCopyOption
 import java.util.Properties
 
 data class PersistedLockoutRecord(
@@ -54,13 +52,13 @@ class FileLockoutStateStore(
       }
     }
     val tmp = File(parent, ".${stateFile.name}.tmp")
-    tmp.outputStream().use { props.store(it, "vault-lockout-v1") }
-    Files.move(
-      tmp.toPath(),
-      stateFile.toPath(),
-      StandardCopyOption.REPLACE_EXISTING,
-      StandardCopyOption.ATOMIC_MOVE,
-    )
+    try {
+      tmp.outputStream().use { props.store(it, "vault-lockout-v1") }
+      moveFileAtomicallyWithFallback(tmp, stateFile)
+    } catch (e: Exception) {
+      tmp.delete()
+      throw e
+    }
   }
 
   companion object {
