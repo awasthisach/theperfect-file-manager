@@ -66,6 +66,22 @@ jobs:
       - name: Assemble debug APK
         run: ./gradlew :app:assembleDebug --stacktrace --console=plain
 
+      - name: Assemble release APK (ephemeral CI signing, not uploaded)
+        run: |
+          set -euo pipefail
+          KS="$RUNNER_TEMP/ci-ephemeral-release.jks"
+          trap 'rm -f "$KS"' EXIT
+          PW="$(openssl rand -hex 16)"
+          keytool -genkeypair -noprompt \
+            -keystore "$KS" \
+            -storepass "$PW" \
+            -keypass "$PW" \
+            -alias upload \
+            -dname "CN=CI Ephemeral,O=CI,C=US" \
+            -keyalg RSA -keysize 2048 -validity 1
+          KEYSTORE_PATH="$KS" STORE_PASSWORD="$PW" KEY_PASSWORD="$PW" \
+            ./gradlew :app:assembleRelease --stacktrace --console=plain
+
       - name: Upload Lint & Test Reports
         if: always()
         uses: actions/upload-artifact@v4

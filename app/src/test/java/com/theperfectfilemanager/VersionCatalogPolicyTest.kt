@@ -157,4 +157,19 @@ class VersionCatalogPolicyTest {
       yaml.contains("actions/setup-java@v4"),
     )
   }
+
+  @Test
+  fun staticCheck_ciWorkflow_runsAssembleReleaseWithoutUploadingApk() {
+    val ciWorkflow = File(repoRoot(), ".github/workflows/ci.yml")
+    assertTrue(".github/workflows/ci.yml must exist", ciWorkflow.exists())
+    val yaml = ciWorkflow.readText()
+    assertTrue(
+      ".github/workflows/ci.yml must run assembleRelease",
+      yaml.contains("assembleRelease"),
+    )
+    assertFalse(
+      ".github/workflows/ci.yml must not upload APK files as CI artifacts",
+      yaml.contains(".apk", ignoreCase = true),
+    )
+  }
 }
