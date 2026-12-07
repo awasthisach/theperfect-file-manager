@@ -5,7 +5,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import com.theperfect.feature.search.SearchUiViewModel
-import com.theperfectfilemanager.ui.theme.MyApplicationTheme
+import com.theperfectfilemanager.ui.theme.ThePerfectTheme
 
 class MainActivity : ComponentActivity() {
   private val searchViewModel: SearchUiViewModel by lazy { createUnwiredSearchViewModel() }
@@ -14,7 +14,7 @@ class MainActivity : ComponentActivity() {
     super.onCreate(savedInstanceState)
     enableEdgeToEdge()
     setContent {
-      MyApplicationTheme {
+      ThePerfectTheme {
         ThePerfectAppShell(searchViewModel = searchViewModel)
       }
     }

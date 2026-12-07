@@ -11,17 +11,21 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.platform.LocalContext
 
 private val DarkColorScheme =
-  darkColorScheme(primary = Purple80, secondary = PurpleGrey80, tertiary = Pink80)
+  darkColorScheme(
+    primary = ThePerfectDarkPrimary,
+    secondary = ThePerfectDarkSecondary,
+    tertiary = ThePerfectDarkTertiary,
+  )
 
 private val LightColorScheme =
   lightColorScheme(
-    primary = Purple40,
-    secondary = PurpleGrey40,
-    tertiary = Pink40,
+    primary = ThePerfectLightPrimary,
+    secondary = ThePerfectLightSecondary,
+    tertiary = ThePerfectLightTertiary,
   )
 
 @Composable
-fun MyApplicationTheme(
+fun ThePerfectTheme(
   darkTheme: Boolean = isSystemInDarkTheme(),
   dynamicColor: Boolean = true,
   content: @Composable () -> Unit,
