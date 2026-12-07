@@ -46,8 +46,8 @@ sealed interface VaultState {
 
   data class Unlocked(
     val authMethod: VaultAuthMethod,
-    val unlockedAtEpochMs: Long,
-    val lastActivityEpochMs: Long,
+    val unlockedAtElapsedMs: Long,
+    val lastActivityElapsedMs: Long,
   ) : VaultState
 
   data class RecoveryRequired(

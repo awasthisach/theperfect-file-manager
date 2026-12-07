@@ -110,6 +110,9 @@ class VaultSessionControllerTest {
     // Initialize with passphrase -> automatically unlocked and session opened.
     val unlockedState = controller.initializeWithPassphraseOnly("my-strong-vault-passphrase-99".toCharArray(), now)
     assertTrue(unlockedState is VaultState.Unlocked)
+    unlockedState as VaultState.Unlocked
+    assertEquals(now, unlockedState.unlockedAtElapsedMs)
+    assertEquals(now, unlockedState.lastActivityElapsedMs)
     assertEquals(1, openedSessions.size)
     assertFalse(openedSessions[0].closed)
     assertFalse(openedSessions[0].openedKeyMaterial.isWiped())
@@ -117,6 +120,9 @@ class VaultSessionControllerTest {
     // Privileged blob key access succeeds while unlocked and returns 32-byte key.
     val keySize = controller.withUnlockedFileBlobKey(now + 10_000L) { it.size }
     assertEquals(32, keySize)
+    val touchedState = controller.state.value as VaultState.Unlocked
+    assertEquals(now, touchedState.unlockedAtElapsedMs)
+    assertEquals(now + 10_000L, touchedState.lastActivityElapsedMs)
 
     // Explicit lock closes DB session and wipes DatabaseKeyMaterial.
     val lockedState = controller.lock(now + 15_000L)

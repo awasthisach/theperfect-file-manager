@@ -242,8 +242,8 @@ class VaultSessionController<S : Closeable>(
 
     val unlocked = VaultState.Unlocked(
       authMethod = authMethod,
-      unlockedAtEpochMs = nowElapsedMs,
-      lastActivityEpochMs = nowElapsedMs,
+      unlockedAtElapsedMs = nowElapsedMs,
+      lastActivityElapsedMs = nowElapsedMs,
     )
     _state.value = unlocked
     return unlocked
@@ -290,7 +290,7 @@ class VaultSessionController<S : Closeable>(
     lastActivityElapsedMs = nowElapsedMs
     val current = _state.value
     if (current is VaultState.Unlocked) {
-      _state.value = current.copy(lastActivityEpochMs = nowElapsedMs)
+      _state.value = current.copy(lastActivityElapsedMs = nowElapsedMs)
     }
   }
 
