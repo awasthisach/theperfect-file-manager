@@ -19,10 +19,16 @@ import com.theperfect.core.model.search.InventoryEnumerationResult
 import com.theperfect.core.model.search.OcrReadinessState
 import com.theperfect.core.model.search.OcrTextRecord
 import com.theperfect.core.model.search.OcrTextStore
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicReference
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -557,5 +563,60 @@ class ResumableIndexControllerTest {
     assertEquals(999L, inventory.map[fileB.canonicalPath]?.sizeBytes)
     assertEquals(2, resumed.insertedOrUpdatedCount)
     assertEquals(2, resumed.unchangedCount)
+  }
+
+  @Test
+  fun runOrResume_runsBlockingEnumerationOffCallerThread() {
+    val callerThreadName = "test-caller-main-thread"
+    val callerDispatcher = Executors.newSingleThreadExecutor { runnable ->
+      Thread(runnable, callerThreadName)
+    }.asCoroutineDispatcher()
+
+    try {
+      val inventory = FakeInventoryStore()
+      val ocr = FakeOcrStore()
+      val embeddings = FakeEmbeddingStore()
+      val control = FakeControlStore()
+      val callerThread = AtomicReference<Thread?>(null)
+      val enumeratorThread = AtomicReference<Thread?>(null)
+
+      val controller = ResumableIndexController(
+        enumerator = FileInventoryEnumerator { _, _ ->
+          enumeratorThread.set(Thread.currentThread())
+          InventoryEnumerationResult(
+            discoveredFiles = listOf(sampleFile("/storage/primary/Docs/io_check.txt")),
+            skippedFiles = emptyList(),
+            mountedVolumeIds = setOf("primary"),
+          )
+        },
+        fileInventoryStore = inventory,
+        ocrTextStore = ocr,
+        embeddingIndexStore = embeddings,
+        indexControlStore = control,
+      )
+
+      val result = runBlocking(callerDispatcher) {
+        callerThread.set(Thread.currentThread())
+        assertTrue(
+          "Test must start on the named caller dispatcher thread",
+          Thread.currentThread().name.startsWith(callerThreadName),
+        )
+        controller.runOrResume(basePolicy, nowEpochMs = 10_000L)
+      }
+
+      assertEquals(IndexRunStatus.COMPLETED, result.status)
+      assertNotNull("Enumerator must have executed", enumeratorThread.get())
+      assertNotEquals(
+        "Blocking enumeration must not execute on the caller dispatcher thread",
+        callerThread.get(),
+        enumeratorThread.get(),
+      )
+      assertFalse(
+        "Enumerator thread name must not match caller thread prefix: ${enumeratorThread.get()?.name}",
+        enumeratorThread.get()!!.name.startsWith(callerThreadName),
+      )
+    } finally {
+      callerDispatcher.close()
+    }
   }
 }

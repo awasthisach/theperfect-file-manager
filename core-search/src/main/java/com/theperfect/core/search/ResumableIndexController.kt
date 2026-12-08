@@ -16,6 +16,8 @@ import com.theperfect.core.model.search.OcrTextStore
 import java.io.File
 import java.io.IOException
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 data class ResumableIndexRunResult(
   val status: IndexRunStatus,
@@ -118,9 +120,17 @@ class ResumableIndexController(
   }
 
   /**
-   * Runs or resumes incremental indexing under [basePolicy].
+   * Runs or resumes incremental indexing under [basePolicy] on [Dispatchers.IO] so blocking
+   * directory enumeration and filesystem syscalls never execute on the caller's dispatcher.
    */
   suspend fun runOrResume(
+    basePolicy: IndexScanPolicy,
+    nowEpochMs: Long,
+  ): ResumableIndexRunResult = withContext(Dispatchers.IO) {
+    runOrResumeOnCurrentDispatcher(basePolicy = basePolicy, nowEpochMs = nowEpochMs)
+  }
+
+  private suspend fun runOrResumeOnCurrentDispatcher(
     basePolicy: IndexScanPolicy,
     nowEpochMs: Long,
   ): ResumableIndexRunResult {
