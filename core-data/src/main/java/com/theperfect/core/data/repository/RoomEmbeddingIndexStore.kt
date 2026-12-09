@@ -83,6 +83,6 @@ class RoomEmbeddingIndexStore(
     val DEFAULT_MODALITY: EmbeddingModality = EmbeddingModality.TEXT
 
     fun parseModalityOrDefault(raw: String): EmbeddingModality =
-      EmbeddingModality.entries.firstOrNull { it.name == raw } ?: DEFAULT_MODALITY
+      decodeEnumOrDefault(raw = raw, default = DEFAULT_MODALITY, field = "modality")
   }
 }

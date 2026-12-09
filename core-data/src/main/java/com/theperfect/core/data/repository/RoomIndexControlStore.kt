@@ -90,9 +90,9 @@ class RoomIndexControlStore(
     val DEFAULT_PAUSE_REASON: IndexPauseReason = IndexPauseReason.NONE
 
     fun parseRunStatusOrDefault(raw: String): IndexRunStatus =
-      IndexRunStatus.entries.firstOrNull { it.name == raw } ?: DEFAULT_RUN_STATUS
+      decodeEnumOrDefault(raw = raw, default = DEFAULT_RUN_STATUS, field = "status")
 
     fun parsePauseReasonOrDefault(raw: String): IndexPauseReason =
-      IndexPauseReason.entries.firstOrNull { it.name == raw } ?: DEFAULT_PAUSE_REASON
+      decodeEnumOrDefault(raw = raw, default = DEFAULT_PAUSE_REASON, field = "pause_reason")
   }
 }

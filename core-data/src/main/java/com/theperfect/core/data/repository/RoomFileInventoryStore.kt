@@ -86,7 +86,7 @@ class RoomFileInventoryStore(
     val DEFAULT_MEDIA_TYPE: IndexableMediaType = IndexableMediaType.DOCUMENT
 
     fun parseMediaTypeOrDefault(raw: String): IndexableMediaType =
-      IndexableMediaType.entries.firstOrNull { it.name == raw } ?: DEFAULT_MEDIA_TYPE
+      decodeEnumOrDefault(raw = raw, default = DEFAULT_MEDIA_TYPE, field = "media_type")
 
     private const val SQL_IN_CLAUSE_CHUNK_SIZE: Int = 500
 

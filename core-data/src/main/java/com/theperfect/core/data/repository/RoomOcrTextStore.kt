@@ -83,7 +83,7 @@ class RoomOcrTextStore(
     val DEFAULT_READINESS_STATE: OcrReadinessState = OcrReadinessState.NOT_SUPPORTED
 
     fun parseReadinessStateOrDefault(raw: String): OcrReadinessState =
-      OcrReadinessState.entries.firstOrNull { it.name == raw } ?: DEFAULT_READINESS_STATE
+      decodeEnumOrDefault(raw = raw, default = DEFAULT_READINESS_STATE, field = "readiness_status")
 
     /**
      * Parses comma-separated [OcrScript] names while safely ignoring unknown or corrupted tokens,
@@ -94,11 +94,14 @@ class RoomOcrTextStore(
       return rawCsv
         .split(",")
         .mapNotNull { token ->
-          val normalized = token.trim()
-          if (normalized.isEmpty()) {
+          if (token.trim().isEmpty()) {
             null
           } else {
-            OcrScript.entries.firstOrNull { it.name == normalized }
+            decodeEnumOrNull<OcrScript>(
+              raw = token,
+              field = "detected_scripts",
+              normalize = String::trim,
+            )
           }
         }
         .toSet()
