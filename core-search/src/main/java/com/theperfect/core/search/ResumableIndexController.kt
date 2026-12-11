@@ -74,7 +74,7 @@ class ResumableIndexController(
   suspend fun addExcludedFolder(
     folderPath: String,
     nowEpochMs: Long,
-  ) {
+  ): Unit = withContext(Dispatchers.IO) {
     val canonical = canonicalPathOrNull(File(folderPath)) ?: folderPath.trim()
     require(canonical.isNotBlank()) { "Excluded folder path must not be blank." }
     indexControlStore.addExcludedFolder(
@@ -84,10 +84,10 @@ class ResumableIndexController(
       )
     )
     // Purge any already-indexed files, OCR records, and embeddings inside the newly excluded folder.
+    // Records are canonicalized at index ingestion time, avoiding per-record blocking canonicalPath syscalls.
     val existing = fileInventoryStore.getAllIndexedFiles()
     for (record in existing) {
-      val recordCanonical = canonicalPathOrNull(File(record.canonicalPath)) ?: record.canonicalPath
-      if (isUnderRoot(recordCanonical, canonical)) {
+      if (isUnderRoot(record.canonicalPath, canonical)) {
         embeddingIndexStore.deleteByCanonicalPath(record.canonicalPath)
         ocrTextStore.deleteByCanonicalPath(record.canonicalPath)
         fileInventoryStore.deleteByCanonicalPath(record.canonicalPath)

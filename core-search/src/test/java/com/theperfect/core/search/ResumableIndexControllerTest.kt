@@ -619,4 +619,61 @@ class ResumableIndexControllerTest {
       callerDispatcher.close()
     }
   }
+
+  @Test
+  fun addExcludedFolder_runsBlockingStoreAndCanonicalizationOffCallerThread() {
+    val callerThreadName = "test-caller-main-thread"
+    val callerDispatcher = Executors.newSingleThreadExecutor { runnable ->
+      Thread(runnable, callerThreadName)
+    }.asCoroutineDispatcher()
+
+    try {
+      val callerThread = AtomicReference<Thread?>(null)
+      val inventoryReadThread = AtomicReference<Thread?>(null)
+      val delegateInventory = FakeInventoryStore()
+      val ocr = FakeOcrStore()
+      val embeddings = FakeEmbeddingStore()
+      val control = FakeControlStore()
+      val spyInventory = object : FileInventoryStore by delegateInventory {
+        override suspend fun getAllIndexedFiles(): List<IndexedFileMetadata> {
+          inventoryReadThread.set(Thread.currentThread())
+          return delegateInventory.getAllIndexedFiles()
+        }
+      }
+
+      val controller = ResumableIndexController(
+        enumerator = FileInventoryEnumerator { _, _ ->
+          InventoryEnumerationResult(emptyList(), emptyList(), setOf("primary"))
+        },
+        fileInventoryStore = spyInventory,
+        ocrTextStore = ocr,
+        embeddingIndexStore = embeddings,
+        indexControlStore = control,
+      )
+
+      runBlocking(callerDispatcher) {
+        delegateInventory.upsertFile(sampleFile("/storage/primary/PrivateFolder/doc.txt"))
+        callerThread.set(Thread.currentThread())
+        assertTrue(
+          "Test must start on the named caller dispatcher thread",
+          Thread.currentThread().name.startsWith(callerThreadName),
+        )
+        controller.addExcludedFolder("/storage/primary/PrivateFolder", nowEpochMs = 11_000L)
+      }
+
+      assertTrue(delegateInventory.map.isEmpty())
+      assertNotNull("Inventory scan must have executed", inventoryReadThread.get())
+      assertNotEquals(
+        "addExcludedFolder must not execute blocking I/O on the caller dispatcher thread",
+        callerThread.get(),
+        inventoryReadThread.get(),
+      )
+      assertFalse(
+        "addExcludedFolder thread name must not match caller thread prefix: ${inventoryReadThread.get()?.name}",
+        inventoryReadThread.get()!!.name.startsWith(callerThreadName),
+      )
+    } finally {
+      callerDispatcher.close()
+    }
+  }
 }

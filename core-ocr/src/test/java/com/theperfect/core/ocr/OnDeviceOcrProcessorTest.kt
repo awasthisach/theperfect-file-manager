@@ -9,12 +9,18 @@ import com.theperfect.core.model.search.OcrTextRecord
 import com.theperfect.core.model.search.OcrTextStore
 import java.io.File
 import java.nio.file.Files
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -373,5 +379,75 @@ class OnDeviceOcrProcessorTest {
     val (pdfW, pdfH) = AndroidOcrPageDecoder.computePdfTargetDimensions(600, 800, 1600)
     assertEquals(1200, pdfW)
     assertEquals(1600, pdfH)
+  }
+
+  @Test
+  fun processFile_runsBlockingDecodeAndFileChecksOffCallerThread() {
+    val callerThreadName = "test-caller-main-thread"
+    val callerDispatcher = Executors.newSingleThreadExecutor { runnable ->
+      Thread(runnable, callerThreadName)
+    }.asCoroutineDispatcher()
+
+    try {
+      val vaultDir = tempFolder.newFolder("vault_thread_test")
+      val storageDir = tempFolder.newFolder("storage_thread_test")
+      val imageFile = File(storageDir, "sample.jpg").apply { writeBytes(byteArrayOf(1, 2, 3, 4)) }
+
+      val callerThread = AtomicReference<Thread?>(null)
+      val decoderThread = AtomicReference<Thread?>(null)
+      val store = InMemoryOcrTextStore()
+      val recordingDecoder = object : OcrPageDecoder {
+        override suspend fun decodePages(
+          file: File,
+          mimeType: String,
+          maxPdfPages: Int,
+          onPage: suspend (pageIndex: Int, totalPages: Int, page: OcrPageHandle) -> Unit,
+        ): Int {
+          decoderThread.set(Thread.currentThread())
+          onPage(0, 1, OcrPageHandle.FixturePageHandle(file.canonicalPath, 0, 400, 200))
+          return 1
+        }
+      }
+      val processor = OnDeviceOcrProcessor(
+        latinRecognizer = FakeScriptRecognizer(OcrScript.LATIN) { "Invoice 42" },
+        devanagariRecognizer = FakeScriptRecognizer(OcrScript.DEVANAGARI) { "" },
+        pageDecoder = recordingDecoder,
+        ocrTextStore = store,
+      )
+      val policy = IndexScanPolicy(vaultRootPaths = setOf(vaultDir.canonicalPath))
+      val meta = IndexedFileMetadata(
+        canonicalPath = imageFile.canonicalPath,
+        volumeId = "primary",
+        displayName = imageFile.name,
+        mimeType = "image/jpeg",
+        mediaType = IndexableMediaType.IMAGE,
+        sizeBytes = imageFile.length(),
+        lastModifiedEpochMs = 1000L,
+        indexedAtEpochMs = 2000L,
+      )
+
+      val result = runBlocking(callerDispatcher) {
+        callerThread.set(Thread.currentThread())
+        assertTrue(
+          "Test must start on the named caller dispatcher thread",
+          Thread.currentThread().name.startsWith(callerThreadName),
+        )
+        processor.processFile(meta, policy, nowEpochMs = 9000L)
+      }
+
+      assertEquals(OcrReadinessState.READY, result.status)
+      assertNotNull("Page decoder must have executed", decoderThread.get())
+      assertNotEquals(
+        "Blocking OCR decode must not execute on the caller dispatcher thread",
+        callerThread.get(),
+        decoderThread.get(),
+      )
+      assertFalse(
+        "Decoder thread name must not match caller thread prefix: ${decoderThread.get()?.name}",
+        decoderThread.get()!!.name.startsWith(callerThreadName),
+      )
+    } finally {
+      callerDispatcher.close()
+    }
   }
 }

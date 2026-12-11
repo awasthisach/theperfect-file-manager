@@ -10,8 +10,10 @@ import java.io.File
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
 
 /**
  * Android on-device decoder for supported images (JPEG, PNG, WebP) and scanned PDFs.
@@ -33,9 +35,9 @@ class AndroidOcrPageDecoder(
     mimeType: String,
     maxPdfPages: Int,
     onPage: suspend (pageIndex: Int, totalPages: Int, page: OcrPageHandle) -> Unit,
-  ): Int {
+  ): Int = withContext(Dispatchers.IO) {
     currentCoroutineContext().ensureActive()
-    return when (mimeType.lowercase()) {
+    when (mimeType.lowercase()) {
       "image/jpeg", "image/png", "image/webp" -> decodeRasterImage(file, onPage)
       "application/pdf" -> decodePdfPages(file, maxPdfPages, onPage)
       else -> throw OcrDecodeException(
@@ -118,9 +120,16 @@ class AndroidOcrPageDecoder(
               maxDimensionPx = maxPdfRenderDimensionPx,
             )
             val rendered = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
-            Canvas(rendered).drawColor(Color.WHITE)
-            page.render(rendered, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
-            rendered
+            try {
+              Canvas(rendered).drawColor(Color.WHITE)
+              page.render(rendered, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+              rendered
+            } catch (t: Throwable) {
+              if (!rendered.isRecycled) {
+                rendered.recycle()
+              }
+              throw t
+            }
           }
           try {
             onPage(pageIndex, totalPages, OcrPageHandle.BitmapPageHandle(bitmap))

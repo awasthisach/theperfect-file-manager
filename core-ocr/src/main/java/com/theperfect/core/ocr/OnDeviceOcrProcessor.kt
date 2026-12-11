@@ -10,8 +10,10 @@ import com.theperfect.core.model.search.OcrTextStore
 import java.io.Closeable
 import java.io.File
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
 
 /**
  * Strictly on-device OCR processor for Phase S2:
@@ -39,6 +41,18 @@ class OnDeviceOcrProcessor(
   }
 
   suspend fun processFile(
+    file: IndexedFileMetadata,
+    policy: IndexScanPolicy,
+    nowEpochMs: Long,
+  ): OcrTextRecord = withContext(Dispatchers.IO) {
+    processFileOnCurrentDispatcher(
+      file = file,
+      policy = policy,
+      nowEpochMs = nowEpochMs,
+    )
+  }
+
+  private suspend fun processFileOnCurrentDispatcher(
     file: IndexedFileMetadata,
     policy: IndexScanPolicy,
     nowEpochMs: Long,
