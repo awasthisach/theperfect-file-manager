@@ -1,0 +1,1032 @@
+diff --git a/app/src/main/AndroidManifest.xml b/app/src/main/AndroidManifest.xml
+index dcc3ff8..597f32a 100644
+--- a/app/src/main/AndroidManifest.xml
++++ b/app/src/main/AndroidManifest.xml
+@@ -2,6 +2,9 @@
+ <manifest xmlns:android="http://schemas.android.com/apk/res/android"
+     xmlns:tools="http://schemas.android.com/tools">
+ 
++    <!-- S-2, personal use only, OD-20; Play declaration OD-21 deferred -->
++    <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />
++
+     <application
+         android:allowBackup="false"
+         android:dataExtractionRules="@xml/data_extraction_rules"
+diff --git a/app/src/main/java/com/theperfectfilemanager/AppGraph.kt b/app/src/main/java/com/theperfectfilemanager/AppGraph.kt
+index 4fdb0fe..8c4b29d 100644
+--- a/app/src/main/java/com/theperfectfilemanager/AppGraph.kt
++++ b/app/src/main/java/com/theperfectfilemanager/AppGraph.kt
+@@ -4,6 +4,8 @@ import android.content.Context
+ import com.theperfect.core.data.db.DatabaseKeyMaterial
+ import com.theperfect.core.data.db.EncryptedDatabaseFactory
+ import com.theperfect.core.data.db.EncryptedVaultSession
++import com.theperfect.core.model.search.AllFilesAccessGate
++import com.theperfect.core.model.search.AllFilesAccessStatus
+ import com.theperfect.core.model.search.DeviceHealthProvider
+ import com.theperfect.core.model.search.EmbeddingIndexStore
+ import com.theperfect.core.model.search.FileInventoryEnumerator
+@@ -24,6 +26,7 @@ import com.theperfect.core.security.VaultKeyManager
+ import com.theperfect.core.storage.health.AndroidDeviceHealthProvider
+ import com.theperfect.core.storage.inventory.AndroidStorageVolumeProvider
+ import com.theperfect.core.storage.inventory.LocalFileInventoryEnumerator
++import com.theperfect.core.storage.permission.AndroidAllFilesAccessGate
+ import com.theperfect.feature.search.SearchUiViewModel
+ import com.theperfect.feature.vault.VaultDatabaseSessionOpener
+ import com.theperfect.feature.vault.VaultSessionController
+@@ -60,7 +63,11 @@ fun EncryptedVaultSession.toSearchIndexStores(): SearchIndexStores = SearchIndex
+ class AppGraph(
+   private val appContext: Context,
+   private val encryptedDatabaseFactory: EncryptedDatabaseFactory = EncryptedDatabaseFactory(),
+-  private val storageVolumeProvider: StorageVolumeProvider = AndroidStorageVolumeProvider(appContext),
++  private val allFilesAccessGate: AllFilesAccessGate = AndroidAllFilesAccessGate(),
++  private val storageVolumeProvider: StorageVolumeProvider = AndroidStorageVolumeProvider(
++    appContext = appContext,
++    permissionGate = allFilesAccessGate,
++  ),
+   private val deviceHealthProvider: DeviceHealthProvider = AndroidDeviceHealthProvider(appContext),
+   private val clockEpochMs: () -> Long = System::currentTimeMillis,
+   private val basePolicyProvider: () -> IndexScanPolicy = { defaultSearchScanPolicy(appContext) },
+@@ -123,6 +130,7 @@ class AppGraph(
+       deviceHealthProvider = deviceHealthProvider,
+       basePolicyProvider = basePolicyProvider,
+       clockEpochMs = clockEpochMs,
++      allFilesAccessGate = allFilesAccessGate,
+     )
+ }
+ 
+@@ -148,6 +156,7 @@ internal fun createSearchViewModel(
+   deviceHealthProvider: DeviceHealthProvider,
+   basePolicyProvider: () -> IndexScanPolicy,
+   clockEpochMs: () -> Long = System::currentTimeMillis,
++  allFilesAccessGate: AllFilesAccessGate = AllFilesAccessGate { AllFilesAccessStatus.GRANTED },
+ ): SearchUiViewModel {
+   if (
+     fileInventoryStore == null ||
+@@ -155,7 +164,7 @@ internal fun createSearchViewModel(
+     embeddingIndexStore == null ||
+     indexControlStore == null
+   ) {
+-    return createUnwiredSearchViewModel()
++    return createUnwiredSearchViewModel(allFilesAccessGate = allFilesAccessGate)
+   }
+ 
+   val coordinator = LocalFileSearchCoordinator(
+@@ -178,5 +187,6 @@ internal fun createSearchViewModel(
+     basePolicyProvider = basePolicyProvider,
+     clockEpochMs = clockEpochMs,
+     isIndexStoreWired = true,
++    allFilesAccessGate = allFilesAccessGate,
+   )
+ }
+diff --git a/app/src/main/java/com/theperfectfilemanager/AppShell.kt b/app/src/main/java/com/theperfectfilemanager/AppShell.kt
+index 9ec141a..7fe7a0b 100644
+--- a/app/src/main/java/com/theperfectfilemanager/AppShell.kt
++++ b/app/src/main/java/com/theperfectfilemanager/AppShell.kt
+@@ -3,6 +3,10 @@ package com.theperfectfilemanager
+ import android.app.Activity
+ import android.content.Context
+ import android.content.ContextWrapper
++import android.content.Intent
++import android.net.Uri
++import android.os.Build
++import android.provider.Settings
+ import android.view.WindowManager
+ import androidx.annotation.StringRes
+ import androidx.compose.foundation.layout.Box
+@@ -30,12 +34,17 @@ import androidx.compose.ui.graphics.vector.ImageVector
+ import androidx.compose.ui.platform.LocalContext
+ import androidx.compose.ui.platform.testTag
+ import androidx.compose.ui.res.stringResource
++import androidx.lifecycle.Lifecycle
++import androidx.lifecycle.LifecycleEventObserver
++import androidx.lifecycle.compose.LocalLifecycleOwner
+ import androidx.navigation.NavDestination.Companion.hierarchy
+ import androidx.navigation.NavGraph.Companion.findStartDestination
+ import androidx.navigation.compose.NavHost
+ import androidx.navigation.compose.composable
+ import androidx.navigation.compose.currentBackStackEntryAsState
+ import androidx.navigation.compose.rememberNavController
++import com.theperfect.core.model.search.AllFilesAccessGate
++import com.theperfect.core.model.search.AllFilesAccessStatus
+ import com.theperfect.core.model.search.EmbeddingIndexStore
+ import com.theperfect.core.model.search.EmbeddingModality
+ import com.theperfect.core.model.search.EmbeddingVectorRecord
+@@ -136,7 +145,22 @@ fun ThePerfectAppShell(
+         modifier = Modifier.fillMaxSize(),
+       ) {
+         composable(route = AppShellRoutes.SEARCH) {
++          val context = LocalContext.current
++          val lifecycleOwner = LocalLifecycleOwner.current
+           val searchState by searchViewModel.uiState.collectAsState()
++
++          DisposableEffect(lifecycleOwner, searchViewModel) {
++            val observer = LifecycleEventObserver { _, event ->
++              if (event == Lifecycle.Event.ON_RESUME) {
++                searchViewModel.refreshAllFilesAccessStatus()
++              }
++            }
++            lifecycleOwner.lifecycle.addObserver(observer)
++            onDispose {
++              lifecycleOwner.lifecycle.removeObserver(observer)
++            }
++          }
++
+           SearchScreen(
+             state = searchState,
+             onQueryChanged = searchViewModel::onQueryChanged,
+@@ -147,6 +171,8 @@ fun ThePerfectAppShell(
+             onAddExcludedFolder = { path -> scope.launch { searchViewModel.addExcludedFolder(path) } },
+             onRemoveExcludedFolder = { path -> scope.launch { searchViewModel.removeExcludedFolder(path) } },
+             onDeleteEntireIndex = { scope.launch { searchViewModel.deleteEntireIndex() } },
++            onRequestAllFilesAccess = { launchManageAllFilesAccessSettings(context) },
++            onRefreshAllFilesAccess = { searchViewModel.refreshAllFilesAccessStatus() },
+           )
+         }
+ 
+@@ -215,12 +241,37 @@ private tailrec fun Context.findActivity(): Activity? = when (this) {
+   else -> null
+ }
+ 
++private fun launchManageAllFilesAccessSettings(context: Context) {
++  if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
++  val packageIntent = Intent(
++    Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
++    Uri.fromParts("package", context.packageName, null),
++  ).apply {
++    if (context !is Activity) {
++      addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
++    }
++  }
++  val launchedPackageIntent = runCatching {
++    context.startActivity(packageIntent)
++  }.isSuccess
++  if (!launchedPackageIntent) {
++    val fallbackIntent = Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION).apply {
++      if (context !is Activity) {
++        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
++      }
++    }
++    runCatching { context.startActivity(fallbackIntent) }
++  }
++}
++
+ /**
+  * Fallback [SearchUiViewModel] builder used when the four real encrypted Room index stores are
+  * not yet available (for example, before Vault unlock supplies an open session in B2). Keeps
+  * `isIndexStoreWired = false` so indexing controls remain honestly disabled.
+  */
+-internal fun createUnwiredSearchViewModel(): SearchUiViewModel {
++internal fun createUnwiredSearchViewModel(
++  allFilesAccessGate: AllFilesAccessGate = AllFilesAccessGate { AllFilesAccessStatus.GRANTED },
++): SearchUiViewModel {
+   val fileInventoryStore = UnwiredFileInventoryStore()
+   val ocrTextStore = UnwiredOcrTextStore()
+   val embeddingIndexStore = UnwiredEmbeddingIndexStore()
+@@ -252,6 +303,7 @@ internal fun createUnwiredSearchViewModel(): SearchUiViewModel {
+     indexControlStore = indexControlStore,
+     basePolicyProvider = { IndexScanPolicy(vaultRootPaths = emptySet()) },
+     isIndexStoreWired = false,
++    allFilesAccessGate = allFilesAccessGate,
+   )
+ }
+ 
+diff --git a/app/src/test/java/com/theperfectfilemanager/ManifestSecurityPolicyTest.kt b/app/src/test/java/com/theperfectfilemanager/ManifestSecurityPolicyTest.kt
+index 5934f05..da80e00 100644
+--- a/app/src/test/java/com/theperfectfilemanager/ManifestSecurityPolicyTest.kt
++++ b/app/src/test/java/com/theperfectfilemanager/ManifestSecurityPolicyTest.kt
+@@ -36,10 +36,18 @@ class ManifestSecurityPolicyTest {
+   }
+ 
+   @Test
+-  fun staticCheck_manifest_declaresZeroPermissionsInPhase1() {
++  fun staticCheck_manifest_declaresOnlyManageExternalStoragePermission() {
+     val root = parseXml(appFile("src/main/AndroidManifest.xml"))
+     val permissions = root.getElementsByTagName("uses-permission")
+-    assertEquals("Phase 0/1 must declare zero permissions", 0, permissions.length)
++    val declared = (0 until permissions.length).map { index ->
++      val el = permissions.item(index) as Element
++      el.getAttributeNS("http://schemas.android.com/apk/res/android", "name")
++    }
++    assertEquals(
++      "Manifest must declare exactly one permission: android.permission.MANAGE_EXTERNAL_STORAGE (S-2, OD-20)",
++      listOf("android.permission.MANAGE_EXTERNAL_STORAGE"),
++      declared,
++    )
+   }
+ 
+   @Test
+diff --git a/core-storage/src/main/java/com/theperfect/core/storage/inventory/AndroidStorageVolumeProvider.kt b/core-storage/src/main/java/com/theperfect/core/storage/inventory/AndroidStorageVolumeProvider.kt
+index 14e6af5..0e2b337 100644
+--- a/core-storage/src/main/java/com/theperfect/core/storage/inventory/AndroidStorageVolumeProvider.kt
++++ b/core-storage/src/main/java/com/theperfect/core/storage/inventory/AndroidStorageVolumeProvider.kt
+@@ -4,60 +4,73 @@ import android.content.Context
+ import android.os.Build
+ import android.os.Environment
+ import android.os.storage.StorageManager
++import com.theperfect.core.model.search.AllFilesAccessGate
++import com.theperfect.core.model.search.AllFilesAccessStatus
+ import com.theperfect.core.model.search.StorageVolumeDescriptor
+ import com.theperfect.core.model.search.StorageVolumeKind
+ import com.theperfect.core.model.search.StorageVolumeProvider
++import com.theperfect.core.storage.permission.AndroidAllFilesAccessGate
+ import java.io.File
+ import java.io.IOException
+ 
+ /**
+- * Android runtime implementation of [StorageVolumeProvider] (zero permissions, zero network calls).
++ * Snapshot of a single platform storage volume root ([android.os.storage.StorageVolume.getDirectory]).
++ */
++data class RawStorageVolume(
++  val id: String?,
++  val directory: File?,
++  val isPrimary: Boolean,
++  val isRemovable: Boolean,
++  val isMounted: Boolean,
++)
++
++/**
++ * Android runtime implementation of [StorageVolumeProvider] gated by [AllFilesAccessGate]
++ * (`MANAGE_EXTERNAL_STORAGE`, S-2 personal use, OD-20; zero network calls).
+  *
+- * - API 30+: enumerates [StorageManager.getStorageVolumes] via [android.os.storage.StorageVolume.getDirectory].
+- * - API 26–29 fallback: returns the primary external storage directory when mounted.
+- * Real device volume enumeration across internal storage and removable SD cards remains NOT VERIFIED
+- * until executed on physical Android hardware.
++ * - API 30+ with [AllFilesAccessStatus.GRANTED]: enumerates full volume roots via
++ *   [StorageManager.getStorageVolumes] and [android.os.storage.StorageVolume.getDirectory]
++ *   across internal storage and mounted removable SD cards.
++ * - API 30+ with [AllFilesAccessStatus.REQUIRED] or API 26-29 ([AllFilesAccessStatus.NOT_SUPPORTED]):
++ *   returns an empty list and does NOT fall back to legacy storage permissions or deprecated
++ *   `Environment.getExternalStorageDirectory()` (API 26-29 remains on SAF fallback).
++ *
++ * Real device volume enumeration across internal storage and removable SD cards remains
++ * NOT VERIFIED until executed on physical Android hardware.
+  */
+ class AndroidStorageVolumeProvider(
+-  private val appContext: Context,
++  private val permissionGate: AllFilesAccessGate,
++  private val volumeSource: () -> List<RawStorageVolume>,
+ ) : StorageVolumeProvider {
+ 
++  constructor(
++    appContext: Context,
++    permissionGate: AllFilesAccessGate = AndroidAllFilesAccessGate(),
++  ) : this(
++    permissionGate = permissionGate,
++    volumeSource = { readAndroidStorageVolumes(appContext) },
++  )
++
+   override fun getVolumes(): List<StorageVolumeDescriptor> {
+-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+-      val storageManager = appContext.getSystemService(Context.STORAGE_SERVICE) as? StorageManager
+-      val volumes = storageManager?.storageVolumes.orEmpty()
+-      val descriptors = volumes.mapNotNull { volume ->
+-        val dir = volume.directory ?: return@mapNotNull null
+-        val canonical = canonicalPathOrAbsolute(dir)
+-        val kind = if (volume.isRemovable && !volume.isPrimary) {
+-          StorageVolumeKind.REMOVABLE_SD
+-        } else {
+-          StorageVolumeKind.INTERNAL
+-        }
+-        val id = volume.uuid ?: if (volume.isPrimary) PRIMARY_VOLUME_ID else dir.name
+-        StorageVolumeDescriptor(
+-          id = id,
+-          rootCanonicalPath = canonical,
+-          kind = kind,
+-          isMounted = volume.state == Environment.MEDIA_MOUNTED,
+-        )
+-      }
+-      if (descriptors.isNotEmpty()) {
+-        return descriptors
+-      }
++    if (permissionGate.currentStatus() != AllFilesAccessStatus.GRANTED) {
++      return emptyList()
+     }
+-
+-    @Suppress("DEPRECATION")
+-    val primaryDir = Environment.getExternalStorageDirectory() ?: return emptyList()
+-    val isMounted = Environment.getExternalStorageState() == Environment.MEDIA_MOUNTED
+-    return listOf(
++    return volumeSource().mapNotNull { volume ->
++      val dir = volume.directory ?: return@mapNotNull null
++      val canonical = canonicalPathOrAbsolute(dir)
++      val kind = if (volume.isRemovable && !volume.isPrimary) {
++        StorageVolumeKind.REMOVABLE_SD
++      } else {
++        StorageVolumeKind.INTERNAL
++      }
++      val id = volume.id ?: if (volume.isPrimary) PRIMARY_VOLUME_ID else dir.name
+       StorageVolumeDescriptor(
+-        id = PRIMARY_VOLUME_ID,
+-        rootCanonicalPath = canonicalPathOrAbsolute(primaryDir),
+-        kind = StorageVolumeKind.INTERNAL,
+-        isMounted = isMounted,
++        id = id,
++        rootCanonicalPath = canonical,
++        kind = kind,
++        isMounted = volume.isMounted,
+       )
+-    )
++    }
+   }
+ 
+   private fun canonicalPathOrAbsolute(file: File): String =
+@@ -69,5 +82,21 @@ class AndroidStorageVolumeProvider(
+ 
+   companion object {
+     private const val PRIMARY_VOLUME_ID: String = "primary"
++
++    private fun readAndroidStorageVolumes(appContext: Context): List<RawStorageVolume> {
++      if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
++        return emptyList()
++      }
++      val storageManager = appContext.getSystemService(Context.STORAGE_SERVICE) as? StorageManager
++      return storageManager?.storageVolumes.orEmpty().map { volume ->
++        RawStorageVolume(
++          id = volume.uuid,
++          directory = volume.directory,
++          isPrimary = volume.isPrimary,
++          isRemovable = volume.isRemovable,
++          isMounted = volume.state == Environment.MEDIA_MOUNTED,
++        )
++      }
++    }
+   }
+ }
+diff --git a/feature-search/src/main/java/com/theperfect/feature/search/SearchScreen.kt b/feature-search/src/main/java/com/theperfect/feature/search/SearchScreen.kt
+index 0e4d4fe..960738f 100644
+--- a/feature-search/src/main/java/com/theperfect/feature/search/SearchScreen.kt
++++ b/feature-search/src/main/java/com/theperfect/feature/search/SearchScreen.kt
+@@ -61,6 +61,7 @@ import androidx.compose.ui.text.input.ImeAction
+ import androidx.compose.ui.text.style.TextOverflow
+ import androidx.compose.ui.tooling.preview.Preview
+ import androidx.compose.ui.unit.dp
++import com.theperfect.core.model.search.AllFilesAccessStatus
+ import com.theperfect.core.model.search.EmbeddingModelReadiness
+ import com.theperfect.core.model.search.IndexPauseReason
+ import com.theperfect.core.model.search.IndexRunStatus
+@@ -89,6 +90,8 @@ fun SearchScreen(
+   onAddExcludedFolder: (String) -> Unit,
+   onRemoveExcludedFolder: (String) -> Unit,
+   onDeleteEntireIndex: () -> Unit,
++  onRequestAllFilesAccess: () -> Unit = {},
++  onRefreshAllFilesAccess: () -> Unit = {},
+   modifier: Modifier = Modifier,
+ ) {
+   var showDeleteConfirmation by remember { mutableStateOf(false) }
+@@ -127,6 +130,18 @@ fun SearchScreen(
+     modifier = modifier.fillMaxSize(),
+     contentWindowInsets = WindowInsets.safeDrawing,
+   ) { innerPadding ->
++    if (state.requiresAllFilesAccessPermission) {
++      AllFilesAccessGateScreen(
++        status = state.allFilesAccessStatus,
++        onOpenAllFilesAccessSettings = onRequestAllFilesAccess,
++        onRecheckPermission = onRefreshAllFilesAccess,
++        modifier = Modifier
++          .fillMaxSize()
++          .padding(innerPadding),
++      )
++      return@Scaffold
++    }
++
+     LazyColumn(
+       modifier = Modifier
+         .fillMaxSize()
+@@ -224,6 +239,99 @@ fun SearchScreen(
+   }
+ }
+ 
++@Composable
++private fun AllFilesAccessGateScreen(
++  status: AllFilesAccessStatus,
++  onOpenAllFilesAccessSettings: () -> Unit,
++  onRecheckPermission: () -> Unit,
++  modifier: Modifier = Modifier,
++) {
++  val isSupported = status == AllFilesAccessStatus.REQUIRED
++  Column(
++    modifier = modifier
++      .padding(horizontal = 20.dp, vertical = 24.dp)
++      .widthIn(max = 600.dp)
++      .testTag("all_files_access_gate_screen"),
++    verticalArrangement = Arrangement.spacedBy(16.dp),
++  ) {
++    ElevatedCard(
++      modifier = Modifier.fillMaxWidth(),
++    ) {
++      Column(
++        modifier = Modifier.padding(20.dp),
++        verticalArrangement = Arrangement.spacedBy(12.dp),
++      ) {
++        Row(
++          verticalAlignment = Alignment.CenterVertically,
++          horizontalArrangement = Arrangement.spacedBy(10.dp),
++        ) {
++          Icon(
++            imageVector = if (isSupported) Icons.Default.Lock else Icons.Default.Warning,
++            contentDescription = stringResource(R.string.all_files_access_icon_cd),
++            tint = if (isSupported) {
++              MaterialTheme.colorScheme.primary
++            } else {
++              MaterialTheme.colorScheme.error
++            },
++            modifier = Modifier.size(24.dp),
++          )
++          Text(
++            text = stringResource(
++              if (isSupported) {
++                R.string.all_files_access_title
++              } else {
++                R.string.all_files_access_not_supported_title
++              },
++            ),
++            style = MaterialTheme.typography.titleLarge,
++            color = MaterialTheme.colorScheme.onSurface,
++          )
++        }
++
++        Text(
++          text = stringResource(
++            if (isSupported) {
++              R.string.all_files_access_reason
++            } else {
++              R.string.all_files_access_not_supported_body
++            },
++          ),
++          style = MaterialTheme.typography.bodyMedium,
++          color = MaterialTheme.colorScheme.onSurfaceVariant,
++        )
++
++        if (isSupported) {
++          Text(
++            text = stringResource(R.string.all_files_access_personal_use_note),
++            style = MaterialTheme.typography.bodySmall,
++            color = MaterialTheme.colorScheme.onSurfaceVariant,
++          )
++
++          Button(
++            onClick = onOpenAllFilesAccessSettings,
++            modifier = Modifier
++              .fillMaxWidth()
++              .minimumInteractiveComponentSize()
++              .testTag("open_all_files_access_settings_button"),
++          ) {
++            Text(text = stringResource(R.string.all_files_access_grant_button))
++          }
++
++          OutlinedButton(
++            onClick = onRecheckPermission,
++            modifier = Modifier
++              .fillMaxWidth()
++              .minimumInteractiveComponentSize()
++              .testTag("recheck_all_files_access_button"),
++          ) {
++            Text(text = stringResource(R.string.all_files_access_recheck_button))
++          }
++        }
++      }
++    }
++  }
++}
++
+ @Composable
+ private fun ReadinessStatusCard(state: SearchUiState) {
+   val containerColor = when {
+diff --git a/feature-search/src/main/java/com/theperfect/feature/search/SearchUiState.kt b/feature-search/src/main/java/com/theperfect/feature/search/SearchUiState.kt
+index 753c6fa..93f3c45 100644
+--- a/feature-search/src/main/java/com/theperfect/feature/search/SearchUiState.kt
++++ b/feature-search/src/main/java/com/theperfect/feature/search/SearchUiState.kt
+@@ -1,5 +1,6 @@
+ package com.theperfect.feature.search
+ 
++import com.theperfect.core.model.search.AllFilesAccessStatus
+ import com.theperfect.core.model.search.EmbeddingModelReadiness
+ import com.theperfect.core.model.search.IndexPauseReason
+ import com.theperfect.core.model.search.IndexRunStatus
+@@ -29,6 +30,7 @@ data class SearchUiState(
+   val hasSearched: Boolean = false,
+   val errorMessage: String? = null,
+   val isIndexStoreWired: Boolean = false,
++  val allFilesAccessStatus: AllFilesAccessStatus = AllFilesAccessStatus.GRANTED,
+ ) {
+   /**
+    * Semantic / vector search toggle is strictly disabled whenever no license-approved on-device
+@@ -45,10 +47,17 @@ data class SearchUiState(
+     get() = modelReadiness.takeUnless { it == EmbeddingModelReadiness.READY }
+ 
+   /**
+-   * Start / Resume indexing is enabled only when a real or test index store is wired.
++   * True whenever all-files storage access is not granted (API 30+ REQUIRED or API 26-29 NOT_SUPPORTED).
++   */
++  val requiresAllFilesAccessPermission: Boolean
++    get() = allFilesAccessStatus != AllFilesAccessStatus.GRANTED
++
++  /**
++   * Start / Resume indexing is enabled only when a real or test index store is wired AND
++   * all-files access has been granted.
+    */
+   val isStartOrResumeEnabled: Boolean
+-    get() = isIndexStoreWired
++    get() = isIndexStoreWired && allFilesAccessStatus == AllFilesAccessStatus.GRANTED
+ 
+   /**
+    * Pause indexing is enabled only when an index store is wired and indexing is actively running.
+diff --git a/feature-search/src/main/java/com/theperfect/feature/search/SearchUiViewModel.kt b/feature-search/src/main/java/com/theperfect/feature/search/SearchUiViewModel.kt
+index 6255c97..1dad3b0 100644
+--- a/feature-search/src/main/java/com/theperfect/feature/search/SearchUiViewModel.kt
++++ b/feature-search/src/main/java/com/theperfect/feature/search/SearchUiViewModel.kt
+@@ -1,5 +1,7 @@
+ package com.theperfect.feature.search
+ 
++import com.theperfect.core.model.search.AllFilesAccessGate
++import com.theperfect.core.model.search.AllFilesAccessStatus
+ import com.theperfect.core.model.search.EmbeddingModelReadiness
+ import com.theperfect.core.model.search.IndexControlStore
+ import com.theperfect.core.model.search.IndexPauseReason
+@@ -26,15 +28,23 @@ class SearchUiViewModel(
+   private val basePolicyProvider: () -> IndexScanPolicy,
+   private val clockEpochMs: () -> Long = System::currentTimeMillis,
+   private val isIndexStoreWired: Boolean = false,
++  private val allFilesAccessGate: AllFilesAccessGate = AllFilesAccessGate { AllFilesAccessStatus.GRANTED },
+ ) {
+   private val _uiState = MutableStateFlow(
+     SearchUiState(
+       modelReadiness = searchCoordinator.activeModelReadiness(),
+       isIndexStoreWired = isIndexStoreWired,
++      allFilesAccessStatus = allFilesAccessGate.currentStatus(),
+     )
+   )
+   val uiState: StateFlow<SearchUiState> = _uiState.asStateFlow()
+ 
++  fun refreshAllFilesAccessStatus(): AllFilesAccessStatus {
++    val status = allFilesAccessGate.currentStatus()
++    _uiState.update { it.copy(allFilesAccessStatus = status) }
++    return status
++  }
++
+   fun onQueryChanged(newQuery: String) {
+     _uiState.update { it.copy(query = newQuery, errorMessage = null) }
+   }
+@@ -65,6 +75,7 @@ class SearchUiViewModel(
+   }
+ 
+   suspend fun refreshStatus() {
++    refreshAllFilesAccessStatus()
+     try {
+       val checkpoint = indexControlStore.getCheckpoint()
+       val excluded = indexControlStore.getExcludedFolders().map { it.canonicalPath }
+@@ -155,6 +166,8 @@ class SearchUiViewModel(
+   }
+ 
+   suspend fun startOrResumeIndexing() {
++    val accessStatus = refreshAllFilesAccessStatus()
++    if (accessStatus != AllFilesAccessStatus.GRANTED) return
+     if (!isIndexStoreWired) return
+     indexController.clearPauseRequest()
+     _uiState.update {
+diff --git a/feature-search/src/main/res/values/strings.xml b/feature-search/src/main/res/values/strings.xml
+index 2cf2db0..983324b 100644
+--- a/feature-search/src/main/res/values/strings.xml
++++ b/feature-search/src/main/res/values/strings.xml
+@@ -41,4 +41,12 @@
+     <string name="search_initial_prompt">Enter a query above to search indexed filenames and available OCR text.</string>
+     <string name="search_status_icon_cd">Search readiness status</string>
+     <string name="search_error_icon_cd">Error indicator</string>
++    <string name="all_files_access_title">All-Files Access Required</string>
++    <string name="all_files_access_reason">Local indexing scans files on internal storage and mounted SD cards on this device so you can search filenames and extracted text offline. Vault folders are always excluded, and no data leaves this device.</string>
++    <string name="all_files_access_personal_use_note">Personal-use build (S-2 / OD-20): indexing will not start until all-files access is granted in system settings.</string>
++    <string name="all_files_access_grant_button">Open All-Files Access Settings</string>
++    <string name="all_files_access_recheck_button">Check Permission Status</string>
++    <string name="all_files_access_not_supported_title">All-Files Access Not Supported</string>
++    <string name="all_files_access_not_supported_body">NOT SUPPORTED on Android 8–10 (API 26–29). Legacy storage permissions are not used as a fallback. Use Storage Access Framework (SAF) folder access instead.</string>
++    <string name="all_files_access_icon_cd">Storage access status</string>
+ </resources>
+diff --git a/feature-search/src/test/java/com/theperfect/feature/search/SearchUiViewModelTest.kt b/feature-search/src/test/java/com/theperfect/feature/search/SearchUiViewModelTest.kt
+index 9648c43..80da1d3 100644
+--- a/feature-search/src/test/java/com/theperfect/feature/search/SearchUiViewModelTest.kt
++++ b/feature-search/src/test/java/com/theperfect/feature/search/SearchUiViewModelTest.kt
+@@ -1,5 +1,7 @@
+ package com.theperfect.feature.search
+ 
++import com.theperfect.core.model.search.AllFilesAccessGate
++import com.theperfect.core.model.search.AllFilesAccessStatus
+ import com.theperfect.core.model.search.DeviceHealthProvider
+ import com.theperfect.core.model.search.DeviceIndexingConditions
+ import com.theperfect.core.model.search.EmbeddingIndexStore
+@@ -30,6 +32,7 @@ import com.theperfect.core.search.LicenseGatedTextEmbeddingProvider
+ import com.theperfect.core.search.LocalFileSearchCoordinator
+ import com.theperfect.core.search.ResumableIndexController
+ import java.io.File
++import java.util.concurrent.atomic.AtomicInteger
+ import kotlinx.coroutines.flow.Flow
+ import kotlinx.coroutines.flow.MutableStateFlow
+ import kotlinx.coroutines.test.runTest
+@@ -162,6 +165,8 @@ class SearchUiViewModelTest {
+       DeviceIndexingConditions(batteryPercent = 90, isCharging = true, isThermalThrottled = false)
+     },
+     isIndexStoreWired: Boolean = false,
++    allFilesAccessGate: AllFilesAccessGate = AllFilesAccessGate { AllFilesAccessStatus.GRANTED },
++    enumerateCalls: AtomicInteger? = null,
+   ): SearchUiViewModel {
+     val coordinator = LocalFileSearchCoordinator(
+       fileInventoryStore = inventory,
+@@ -171,6 +176,7 @@ class SearchUiViewModelTest {
+     )
+     val controller = ResumableIndexController(
+       enumerator = FileInventoryEnumerator { policy, _ ->
++        enumerateCalls?.incrementAndGet()
+         val filtered = discoveredFiles.filter { f ->
+           policy.excludedFolderPaths.none { ex -> f.canonicalPath.startsWith("$ex/") }
+         }
+@@ -189,6 +195,7 @@ class SearchUiViewModelTest {
+       basePolicyProvider = { basePolicy },
+       clockEpochMs = { 10_000L },
+       isIndexStoreWired = isIndexStoreWired,
++      allFilesAccessGate = allFilesAccessGate,
+     )
+   }
+ 
+@@ -455,6 +462,61 @@ class SearchUiViewModelTest {
+     assertTrue(state.errorMessage!!.contains("Simulated index read error"))
+   }
+ 
++  @Test
++  fun permissionGate_blocksIndexingWhenNotGranted_andAllowsWhenGranted() = runTest {
++    var gateStatus = AllFilesAccessStatus.REQUIRED
++    val fakeGate = AllFilesAccessGate { gateStatus }
++    val enumerateCalls = AtomicInteger(0)
++    val inventory = FakeInventoryStore()
++    val sampleFile = IndexedFileMetadata(
++      canonicalPath = "/storage/emulated/0/Documents/report.pdf",
++      volumeId = "primary",
++      displayName = "report.pdf",
++      mimeType = "application/pdf",
++      mediaType = IndexableMediaType.PDF,
++      sizeBytes = 1024,
++      lastModifiedEpochMs = 1000,
++      indexedAtEpochMs = 2000,
++    )
++
++    val vm = buildHarness(
++      inventory = inventory,
++      discoveredFiles = listOf(sampleFile),
++      isIndexStoreWired = true,
++      allFilesAccessGate = fakeGate,
++      enumerateCalls = enumerateCalls,
++    )
++
++    // 1. Permission REQUIRED -> indexing blocked and Start/Resume disabled.
++    assertEquals(AllFilesAccessStatus.REQUIRED, vm.uiState.value.allFilesAccessStatus)
++    assertTrue(vm.uiState.value.requiresAllFilesAccessPermission)
++    assertFalse(vm.uiState.value.isStartOrResumeEnabled)
++    vm.startOrResumeIndexing()
++    assertEquals(0, enumerateCalls.get())
++    assertEquals(IndexRunStatus.IDLE, vm.uiState.value.indexRunStatus)
++    assertTrue(inventory.getAllIndexedFiles().isEmpty())
++
++    // 2. API 26-29 NOT_SUPPORTED -> indexing still blocked.
++    gateStatus = AllFilesAccessStatus.NOT_SUPPORTED
++    assertEquals(AllFilesAccessStatus.NOT_SUPPORTED, vm.refreshAllFilesAccessStatus())
++    assertTrue(vm.uiState.value.requiresAllFilesAccessPermission)
++    assertFalse(vm.uiState.value.isStartOrResumeEnabled)
++    vm.startOrResumeIndexing()
++    assertEquals(0, enumerateCalls.get())
++    assertEquals(IndexRunStatus.IDLE, vm.uiState.value.indexRunStatus)
++
++    // 3. Permission GRANTED -> indexing runs and completes.
++    gateStatus = AllFilesAccessStatus.GRANTED
++    assertEquals(AllFilesAccessStatus.GRANTED, vm.refreshAllFilesAccessStatus())
++    assertFalse(vm.uiState.value.requiresAllFilesAccessPermission)
++    assertTrue(vm.uiState.value.isStartOrResumeEnabled)
++    vm.startOrResumeIndexing()
++    assertEquals(1, enumerateCalls.get())
++    assertEquals(IndexRunStatus.COMPLETED, vm.uiState.value.indexRunStatus)
++    assertEquals(1, vm.uiState.value.indexedFileCount)
++    assertEquals(1, inventory.getAllIndexedFiles().size)
++  }
++
+   @Test
+   fun staticCheck_featureSearchStringsAndUi_containNoProhibitedOd12Claims() {
+     val cwd = File(System.getProperty("user.dir") ?: ".")
+diff --git a/docs/S2_PERMISSION.md b/docs/S2_PERMISSION.md
+new file mode 100644
+index 0000000..7c574c7
+--- /dev/null
++++ b/docs/S2_PERMISSION.md
+@@ -0,0 +1,108 @@
++# Item S2-perm: `MANAGE_EXTERNAL_STORAGE` Personal-Use Permission & Runtime Gate
++
++- **Owner Authority:** `S-2` (approved for personal use only under `OD-20`), `OD-21` (Google Play declaration deferred — untouched in this item), `OD-12` (no `"AI"`, `"neural"`, or `"semantic"` claims in UI/text).
++- **Scope:** Add `android.permission.MANAGE_EXTERNAL_STORAGE` as the sole declared permission in `:app`, gate local indexing and full-volume root enumeration on a runtime `Environment.isExternalStorageManager()` check (API 30+), report `NOT SUPPORTED` on API 26–29 without legacy storage permission fallbacks (leaving API 26–29 to SAF fallback), and display a dedicated permission-explanation screen with a button that opens `Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION`.
++- **Unchanged Boundaries:** Zero network permissions or network APIs, zero ML binaries, zero Play declaration work (`OD-21` deferred), and zero Vault changes (`:core-security`, `:feature-vault`, `VaultScreen.kt`, `VaultSearchIsolationTest.kt` untouched).
++
++---
++
++## 1. Existing Implementation Observed Before S2-perm (From Code)
++
++1. **`app/src/main/AndroidManifest.xml` (lines 1–28):**
++   - Declares **zero `<uses-permission>` elements**.
++   - Hardens backup rules with `android:allowBackup="false"` (line 6), `android:dataExtractionRules="@xml/data_extraction_rules"` (line 7), and `android:fullBackupContent="@xml/backup_rules"` (line 8).
++   - Declares a single launcher activity `.MainActivity` (lines 14–24).
++
++2. **`core-ocr/src/main/AndroidManifest.xml` (lines 1–18):**
++   - Explicitly removes transitive `android.permission.INTERNET` (lines 10–12) and `android.permission.ACCESS_NETWORK_STATE` (lines 13–15) via `tools:node="remove"` so the merged APK never gains network permissions.
++
++3. **`app/src/test/java/com/theperfectfilemanager/ManifestSecurityPolicyTest.kt` (lines 38–43):**
++   - `staticCheck_manifest_declaresZeroPermissionsInPhase1()` parses `app/src/main/AndroidManifest.xml` and asserts `permissions.length == 0`.
++   - Other checks in the file verify `allowBackup="false"` (lines 30–36), backup exclusion domains (lines 45–67), `app_name == "The Perfect"` (lines 69–81), and `BuildConfig.APPLICATION_ID == "com.theperfectfilemanager"` (lines 83–86).
++
++4. **`core-storage/src/main/java/com/theperfect/core/storage/inventory/AndroidStorageVolumeProvider.kt` (lines 1–74):**
++   - Implements `StorageVolumeProvider` (`core-model/.../FileInventoryModels.kt:90-92`).
++   - On API 30+ (lines 26–48): calls `StorageManager.storageVolumes` and maps `volume.directory` to `StorageVolumeDescriptor` **without checking `Environment.isExternalStorageManager()`**.
++   - On API 26–29 or when `descriptors.isEmpty()` (lines 50–60): falls back to deprecated `Environment.getExternalStorageDirectory()` and `Environment.getExternalStorageState()`, rather than marking API 26–29 as `NOT SUPPORTED` for all-files access.
++   - Has **no** unit test covering `AndroidStorageVolumeProvider` directly (`core-storage/src/test/...` only contains `CoreStorageSkeletonTest.kt` and `LocalFileInventoryEnumeratorTest.kt`).
++
++5. **Permission & Indexing Code Across `:feature-search` and `:app`:**
++   - **No runtime permission gate existed** anywhere in `core-model`, `core-storage`, `core-search`, `feature-search`, or `app` (verified via grep for `MANAGE_EXTERNAL_STORAGE` and `isExternalStorageManager` -> zero code hits).
++   - `feature-search/src/main/java/com/theperfect/feature/search/SearchUiState.kt` (lines 14–58): `isStartOrResumeEnabled` (lines 50–51) checked only `isIndexStoreWired`, with no permission state field.
++   - `feature-search/src/main/java/com/theperfect/feature/search/SearchUiViewModel.kt` (lines 22–192): `startOrResumeIndexing()` (lines 157–192) checked only `if (!isIndexStoreWired) return`, with no permission gate.
++   - `feature-search/src/main/java/com/theperfect/feature/search/SearchScreen.kt` (lines 82–225): always rendered the search and index controls directly, with no permission explanation screen or system settings launcher.
++   - `app/src/main/java/com/theperfectfilemanager/AppGraph.kt` (lines 60–182): constructed `AndroidStorageVolumeProvider(appContext)` at line 63 and `SearchUiViewModel` at lines 174–181 without any permission gate.
++   - `app/src/main/java/com/theperfectfilemanager/AppShell.kt` (lines 138–151, 223–256): rendered `SearchScreen` without a permission-settings launcher or `ON_RESUME` permission refresh.
++
++6. **Policy & Tracking Docs:**
++   - `docs/OWNER_DECISIONS.md` (`S-2`, `OD-20`, `OD-21`, `OD-12`) & `docs/OWNER_DECISIONS_ADDENDUM_2026-12-06.md`: approve `MANAGE_EXTERNAL_STORAGE` for personal use only (`OD-20`), defer Play declaration (`OD-21`), and keep `"AI"` / `"neural"` / `"semantic"` UI wording prohibited under `OD-12`.
++   - `docs/PERMISSIONS.md`: still reflects the Phase 0 zero-permission table (no code dependency; Play declaration remains deferred per `OD-21`).
++
++---
++
++## 2. Target S2-perm Design
++
++### 2.1 Manifest Declaration (`app/src/main/AndroidManifest.xml`)
++Add **only** one `<uses-permission>` element immediately before `<application>`:
++
++```xml
++<!-- S-2, personal use only, OD-20; Play declaration OD-21 deferred -->
++<uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />
++```
++
++- Zero other `<uses-permission>` entries are added.
++- Any Android Lint warning on `MANAGE_EXTERNAL_STORAGE` (such as `ScopedStorage`) is **not** suppressed and is reported verbatim in verification output.
++
++### 2.2 Runtime Permission Gate & Volume Root Enumeration
++
++1. **Shared Contract (`:core-model` — `AllFilesAccessPermission.kt`, `assistant default`):**
++   - `enum class AllFilesAccessStatus { GRANTED, REQUIRED, NOT_SUPPORTED }`
++   - `fun interface AllFilesAccessGate { fun currentStatus(): AllFilesAccessStatus }`
++   - Keeps `:core-storage`, `:feature-search`, and `:app` aligned on a single pure-Kotlin contract without adding new Gradle module dependencies.
++
++2. **Android Runtime Check (`:core-storage` — `AndroidAllFilesAccessGate.kt`, `assistant default`):**
++   - Checks `Build.VERSION.SDK_INT >= Build.VERSION_CODES.R` (API 30+).
++   - On API 30+: returns `GRANTED` if `Environment.isExternalStorageManager()` is `true`, otherwise `REQUIRED`.
++   - On API 26–29: returns `NOT_SUPPORTED` immediately. Does **not** request or fall back to legacy `READ_EXTERNAL_STORAGE` / `WRITE_EXTERNAL_STORAGE`; API 26–29 remains on SAF fallback.
++   - Injects `sdkIntProvider` and `externalStorageManagerCheck` lambdas so all three branches are deterministically unit-testable on the JVM.
++
++3. **Volume Provider Behavior (`:core-storage` — `AndroidStorageVolumeProvider.kt`, `assistant default`):**
++   - Injects `permissionGate: AllFilesAccessGate` and `volumeSource: () -> List<RawStorageVolume>` (with convenience `constructor(appContext: Context, permissionGate: AllFilesAccessGate = AndroidAllFilesAccessGate())`).
++   - When `permissionGate.currentStatus() != AllFilesAccessStatus.GRANTED`: returns `emptyList()` so no direct external volume root enumeration occurs without explicit all-files access (and removes the deprecated API 26–29 `Environment.getExternalStorageDirectory()` fallback).
++   - When `GRANTED`: enumerates full volume roots via `StorageManager.storageVolumes` and `StorageVolume.directory` (API 30+), returning `StorageVolumeDescriptor` entries for internal storage and mounted removable SD cards.
++
++4. **Indexing Gate & Permission Screen (`:feature-search` & `:app`, `assistant default`):**
++   - `SearchUiState` exposes `allFilesAccessStatus: AllFilesAccessStatus`. `isStartOrResumeEnabled` requires `isIndexStoreWired && allFilesAccessStatus == AllFilesAccessStatus.GRANTED`.
++   - `SearchUiViewModel.startOrResumeIndexing()` re-checks `allFilesAccessGate.currentStatus()` first; if not `GRANTED`, it updates state and returns without invoking `ResumableIndexController.runOrResume(...)`.
++   - `SearchUiViewModel.refreshAllFilesAccessStatus()` refreshes `allFilesAccessStatus` on demand and on Activity `ON_RESUME` (wired via `LifecycleEventObserver` in `AppShell.kt`) so returning from Android Settings immediately unlocks the Search screen when granted.
++   - `SearchScreen` displays a dedicated permission gate screen (`testTag("all_files_access_gate_screen")`) whenever `state.allFilesAccessStatus != AllFilesAccessStatus.GRANTED`:
++     - When `REQUIRED` (API 30+): explains why local on-device folder indexing needs all-files access (offline only, Vault excluded, no data leaves device), with a primary button (`testTag("open_all_files_access_settings_button")`) launching `Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION` (`package:<packageName>`, with fallback to `Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION` if a device lacks a resolver for the package-scoped intent) and a secondary re-check status button.
++     - When `NOT_SUPPORTED` (API 26–29): clearly displays `NOT SUPPORTED` for API 26–29 with no legacy storage fallback and notes SAF fallback instead, omitting the API 30+ settings button.
++   - Strict `OD-12` wording check: zero `"AI"`, `"neural"`, or `"semantic"` words in any new UI strings or labels.
++
++---
++
++## 3. Engineering Defaults Chosen (`assistant default`)
++
++1. **`AllFilesAccessStatus` / `AllFilesAccessGate` in `:core-model` (`assistant default`):** Shared pure-Kotlin contract used across `:core-storage`, `:feature-search`, and `:app` so no new Gradle dependencies or Hilt bindings are required.
++2. **Default `allFilesAccessGate` parameter in `SearchUiViewModel` (`assistant default`):** Defaults to `AllFilesAccessGate { AllFilesAccessStatus.GRANTED }` for constructor backward compatibility with pre-existing pure search/indexing unit tests, while production `AppGraph` (both wired and unwired `SearchUiViewModel` creation) always injects `AndroidAllFilesAccessGate()`.
++3. **API 26–29 `NOT SUPPORTED` handling (`assistant default`):** Returns `AllFilesAccessStatus.NOT_SUPPORTED`, returns `emptyList()` from `AndroidStorageVolumeProvider`, hides the API 30+ settings button, and leaves API 26–29 to SAF fallback without legacy storage permissions.
++4. **System Settings Intent resolution (`assistant default`):** Launches `Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION` with `Uri.fromParts("package", context.packageName, null)`, falling back to `Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION` only if no activity handles the package-scoped intent, wrapped in `runCatching` to avoid crashes on non-standard builds.
++5. **Automatic `ON_RESUME` permission refresh (`assistant default`):** `AppShell` registers a `LifecycleEventObserver` on the Search destination to call `searchViewModel.refreshAllFilesAccessStatus()` whenever the user returns from system settings, plus a manual "Check Permission Status" button on the gate screen.
++6. **Gated `AndroidStorageVolumeProvider` (`assistant default`):** Returns full volume roots (`StorageVolume.directory`) only when `AllFilesAccessStatus.GRANTED` and returns `emptyList()` otherwise, removing the deprecated `Environment.getExternalStorageDirectory()` fallback.
++
++---
++
++## 4. Verification Plan & `NOT VERIFIED` Boundaries
++
++### Automated JVM Verification
++- `ManifestSecurityPolicyTest` (`:app`): asserts `app/src/main/AndroidManifest.xml` declares **exactly one** `<uses-permission>` equal to `android.permission.MANAGE_EXTERNAL_STORAGE` and fails on any other permission.
++- `SearchUiViewModelTest` (`:feature-search`): fake `AllFilesAccessGate` proves `startOrResumeIndexing()` does not start indexing when `REQUIRED` or `NOT_SUPPORTED`, and starts + completes indexing when `GRANTED`.
++- `AndroidStorageVolumeProviderTest` (`:core-storage`): fake-volume test proves full volume roots (`StorageVolume.directory`) are returned when `GRANTED` (internal + removable SD), and `emptyList()` is returned when `REQUIRED` or `NOT_SUPPORTED`, plus `AndroidAllFilesAccessGate` API-level branch tests.
++- `SearchModuleNoNetworkPolicyTest` (`:core-search`): confirms zero network API references across `core-search`, `core-storage`, `core-ocr`, and `feature-search`.
++- `./gradlew lintDebug`: run with zero permission-warning suppression; any reported warning is documented verbatim.
++
++### `NOT VERIFIED` on Physical Device
++- Real Android system grant flow via `ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION` and `Environment.isExternalStorageManager()` toggling on a physical phone.
++- Behavioral differences across Android 11, 12, 13, 14, 15, and 16 OEM Settings implementations (and API 26–29 `NOT SUPPORTED` runtime screen rendering).
++- Physical removable SD card root access via `StorageVolume.directory` under `MANAGE_EXTERNAL_STORAGE`.
+diff --git a/core-model/src/main/java/com/theperfect/core/model/search/AllFilesAccessPermission.kt b/core-model/src/main/java/com/theperfect/core/model/search/AllFilesAccessPermission.kt
+new file mode 100644
+index 0000000..5a86b26
+--- /dev/null
++++ b/core-model/src/main/java/com/theperfect/core/model/search/AllFilesAccessPermission.kt
+@@ -0,0 +1,22 @@
++package com.theperfect.core.model.search
++
++/**
++ * Runtime status of all-files storage access (`MANAGE_EXTERNAL_STORAGE`, S-2 personal use, OD-20).
++ *
++ * - [GRANTED]: API 30+ and `Environment.isExternalStorageManager()` returned `true`.
++ * - [REQUIRED]: API 30+ and all-files access has not been granted yet.
++ * - [NOT_SUPPORTED]: API 26-29 where `MANAGE_EXTERNAL_STORAGE` does not exist; legacy storage
++ *   permissions are intentionally not used as a fallback (SAF fallback applies).
++ */
++enum class AllFilesAccessStatus {
++  GRANTED,
++  REQUIRED,
++  NOT_SUPPORTED,
++}
++
++/**
++ * Read-only gate reporting the current runtime all-files storage access state.
++ */
++fun interface AllFilesAccessGate {
++  fun currentStatus(): AllFilesAccessStatus
++}
+diff --git a/core-storage/src/main/java/com/theperfect/core/storage/permission/AndroidAllFilesAccessGate.kt b/core-storage/src/main/java/com/theperfect/core/storage/permission/AndroidAllFilesAccessGate.kt
+new file mode 100644
+index 0000000..fbbb984
+--- /dev/null
++++ b/core-storage/src/main/java/com/theperfect/core/storage/permission/AndroidAllFilesAccessGate.kt
+@@ -0,0 +1,31 @@
++package com.theperfect.core.storage.permission
++
++import android.os.Build
++import android.os.Environment
++import com.theperfect.core.model.search.AllFilesAccessGate
++import com.theperfect.core.model.search.AllFilesAccessStatus
++
++/**
++ * Android runtime [AllFilesAccessGate] backed by [Environment.isExternalStorageManager] on API 30+.
++ *
++ * On API 26-29, returns [AllFilesAccessStatus.NOT_SUPPORTED] with zero fallback to legacy
++ * external storage permissions (left to SAF fallback).
++ */
++class AndroidAllFilesAccessGate(
++  private val sdkIntProvider: () -> Int = { Build.VERSION.SDK_INT },
++  private val externalStorageManagerCheck: () -> Boolean = {
++    Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && Environment.isExternalStorageManager()
++  },
++) : AllFilesAccessGate {
++
++  override fun currentStatus(): AllFilesAccessStatus {
++    if (sdkIntProvider() < Build.VERSION_CODES.R) {
++      return AllFilesAccessStatus.NOT_SUPPORTED
++    }
++    return if (externalStorageManagerCheck()) {
++      AllFilesAccessStatus.GRANTED
++    } else {
++      AllFilesAccessStatus.REQUIRED
++    }
++  }
++}
+diff --git a/core-storage/src/test/java/com/theperfect/core/storage/inventory/AndroidStorageVolumeProviderTest.kt b/core-storage/src/test/java/com/theperfect/core/storage/inventory/AndroidStorageVolumeProviderTest.kt
+new file mode 100644
+index 0000000..27fa35d
+--- /dev/null
++++ b/core-storage/src/test/java/com/theperfect/core/storage/inventory/AndroidStorageVolumeProviderTest.kt
+@@ -0,0 +1,136 @@
++package com.theperfect.core.storage.inventory
++
++import android.os.Build
++import com.theperfect.core.model.search.AllFilesAccessGate
++import com.theperfect.core.model.search.AllFilesAccessStatus
++import com.theperfect.core.model.search.StorageVolumeKind
++import com.theperfect.core.storage.permission.AndroidAllFilesAccessGate
++import java.util.concurrent.atomic.AtomicInteger
++import org.junit.Assert.assertEquals
++import org.junit.Assert.assertFalse
++import org.junit.Assert.assertTrue
++import org.junit.Rule
++import org.junit.Test
++import org.junit.rules.TemporaryFolder
++
++class AndroidStorageVolumeProviderTest {
++
++  @get:Rule
++  val tempFolder: TemporaryFolder = TemporaryFolder()
++
++  @Test
++  fun getVolumes_whenGranted_returnsFullVolumeRootsForInternalAndRemovableSd() {
++    val internalRoot = tempFolder.newFolder("emulated_0")
++    val sdRoot = tempFolder.newFolder("sdcard_ABCD")
++
++    val provider = AndroidStorageVolumeProvider(
++      permissionGate = AllFilesAccessGate { AllFilesAccessStatus.GRANTED },
++      volumeSource = {
++        listOf(
++          RawStorageVolume(
++            id = null,
++            directory = internalRoot,
++            isPrimary = true,
++            isRemovable = false,
++            isMounted = true,
++          ),
++          RawStorageVolume(
++            id = "ABCD-1234",
++            directory = sdRoot,
++            isPrimary = false,
++            isRemovable = true,
++            isMounted = true,
++          ),
++          RawStorageVolume(
++            id = "EJECTED-9999",
++            directory = null,
++            isPrimary = false,
++            isRemovable = true,
++            isMounted = false,
++          ),
++        )
++      },
++    )
++
++    val volumes = provider.getVolumes()
++    assertEquals(2, volumes.size)
++
++    assertEquals("primary", volumes[0].id)
++    assertEquals(internalRoot.canonicalPath, volumes[0].rootCanonicalPath)
++    assertEquals(StorageVolumeKind.INTERNAL, volumes[0].kind)
++    assertTrue(volumes[0].isMounted)
++
++    assertEquals("ABCD-1234", volumes[1].id)
++    assertEquals(sdRoot.canonicalPath, volumes[1].rootCanonicalPath)
++    assertEquals(StorageVolumeKind.REMOVABLE_SD, volumes[1].kind)
++    assertTrue(volumes[1].isMounted)
++  }
++
++  @Test
++  fun getVolumes_whenPermissionRequiredOrNotSupported_returnsEmptyListWithoutReadingVolumes() {
++    val internalRoot = tempFolder.newFolder("internal_root")
++    val sourceReads = AtomicInteger(0)
++    var status = AllFilesAccessStatus.REQUIRED
++
++    val provider = AndroidStorageVolumeProvider(
++      permissionGate = AllFilesAccessGate { status },
++      volumeSource = {
++        sourceReads.incrementAndGet()
++        listOf(
++          RawStorageVolume(
++            id = "primary",
++            directory = internalRoot,
++            isPrimary = true,
++            isRemovable = false,
++            isMounted = true,
++          )
++        )
++      },
++    )
++
++    assertTrue(provider.getVolumes().isEmpty())
++    assertEquals(0, sourceReads.get())
++
++    status = AllFilesAccessStatus.NOT_SUPPORTED
++    assertTrue(provider.getVolumes().isEmpty())
++    assertEquals(0, sourceReads.get())
++
++    status = AllFilesAccessStatus.GRANTED
++    val grantedVolumes = provider.getVolumes()
++    assertEquals(1, sourceReads.get())
++    assertEquals(1, grantedVolumes.size)
++    assertEquals(internalRoot.canonicalPath, grantedVolumes.first().rootCanonicalPath)
++  }
++
++  @Test
++  fun androidAllFilesAccessGate_reportsNotSupportedBelowApi30_andChecksManagerOnApi30Plus() {
++    var managerCheckCalled = false
++    val api26Gate = AndroidAllFilesAccessGate(
++      sdkIntProvider = { Build.VERSION_CODES.O },
++      externalStorageManagerCheck = {
++        managerCheckCalled = true
++        true
++      },
++    )
++    assertEquals(AllFilesAccessStatus.NOT_SUPPORTED, api26Gate.currentStatus())
++    assertFalse("API 26-29 must not call isExternalStorageManager()", managerCheckCalled)
++
++    val api29Gate = AndroidAllFilesAccessGate(
++      sdkIntProvider = { Build.VERSION_CODES.Q },
++      externalStorageManagerCheck = { true },
++    )
++    assertEquals(AllFilesAccessStatus.NOT_SUPPORTED, api29Gate.currentStatus())
++
++    val api30DeniedGate = AndroidAllFilesAccessGate(
++      sdkIntProvider = { Build.VERSION_CODES.R },
++      externalStorageManagerCheck = { false },
++    )
++    assertEquals(AllFilesAccessStatus.REQUIRED, api30DeniedGate.currentStatus())
++
++    val api30GrantedGate = AndroidAllFilesAccessGate(
++      sdkIntProvider = { Build.VERSION_CODES.R },
++      externalStorageManagerCheck = { true },
++    )
++    assertEquals(AllFilesAccessStatus.GRANTED, api30GrantedGate.currentStatus())
++  }
++}

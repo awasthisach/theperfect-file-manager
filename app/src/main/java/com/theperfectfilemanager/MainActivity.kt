@@ -4,19 +4,39 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import com.theperfect.core.data.db.EncryptedVaultSession
 import com.theperfect.feature.search.SearchUiViewModel
+import com.theperfect.feature.vault.VaultUiViewModel
 import com.theperfectfilemanager.ui.theme.ThePerfectTheme
 
 class MainActivity : ComponentActivity() {
-  private val searchViewModel: SearchUiViewModel by lazy { createUnwiredSearchViewModel() }
+  private val appGraph: AppGraph by lazy { AppGraph(applicationContext) }
+  private val searchViewModel: SearchUiViewModel by lazy {
+    appGraph.createSearchViewModel(session = null)
+  }
+  private var vaultViewModelInitialized: Boolean = false
+  private val vaultViewModel: VaultUiViewModel<EncryptedVaultSession> by lazy {
+    vaultViewModelInitialized = true
+    appGraph.createVaultViewModel()
+  }
 
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
     enableEdgeToEdge()
     setContent {
       ThePerfectTheme {
-        ThePerfectAppShell(searchViewModel = searchViewModel)
+        ThePerfectAppShell(
+          searchViewModel = searchViewModel,
+          vaultViewModel = vaultViewModel,
+        )
       }
     }
+  }
+
+  override fun onDestroy() {
+    if (!isChangingConfigurations && vaultViewModelInitialized) {
+      vaultViewModel.close()
+    }
+    super.onDestroy()
   }
 }

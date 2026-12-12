@@ -1,0 +1,2808 @@
+diff --git a/app/src/main/java/com/theperfectfilemanager/AppGraph.kt b/app/src/main/java/com/theperfectfilemanager/AppGraph.kt
+--- a/app/src/main/java/com/theperfectfilemanager/AppGraph.kt
++++ b/app/src/main/java/com/theperfectfilemanager/AppGraph.kt
+@@ -27,6 +27,7 @@
+ import com.theperfect.feature.search.SearchUiViewModel
+ import com.theperfect.feature.vault.VaultDatabaseSessionOpener
+ import com.theperfect.feature.vault.VaultSessionController
++import com.theperfect.feature.vault.VaultUiViewModel
+ import java.io.File
+ 
+ /**
+@@ -54,6 +55,7 @@
+  * and domain-level VaultSessionController.
+  * Item B1: Local search coordinator, resumable index controller, and SearchUiViewModel wiring
+  * with fallback to [createUnwiredSearchViewModel] when any index store is unavailable.
++ * Item B2: VaultUiViewModel wiring with VaultSessionController, VaultBlobCipher, and vault blob dir.
+  */
+ class AppGraph(
+   private val appContext: Context,
+@@ -65,6 +67,10 @@
+ ) {
+   private val securityDir: File by lazy {
+     File(appContext.noBackupFilesDir, "vault_security").apply { mkdirs() }
++  }
++
++  val vaultBlobsDir: File by lazy {
++    File(appContext.filesDir, "vault").apply { mkdirs() }
+   }
+ 
+   val vaultBlobCipher: VaultBlobCipher by lazy { VaultBlobCipher() }
+@@ -95,6 +101,14 @@
+ 
+   fun openEncryptedVaultSession(keyMaterial: DatabaseKeyMaterial): EncryptedVaultSession =
+     encryptedDatabaseFactory.openSession(appContext, keyMaterial)
++
++  fun createVaultViewModel(): VaultUiViewModel<EncryptedVaultSession> = VaultUiViewModel(
++    sessionController = vaultSessionController,
++    catalogExtractor = { session -> session.catalogRepository },
++    blobCipher = vaultBlobCipher,
++    vaultBlobsDir = vaultBlobsDir,
++    clockEpochMs = clockEpochMs,
++  )
+ 
+   fun createSearchViewModel(session: EncryptedVaultSession? = null): SearchUiViewModel =
+     createSearchViewModel(session?.toSearchIndexStores())
+diff --git a/app/src/main/java/com/theperfectfilemanager/AppShell.kt b/app/src/main/java/com/theperfectfilemanager/AppShell.kt
+--- a/app/src/main/java/com/theperfectfilemanager/AppShell.kt
++++ b/app/src/main/java/com/theperfectfilemanager/AppShell.kt
+@@ -5,37 +5,31 @@
+ import android.content.ContextWrapper
+ import android.view.WindowManager
+ import androidx.annotation.StringRes
+-import androidx.compose.foundation.layout.Arrangement
+ import androidx.compose.foundation.layout.Box
+-import androidx.compose.foundation.layout.Column
+ import androidx.compose.foundation.layout.WindowInsets
+ import androidx.compose.foundation.layout.consumeWindowInsets
+ import androidx.compose.foundation.layout.fillMaxSize
+ import androidx.compose.foundation.layout.padding
+ import androidx.compose.foundation.layout.safeDrawing
+-import androidx.compose.foundation.layout.size
+ import androidx.compose.material.icons.Icons
+ import androidx.compose.material.icons.filled.Lock
+ import androidx.compose.material.icons.filled.Search
+ import androidx.compose.material3.Icon
+-import androidx.compose.material3.MaterialTheme
+ import androidx.compose.material3.NavigationBar
+ import androidx.compose.material3.NavigationBarItem
+ import androidx.compose.material3.Scaffold
+ import androidx.compose.material3.Text
+ import androidx.compose.runtime.Composable
+ import androidx.compose.runtime.DisposableEffect
++import androidx.compose.runtime.LaunchedEffect
+ import androidx.compose.runtime.collectAsState
+ import androidx.compose.runtime.getValue
+ import androidx.compose.runtime.rememberCoroutineScope
+-import androidx.compose.ui.Alignment
+ import androidx.compose.ui.Modifier
+ import androidx.compose.ui.graphics.vector.ImageVector
+ import androidx.compose.ui.platform.LocalContext
+ import androidx.compose.ui.platform.testTag
+ import androidx.compose.ui.res.stringResource
+-import androidx.compose.ui.text.style.TextAlign
+-import androidx.compose.ui.unit.dp
+ import androidx.navigation.NavDestination.Companion.hierarchy
+ import androidx.navigation.NavGraph.Companion.findStartDestination
+ import androidx.navigation.compose.NavHost
+@@ -59,6 +53,7 @@
+ import com.theperfect.core.search.ResumableIndexController
+ import com.theperfect.feature.search.SearchScreen
+ import com.theperfect.feature.search.SearchUiViewModel
++import com.theperfect.feature.vault.VaultUiViewModel
+ import kotlinx.coroutines.flow.Flow
+ import kotlinx.coroutines.flow.emptyFlow
+ import kotlinx.coroutines.launch
+@@ -89,6 +84,7 @@
+ @Composable
+ fun ThePerfectAppShell(
+   searchViewModel: SearchUiViewModel,
++  vaultViewModel: VaultUiViewModel<*>,
+   modifier: Modifier = Modifier,
+ ) {
+   val navController = rememberNavController()
+@@ -155,7 +151,7 @@
+         }
+ 
+         composable(route = AppShellRoutes.VAULT) {
+-          VaultPlaceholderDestination()
++          VaultDestination(vaultViewModel = vaultViewModel)
+         }
+       }
+     }
+@@ -163,48 +159,54 @@
+ }
+ 
+ @Composable
+-private fun VaultPlaceholderDestination() {
++private fun VaultDestination(
++  vaultViewModel: VaultUiViewModel<*>,
++) {
+   val context = LocalContext.current
++  val scope = rememberCoroutineScope()
++  val vaultState by vaultViewModel.uiState.collectAsState()
++
+   DisposableEffect(context) {
+-    // Precaution for when the vault shows content: enable FLAG_SECURE only while
+-    // the Vault destination is active, and clear it when navigating away.
++    // Enable FLAG_SECURE only while the Vault destination is active, and clear it
++    // plus any open decrypted preview when navigating away.
+     val window = context.findActivity()?.window
+     window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+     onDispose {
++      vaultViewModel.closeItemPreview()
+       window?.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+     }
+   }
+ 
+-  Column(
+-    modifier = Modifier
+-      .fillMaxSize()
+-      .padding(horizontal = 24.dp, vertical = 32.dp)
+-      .testTag("vault_placeholder_screen"),
+-    verticalArrangement = Arrangement.Center,
+-    horizontalAlignment = Alignment.CenterHorizontally,
+-  ) {
+-    Icon(
+-      imageVector = Icons.Default.Lock,
+-      contentDescription = null,
+-      tint = MaterialTheme.colorScheme.primary,
+-      modifier = Modifier.size(48.dp),
+-    )
+-    Text(
+-      text = stringResource(R.string.vault_screen_title),
+-      style = MaterialTheme.typography.headlineSmall,
+-      color = MaterialTheme.colorScheme.onSurface,
+-      modifier = Modifier.padding(top = 16.dp),
+-    )
+-    Text(
+-      text = stringResource(R.string.vault_placeholder_message),
+-      style = MaterialTheme.typography.bodyLarge,
+-      color = MaterialTheme.colorScheme.onSurfaceVariant,
+-      textAlign = TextAlign.Center,
+-      modifier = Modifier
+-        .padding(top = 8.dp)
+-        .testTag("vault_placeholder_message"),
+-    )
++  LaunchedEffect(vaultViewModel) {
++    vaultViewModel.refreshState()
+   }
++
++  VaultScreen(
++    state = vaultState,
++    onSetupPassphrase = { passphrase, confirm ->
++      scope.launch { vaultViewModel.setupPassphrase(passphrase, confirm) }
++    },
++    onUnlockWithPassphrase = { passphrase ->
++      scope.launch { vaultViewModel.unlockWithPassphrase(passphrase) }
++    },
++    onRefreshLockoutStatus = {
++      scope.launch { vaultViewModel.refreshState() }
++    },
++    onLockVault = {
++      scope.launch { vaultViewModel.lock() }
++    },
++    onAddEncryptedNote = { title, content ->
++      scope.launch { vaultViewModel.addEncryptedNote(title, content) }
++    },
++    onOpenItem = { item ->
++      scope.launch { vaultViewModel.openItemPreview(item) }
++    },
++    onDeleteItem = { item ->
++      scope.launch { vaultViewModel.deleteItem(item) }
++    },
++    onClosePreview = vaultViewModel::closeItemPreview,
++    onClearError = vaultViewModel::clearError,
++  )
+ }
+ 
+ private tailrec fun Context.findActivity(): Activity? = when (this) {
+diff --git a/app/src/main/java/com/theperfectfilemanager/MainActivity.kt b/app/src/main/java/com/theperfectfilemanager/MainActivity.kt
+--- a/app/src/main/java/com/theperfectfilemanager/MainActivity.kt
++++ b/app/src/main/java/com/theperfectfilemanager/MainActivity.kt
+@@ -4,7 +4,9 @@
+ import androidx.activity.ComponentActivity
+ import androidx.activity.compose.setContent
+ import androidx.activity.enableEdgeToEdge
++import com.theperfect.core.data.db.EncryptedVaultSession
+ import com.theperfect.feature.search.SearchUiViewModel
++import com.theperfect.feature.vault.VaultUiViewModel
+ import com.theperfectfilemanager.ui.theme.ThePerfectTheme
+ 
+ class MainActivity : ComponentActivity() {
+@@ -12,14 +14,29 @@
+   private val searchViewModel: SearchUiViewModel by lazy {
+     appGraph.createSearchViewModel(session = null)
+   }
++  private var vaultViewModelInitialized: Boolean = false
++  private val vaultViewModel: VaultUiViewModel<EncryptedVaultSession> by lazy {
++    vaultViewModelInitialized = true
++    appGraph.createVaultViewModel()
++  }
+ 
+   override fun onCreate(savedInstanceState: Bundle?) {
+     super.onCreate(savedInstanceState)
+     enableEdgeToEdge()
+     setContent {
+       ThePerfectTheme {
+-        ThePerfectAppShell(searchViewModel = searchViewModel)
++        ThePerfectAppShell(
++          searchViewModel = searchViewModel,
++          vaultViewModel = vaultViewModel,
++        )
+       }
+     }
+   }
++
++  override fun onDestroy() {
++    if (!isChangingConfigurations && vaultViewModelInitialized) {
++      vaultViewModel.close()
++    }
++    super.onDestroy()
++  }
+ }
+diff --git a/app/src/main/java/com/theperfectfilemanager/VaultScreen.kt b/app/src/main/java/com/theperfectfilemanager/VaultScreen.kt
+new file mode 100644
+--- /dev/null
++++ b/app/src/main/java/com/theperfectfilemanager/VaultScreen.kt
+@@ -0,0 +1,850 @@
++package com.theperfectfilemanager
++
++import androidx.compose.foundation.layout.Arrangement
++import androidx.compose.foundation.layout.Box
++import androidx.compose.foundation.layout.Column
++import androidx.compose.foundation.layout.PaddingValues
++import androidx.compose.foundation.layout.Row
++import androidx.compose.foundation.layout.Spacer
++import androidx.compose.foundation.layout.fillMaxSize
++import androidx.compose.foundation.layout.fillMaxWidth
++import androidx.compose.foundation.layout.height
++import androidx.compose.foundation.layout.padding
++import androidx.compose.foundation.layout.size
++import androidx.compose.foundation.layout.width
++import androidx.compose.foundation.layout.widthIn
++import androidx.compose.foundation.lazy.LazyColumn
++import androidx.compose.foundation.lazy.items
++import androidx.compose.foundation.rememberScrollState
++import androidx.compose.foundation.text.KeyboardOptions
++import androidx.compose.foundation.verticalScroll
++import androidx.compose.material.icons.Icons
++import androidx.compose.material.icons.filled.Add
++import androidx.compose.material.icons.filled.Delete
++import androidx.compose.material.icons.filled.Info
++import androidx.compose.material.icons.filled.Lock
++import androidx.compose.material.icons.filled.Refresh
++import androidx.compose.material.icons.filled.Warning
++import androidx.compose.material3.AlertDialog
++import androidx.compose.material3.Button
++import androidx.compose.material3.Card
++import androidx.compose.material3.CardDefaults
++import androidx.compose.material3.CircularProgressIndicator
++import androidx.compose.material3.ElevatedCard
++import androidx.compose.material3.FilledTonalButton
++import androidx.compose.material3.Icon
++import androidx.compose.material3.IconButton
++import androidx.compose.material3.MaterialTheme
++import androidx.compose.material3.OutlinedButton
++import androidx.compose.material3.OutlinedTextField
++import androidx.compose.material3.Surface
++import androidx.compose.material3.Text
++import androidx.compose.material3.TextButton
++import androidx.compose.material3.minimumInteractiveComponentSize
++import androidx.compose.runtime.Composable
++import androidx.compose.runtime.getValue
++import androidx.compose.runtime.mutableStateOf
++import androidx.compose.runtime.remember
++import androidx.compose.runtime.setValue
++import androidx.compose.ui.Alignment
++import androidx.compose.ui.Modifier
++import androidx.compose.ui.platform.testTag
++import androidx.compose.ui.res.stringResource
++import androidx.compose.ui.text.input.KeyboardType
++import androidx.compose.ui.text.input.PasswordVisualTransformation
++import androidx.compose.ui.text.style.TextOverflow
++import androidx.compose.ui.unit.dp
++import com.theperfect.core.model.VaultItemRecord
++import com.theperfect.core.model.security.VaultLockoutStatus
++import com.theperfect.core.model.security.VaultRecoveryReason
++import com.theperfect.core.model.security.VaultState
++import com.theperfect.core.security.PassphrasePolicy
++import com.theperfect.feature.vault.VaultDecryptedItemPreview
++import com.theperfect.feature.vault.VaultUiError
++import com.theperfect.feature.vault.VaultUiState
++
++@Composable
++fun VaultScreen(
++  state: VaultUiState,
++  onSetupPassphrase: (passphrase: CharArray, confirmPassphrase: CharArray) -> Unit,
++  onUnlockWithPassphrase: (passphrase: CharArray) -> Unit,
++  onRefreshLockoutStatus: () -> Unit,
++  onLockVault: () -> Unit,
++  onAddEncryptedNote: (title: String, content: String) -> Unit,
++  onOpenItem: (VaultItemRecord) -> Unit,
++  onDeleteItem: (VaultItemRecord) -> Unit,
++  onClosePreview: () -> Unit,
++  onClearError: () -> Unit,
++  modifier: Modifier = Modifier,
++) {
++  Box(
++    modifier = modifier
++      .fillMaxSize()
++      .testTag("vault_screen"),
++    contentAlignment = Alignment.TopCenter,
++  ) {
++    when (val vaultState = state.vaultState) {
++      VaultState.Uninitialized -> {
++        VaultSetupContent(
++          isBusy = state.isBusy,
++          error = state.error,
++          onSetupPassphrase = onSetupPassphrase,
++          onClearError = onClearError,
++        )
++      }
++      is VaultState.Locked -> {
++        VaultLockedContent(
++          lockoutStatus = vaultState.lockoutStatus,
++          isBusy = state.isBusy,
++          error = state.error,
++          onUnlockWithPassphrase = onUnlockWithPassphrase,
++          onRefreshLockoutStatus = onRefreshLockoutStatus,
++          onClearError = onClearError,
++        )
++      }
++      is VaultState.Unlocked -> {
++        VaultUnlockedContent(
++          items = state.items,
++          decryptedPreview = state.decryptedPreview,
++          isBusy = state.isBusy,
++          error = state.error,
++          onLockVault = onLockVault,
++          onAddEncryptedNote = onAddEncryptedNote,
++          onOpenItem = onOpenItem,
++          onDeleteItem = onDeleteItem,
++          onClosePreview = onClosePreview,
++          onClearError = onClearError,
++        )
++      }
++      is VaultState.RecoveryRequired -> {
++        VaultRecoveryContent(reason = vaultState.reason)
++      }
++    }
++  }
++}
++
++@Composable
++private fun VaultSetupContent(
++  isBusy: Boolean,
++  error: VaultUiError?,
++  onSetupPassphrase: (CharArray, CharArray) -> Unit,
++  onClearError: () -> Unit,
++) {
++  var passphrase by remember { mutableStateOf("") }
++  var confirmPassphrase by remember { mutableStateOf("") }
++
++  Column(
++    modifier = Modifier
++      .fillMaxSize()
++      .widthIn(max = 600.dp)
++      .verticalScroll(rememberScrollState())
++      .padding(horizontal = 24.dp, vertical = 24.dp)
++      .testTag("vault_setup_view"),
++    verticalArrangement = Arrangement.spacedBy(16.dp),
++  ) {
++    Surface(
++      shape = MaterialTheme.shapes.large,
++      color = MaterialTheme.colorScheme.primaryContainer,
++      modifier = Modifier.size(56.dp),
++    ) {
++      Box(contentAlignment = Alignment.Center) {
++        Icon(
++          imageVector = Icons.Default.Lock,
++          contentDescription = null,
++          tint = MaterialTheme.colorScheme.onPrimaryContainer,
++          modifier = Modifier.size(28.dp),
++        )
++      }
++    }
++
++    Text(
++      text = stringResource(R.string.vault_setup_title),
++      style = MaterialTheme.typography.headlineSmall,
++      color = MaterialTheme.colorScheme.onSurface,
++    )
++    Text(
++      text = stringResource(R.string.vault_setup_subtitle),
++      style = MaterialTheme.typography.bodyMedium,
++      color = MaterialTheme.colorScheme.onSurfaceVariant,
++    )
++
++    Card(
++      colors = CardDefaults.cardColors(
++        containerColor = MaterialTheme.colorScheme.surfaceVariant,
++      ),
++      modifier = Modifier.fillMaxWidth(),
++    ) {
++      Row(
++        modifier = Modifier.padding(16.dp),
++        horizontalArrangement = Arrangement.spacedBy(12.dp),
++        verticalAlignment = Alignment.Top,
++      ) {
++        Icon(
++          imageVector = Icons.Default.Info,
++          contentDescription = null,
++          tint = MaterialTheme.colorScheme.primary,
++        )
++        Text(
++          text = stringResource(R.string.vault_passphrase_rules),
++          style = MaterialTheme.typography.bodySmall,
++          color = MaterialTheme.colorScheme.onSurfaceVariant,
++        )
++      }
++    }
++
++    OutlinedTextField(
++      value = passphrase,
++      onValueChange = {
++        passphrase = it
++        if (error != null) onClearError()
++      },
++      label = { Text(stringResource(R.string.vault_passphrase_label)) },
++      singleLine = true,
++      enabled = !isBusy,
++      visualTransformation = PasswordVisualTransformation(),
++      keyboardOptions = KeyboardOptions(
++        keyboardType = KeyboardType.Password,
++        autoCorrectEnabled = false,
++      ),
++      modifier = Modifier
++        .fillMaxWidth()
++        .testTag("vault_setup_passphrase_input"),
++    )
++
++    OutlinedTextField(
++      value = confirmPassphrase,
++      onValueChange = {
++        confirmPassphrase = it
++        if (error != null) onClearError()
++      },
++      label = { Text(stringResource(R.string.vault_confirm_passphrase_label)) },
++      singleLine = true,
++      enabled = !isBusy,
++      visualTransformation = PasswordVisualTransformation(),
++      keyboardOptions = KeyboardOptions(
++        keyboardType = KeyboardType.Password,
++        autoCorrectEnabled = false,
++      ),
++      modifier = Modifier
++        .fillMaxWidth()
++        .testTag("vault_setup_confirm_input"),
++    )
++
++    if (error != null) {
++      VaultErrorBanner(error = error)
++    }
++
++    Button(
++      onClick = {
++        val passChars = passphrase.toCharArray()
++        val confirmChars = confirmPassphrase.toCharArray()
++        passphrase = ""
++        confirmPassphrase = ""
++        onSetupPassphrase(passChars, confirmChars)
++      },
++      enabled = !isBusy && passphrase.isNotEmpty() && confirmPassphrase.isNotEmpty(),
++      modifier = Modifier
++        .fillMaxWidth()
++        .minimumInteractiveComponentSize()
++        .testTag("vault_setup_submit_button"),
++    ) {
++      if (isBusy) {
++        CircularProgressIndicator(
++          modifier = Modifier.size(18.dp),
++          strokeWidth = 2.dp,
++        )
++        Spacer(modifier = Modifier.width(8.dp))
++      }
++      Text(text = stringResource(R.string.vault_setup_action))
++    }
++  }
++}
++
++@Composable
++private fun VaultLockedContent(
++  lockoutStatus: VaultLockoutStatus,
++  isBusy: Boolean,
++  error: VaultUiError?,
++  onUnlockWithPassphrase: (CharArray) -> Unit,
++  onRefreshLockoutStatus: () -> Unit,
++  onClearError: () -> Unit,
++) {
++  var passphrase by remember { mutableStateOf("") }
++
++  Column(
++    modifier = Modifier
++      .fillMaxSize()
++      .widthIn(max = 600.dp)
++      .verticalScroll(rememberScrollState())
++      .padding(horizontal = 24.dp, vertical = 24.dp)
++      .testTag("vault_locked_view"),
++    verticalArrangement = Arrangement.spacedBy(16.dp),
++  ) {
++    Surface(
++      shape = MaterialTheme.shapes.large,
++      color = MaterialTheme.colorScheme.secondaryContainer,
++      modifier = Modifier.size(56.dp),
++    ) {
++      Box(contentAlignment = Alignment.Center) {
++        Icon(
++          imageVector = Icons.Default.Lock,
++          contentDescription = null,
++          tint = MaterialTheme.colorScheme.onSecondaryContainer,
++          modifier = Modifier.size(28.dp),
++        )
++      }
++    }
++
++    Text(
++      text = stringResource(R.string.vault_locked_title),
++      style = MaterialTheme.typography.headlineSmall,
++      color = MaterialTheme.colorScheme.onSurface,
++    )
++    Text(
++      text = stringResource(R.string.vault_locked_subtitle),
++      style = MaterialTheme.typography.bodyMedium,
++      color = MaterialTheme.colorScheme.onSurfaceVariant,
++    )
++
++    if (lockoutStatus.failedAttempts > 0 || lockoutStatus.isLockedOut) {
++      VaultLockoutBanner(
++        lockoutStatus = lockoutStatus,
++        onRefreshLockoutStatus = onRefreshLockoutStatus,
++      )
++    }
++
++    OutlinedTextField(
++      value = passphrase,
++      onValueChange = {
++        passphrase = it
++        if (error != null) onClearError()
++      },
++      label = { Text(stringResource(R.string.vault_passphrase_label)) },
++      singleLine = true,
++      enabled = !isBusy && !lockoutStatus.isLockedOut,
++      visualTransformation = PasswordVisualTransformation(),
++      keyboardOptions = KeyboardOptions(
++        keyboardType = KeyboardType.Password,
++        autoCorrectEnabled = false,
++      ),
++      modifier = Modifier
++        .fillMaxWidth()
++        .testTag("vault_unlock_passphrase_input"),
++    )
++
++    if (error != null) {
++      VaultErrorBanner(error = error)
++    }
++
++    Button(
++      onClick = {
++        val passChars = passphrase.toCharArray()
++        passphrase = ""
++        onUnlockWithPassphrase(passChars)
++      },
++      enabled = !isBusy && !lockoutStatus.isLockedOut && passphrase.isNotEmpty(),
++      modifier = Modifier
++        .fillMaxWidth()
++        .minimumInteractiveComponentSize()
++        .testTag("vault_unlock_submit_button"),
++    ) {
++      if (isBusy) {
++        CircularProgressIndicator(
++          modifier = Modifier.size(18.dp),
++          strokeWidth = 2.dp,
++        )
++        Spacer(modifier = Modifier.width(8.dp))
++      }
++      Text(text = stringResource(R.string.vault_unlock_action))
++    }
++  }
++}
++
++@Composable
++private fun VaultLockoutBanner(
++  lockoutStatus: VaultLockoutStatus,
++  onRefreshLockoutStatus: () -> Unit,
++) {
++  Card(
++    colors = CardDefaults.cardColors(
++      containerColor = if (lockoutStatus.isLockedOut) {
++        MaterialTheme.colorScheme.errorContainer
++      } else {
++        MaterialTheme.colorScheme.surfaceVariant
++      },
++    ),
++    modifier = Modifier
++      .fillMaxWidth()
++      .testTag("vault_lockout_banner"),
++  ) {
++    Column(
++      modifier = Modifier.padding(16.dp),
++      verticalArrangement = Arrangement.spacedBy(8.dp),
++    ) {
++      Row(
++        horizontalArrangement = Arrangement.spacedBy(8.dp),
++        verticalAlignment = Alignment.CenterVertically,
++      ) {
++        Icon(
++          imageVector = Icons.Default.Warning,
++          contentDescription = null,
++          tint = if (lockoutStatus.isLockedOut) {
++            MaterialTheme.colorScheme.onErrorContainer
++          } else {
++            MaterialTheme.colorScheme.primary
++          },
++        )
++        Text(
++          text = stringResource(R.string.vault_lockout_attempts, lockoutStatus.failedAttempts),
++          style = MaterialTheme.typography.titleSmall,
++          color = if (lockoutStatus.isLockedOut) {
++            MaterialTheme.colorScheme.onErrorContainer
++          } else {
++            MaterialTheme.colorScheme.onSurfaceVariant
++          },
++        )
++      }
++
++      if (lockoutStatus.isLockedOut) {
++        Text(
++          text = formatCooldownMessage(lockoutStatus.remainingLockoutMs),
++          style = MaterialTheme.typography.bodyMedium,
++          color = MaterialTheme.colorScheme.onErrorContainer,
++        )
++        OutlinedButton(
++          onClick = onRefreshLockoutStatus,
++          modifier = Modifier
++            .minimumInteractiveComponentSize()
++            .testTag("vault_refresh_lockout_button"),
++        ) {
++          Icon(
++            imageVector = Icons.Default.Refresh,
++            contentDescription = null,
++            modifier = Modifier.size(18.dp),
++          )
++          Spacer(modifier = Modifier.width(8.dp))
++          Text(text = stringResource(R.string.vault_refresh_lockout_action))
++        }
++      }
++
++      Text(
++        text = stringResource(R.string.vault_lockout_persisted_hint),
++        style = MaterialTheme.typography.bodySmall,
++        color = if (lockoutStatus.isLockedOut) {
++          MaterialTheme.colorScheme.onErrorContainer
++        } else {
++          MaterialTheme.colorScheme.onSurfaceVariant
++        },
++      )
++    }
++  }
++}
++
++@Composable
++private fun VaultUnlockedContent(
++  items: List<VaultItemRecord>,
++  decryptedPreview: VaultDecryptedItemPreview?,
++  isBusy: Boolean,
++  error: VaultUiError?,
++  onLockVault: () -> Unit,
++  onAddEncryptedNote: (String, String) -> Unit,
++  onOpenItem: (VaultItemRecord) -> Unit,
++  onDeleteItem: (VaultItemRecord) -> Unit,
++  onClosePreview: () -> Unit,
++  onClearError: () -> Unit,
++) {
++  var showAddNoteDialog by remember { mutableStateOf(false) }
++
++  Column(
++    modifier = Modifier
++      .fillMaxSize()
++      .widthIn(max = 600.dp)
++      .padding(horizontal = 16.dp, vertical = 16.dp)
++      .testTag("vault_unlocked_view"),
++    verticalArrangement = Arrangement.spacedBy(12.dp),
++  ) {
++    ElevatedCard(modifier = Modifier.fillMaxWidth()) {
++      Column(
++        modifier = Modifier.padding(16.dp),
++        verticalArrangement = Arrangement.spacedBy(12.dp),
++      ) {
++        Text(
++          text = stringResource(R.string.vault_unlocked_title),
++          style = MaterialTheme.typography.titleLarge,
++          color = MaterialTheme.colorScheme.onSurface,
++        )
++        Text(
++          text = stringResource(R.string.vault_unlocked_subtitle),
++          style = MaterialTheme.typography.bodySmall,
++          color = MaterialTheme.colorScheme.onSurfaceVariant,
++        )
++        Row(
++          modifier = Modifier.fillMaxWidth(),
++          horizontalArrangement = Arrangement.spacedBy(12.dp),
++        ) {
++          Button(
++            onClick = {
++              if (error != null) onClearError()
++              showAddNoteDialog = true
++            },
++            enabled = !isBusy,
++            modifier = Modifier
++              .weight(1f)
++              .minimumInteractiveComponentSize()
++              .testTag("vault_add_item_button"),
++          ) {
++            Icon(
++              imageVector = Icons.Default.Add,
++              contentDescription = null,
++              modifier = Modifier.size(18.dp),
++            )
++            Spacer(modifier = Modifier.width(6.dp))
++            Text(text = stringResource(R.string.vault_add_note_action))
++          }
++
++          FilledTonalButton(
++            onClick = onLockVault,
++            enabled = !isBusy,
++            modifier = Modifier
++              .minimumInteractiveComponentSize()
++              .testTag("vault_lock_button"),
++          ) {
++            Icon(
++              imageVector = Icons.Default.Lock,
++              contentDescription = null,
++              modifier = Modifier.size(18.dp),
++            )
++            Spacer(modifier = Modifier.width(6.dp))
++            Text(text = stringResource(R.string.vault_lock_action))
++          }
++        }
++      }
++    }
++
++    if (error != null) {
++      VaultErrorBanner(error = error)
++    }
++
++    if (items.isEmpty()) {
++      Card(
++        colors = CardDefaults.cardColors(
++          containerColor = MaterialTheme.colorScheme.surfaceVariant,
++        ),
++        modifier = Modifier
++          .fillMaxWidth()
++          .testTag("vault_empty_state"),
++      ) {
++        Column(
++          modifier = Modifier.padding(24.dp),
++          verticalArrangement = Arrangement.spacedBy(6.dp),
++        ) {
++          Text(
++            text = stringResource(R.string.vault_empty_items_title),
++            style = MaterialTheme.typography.titleMedium,
++            color = MaterialTheme.colorScheme.onSurfaceVariant,
++          )
++          Text(
++            text = stringResource(R.string.vault_empty_items_subtitle),
++            style = MaterialTheme.typography.bodyMedium,
++            color = MaterialTheme.colorScheme.onSurfaceVariant,
++          )
++        }
++      }
++    } else {
++      LazyColumn(
++        modifier = Modifier
++          .fillMaxWidth()
++          .weight(1f)
++          .testTag("vault_items_list"),
++        contentPadding = PaddingValues(bottom = 16.dp),
++        verticalArrangement = Arrangement.spacedBy(8.dp),
++      ) {
++        items(items = items, key = { it.id }) { item ->
++          VaultItemCard(
++            item = item,
++            enabled = !isBusy,
++            onOpen = { onOpenItem(item) },
++            onDelete = { onDeleteItem(item) },
++          )
++        }
++      }
++    }
++  }
++
++  if (showAddNoteDialog) {
++    AddEncryptedNoteDialog(
++      onDismiss = { showAddNoteDialog = false },
++      onSave = { title, content ->
++        showAddNoteDialog = false
++        onAddEncryptedNote(title, content)
++      },
++    )
++  }
++
++  if (decryptedPreview != null) {
++    AlertDialog(
++      onDismissRequest = onClosePreview,
++      title = { Text(text = decryptedPreview.displayName) },
++      text = {
++        Text(
++          text = decryptedPreview.contentText,
++          style = MaterialTheme.typography.bodyMedium,
++          modifier = Modifier.testTag("vault_preview_content"),
++        )
++      },
++      confirmButton = {
++        TextButton(
++          onClick = onClosePreview,
++          modifier = Modifier
++            .minimumInteractiveComponentSize()
++            .testTag("vault_preview_close_button"),
++        ) {
++          Text(text = stringResource(R.string.vault_close_action))
++        }
++      },
++      modifier = Modifier.testTag("vault_preview_dialog"),
++    )
++  }
++}
++
++@Composable
++private fun VaultItemCard(
++  item: VaultItemRecord,
++  enabled: Boolean,
++  onOpen: () -> Unit,
++  onDelete: () -> Unit,
++) {
++  ElevatedCard(
++    onClick = onOpen,
++    enabled = enabled,
++    modifier = Modifier
++      .fillMaxWidth()
++      .testTag("vault_item_card_${item.id}"),
++  ) {
++    Row(
++      modifier = Modifier
++        .fillMaxWidth()
++        .padding(start = 16.dp, top = 12.dp, bottom = 12.dp, end = 8.dp),
++      verticalAlignment = Alignment.CenterVertically,
++    ) {
++      Column(
++        modifier = Modifier.weight(1f),
++        verticalArrangement = Arrangement.spacedBy(4.dp),
++      ) {
++        Text(
++          text = item.displayName,
++          style = MaterialTheme.typography.titleMedium,
++          color = MaterialTheme.colorScheme.onSurface,
++          maxLines = 1,
++          overflow = TextOverflow.Ellipsis,
++        )
++        Text(
++          text = stringResource(
++            R.string.vault_item_meta,
++            item.mimeType,
++            item.sizeBytes,
++            item.contentSha256.take(12),
++          ),
++          style = MaterialTheme.typography.bodySmall,
++          color = MaterialTheme.colorScheme.onSurfaceVariant,
++          maxLines = 1,
++          overflow = TextOverflow.Ellipsis,
++        )
++      }
++      IconButton(
++        onClick = onDelete,
++        enabled = enabled,
++        modifier = Modifier
++          .minimumInteractiveComponentSize()
++          .testTag("vault_item_delete_${item.id}"),
++      ) {
++        Icon(
++          imageVector = Icons.Default.Delete,
++          contentDescription = stringResource(R.string.vault_item_delete_cd),
++          tint = MaterialTheme.colorScheme.error,
++        )
++      }
++    }
++  }
++}
++
++@Composable
++private fun AddEncryptedNoteDialog(
++  onDismiss: () -> Unit,
++  onSave: (title: String, content: String) -> Unit,
++) {
++  var title by remember { mutableStateOf("") }
++  var content by remember { mutableStateOf("") }
++
++  AlertDialog(
++    onDismissRequest = {
++      title = ""
++      content = ""
++      onDismiss()
++    },
++    title = { Text(text = stringResource(R.string.vault_add_note_dialog_title)) },
++    text = {
++      Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
++        OutlinedTextField(
++          value = title,
++          onValueChange = { title = it },
++          label = { Text(stringResource(R.string.vault_note_title_label)) },
++          singleLine = true,
++          modifier = Modifier
++            .fillMaxWidth()
++            .testTag("vault_note_title_input"),
++        )
++        OutlinedTextField(
++          value = content,
++          onValueChange = { content = it },
++          label = { Text(stringResource(R.string.vault_note_content_label)) },
++          minLines = 3,
++          maxLines = 6,
++          modifier = Modifier
++            .fillMaxWidth()
++            .testTag("vault_note_content_input"),
++        )
++      }
++    },
++    confirmButton = {
++      Button(
++        onClick = {
++          val submittedTitle = title
++          val submittedContent = content
++          title = ""
++          content = ""
++          onSave(submittedTitle, submittedContent)
++        },
++        enabled = title.isNotBlank() && content.isNotBlank(),
++        modifier = Modifier
++          .minimumInteractiveComponentSize()
++          .testTag("vault_note_save_button"),
++      ) {
++        Text(text = stringResource(R.string.vault_save_encrypted_action))
++      }
++    },
++    dismissButton = {
++      TextButton(
++        onClick = {
++          title = ""
++          content = ""
++          onDismiss()
++        },
++        modifier = Modifier.minimumInteractiveComponentSize(),
++      ) {
++        Text(text = stringResource(R.string.vault_cancel_action))
++      }
++    },
++    modifier = Modifier.testTag("vault_add_note_dialog"),
++  )
++}
++
++@Composable
++private fun VaultRecoveryContent(
++  reason: VaultRecoveryReason,
++) {
++  Column(
++    modifier = Modifier
++      .fillMaxSize()
++      .widthIn(max = 600.dp)
++      .padding(24.dp)
++      .testTag("vault_recovery_card"),
++    verticalArrangement = Arrangement.Center,
++    horizontalAlignment = Alignment.CenterHorizontally,
++  ) {
++    Card(
++      colors = CardDefaults.cardColors(
++        containerColor = MaterialTheme.colorScheme.errorContainer,
++      ),
++      modifier = Modifier.fillMaxWidth(),
++    ) {
++      Column(
++        modifier = Modifier.padding(20.dp),
++        verticalArrangement = Arrangement.spacedBy(8.dp),
++      ) {
++        Icon(
++          imageVector = Icons.Default.Warning,
++          contentDescription = null,
++          tint = MaterialTheme.colorScheme.onErrorContainer,
++          modifier = Modifier.size(32.dp),
++        )
++        Text(
++          text = stringResource(R.string.vault_recovery_title),
++          style = MaterialTheme.typography.titleLarge,
++          color = MaterialTheme.colorScheme.onErrorContainer,
++        )
++        val detail = when (reason) {
++          VaultRecoveryReason.KEYSTORE_KEY_PERMANENTLY_INVALIDATED_NO_PASSPHRASE ->
++            stringResource(R.string.vault_recovery_keystore_invalidated)
++          VaultRecoveryReason.CORRUPTED_KEY_ENVELOPE ->
++            stringResource(R.string.vault_recovery_corrupted_envelope)
++        }
++        Text(
++          text = detail,
++          style = MaterialTheme.typography.bodyMedium,
++          color = MaterialTheme.colorScheme.onErrorContainer,
++        )
++      }
++    }
++    Spacer(modifier = Modifier.height(12.dp))
++  }
++}
++
++@Composable
++private fun VaultErrorBanner(
++  error: VaultUiError,
++) {
++  val message = when (error) {
++    VaultUiError.PassphraseMismatch -> stringResource(R.string.vault_error_passphrase_mismatch)
++    is VaultUiError.WeakPassphrase -> when (error.reasonCode) {
++      PassphrasePolicy.REASON_BLANK -> stringResource(R.string.vault_error_weak_blank)
++      PassphrasePolicy.REASON_DIGITS_ONLY_PIN_FORBIDDEN -> stringResource(R.string.vault_error_weak_digits_pin)
++      PassphrasePolicy.REASON_TOO_SHORT -> stringResource(R.string.vault_error_weak_too_short)
++      PassphrasePolicy.REASON_LOW_VARIETY -> stringResource(R.string.vault_error_weak_low_variety)
++      PassphrasePolicy.REASON_EXCESSIVE_REPETITION -> stringResource(R.string.vault_error_weak_repetition)
++      PassphrasePolicy.REASON_SEQUENTIAL_CHARS -> stringResource(R.string.vault_error_weak_sequential)
++      else -> stringResource(R.string.vault_passphrase_rules)
++    }
++    is VaultUiError.InvalidPassphrase -> stringResource(
++      R.string.vault_error_invalid_passphrase,
++      error.failedAttempts,
++    )
++    is VaultUiError.LockedOut -> formatCooldownMessage(error.remainingLockoutMs)
++    VaultUiError.KeystoreInvalidated -> stringResource(R.string.vault_error_keystore_invalidated)
++    is VaultUiError.HardwareBiometricLockout -> stringResource(R.string.vault_error_hardware_lockout)
++    VaultUiError.EmptyItemTitle -> stringResource(R.string.vault_error_empty_title)
++    VaultUiError.EmptyItemContent -> stringResource(R.string.vault_error_empty_content)
++    VaultUiError.VaultLocked -> stringResource(R.string.vault_error_vault_locked)
++    VaultUiError.TamperDetected -> stringResource(R.string.vault_error_tamper_detected)
++    VaultUiError.BlobNotFound -> stringResource(R.string.vault_error_blob_not_found)
++    VaultUiError.OperationFailed -> stringResource(R.string.vault_error_operation_failed)
++  }
++
++  Card(
++    colors = CardDefaults.cardColors(
++      containerColor = MaterialTheme.colorScheme.errorContainer,
++    ),
++    modifier = Modifier
++      .fillMaxWidth()
++      .testTag("vault_error_banner"),
++  ) {
++    Text(
++      text = message,
++      style = MaterialTheme.typography.bodyMedium,
++      color = MaterialTheme.colorScheme.onErrorContainer,
++      modifier = Modifier.padding(16.dp),
++    )
++  }
++}
++
++@Composable
++private fun formatCooldownMessage(remainingLockoutMs: Long): String {
++  val totalSeconds = ((remainingLockoutMs + 999L) / 1000L).coerceAtLeast(1L)
++  val minutes = totalSeconds / 60L
++  val seconds = totalSeconds % 60L
++  return if (minutes > 0L) {
++    stringResource(R.string.vault_lockout_cooldown_minutes, minutes, seconds)
++  } else {
++    stringResource(R.string.vault_lockout_cooldown_seconds, totalSeconds)
++  }
++}
+diff --git a/app/src/main/res/values/strings.xml b/app/src/main/res/values/strings.xml
+--- a/app/src/main/res/values/strings.xml
++++ b/app/src/main/res/values/strings.xml
+@@ -2,6 +2,51 @@
+     <string name="app_name">The Perfect</string>
+     <string name="nav_search">Search</string>
+     <string name="nav_vault">Vault</string>
+-    <string name="vault_screen_title">Vault</string>
+-    <string name="vault_placeholder_message">Vault unlock arrives in a later step.</string>
++    <string name="vault_setup_title">Set Up Encrypted Vault</string>
++    <string name="vault_setup_subtitle">Create a strong passphrase to protect your encrypted vault database and files. Passphrases are never logged or stored in plaintext.</string>
++    <string name="vault_passphrase_rules">Requirements: at least 12 characters, not digits-only (no 4–6 digit PIN), at least 4 distinct characters, no excessive repetition, and no 3+ sequential characters.</string>
++    <string name="vault_passphrase_label">Passphrase</string>
++    <string name="vault_confirm_passphrase_label">Confirm passphrase</string>
++    <string name="vault_setup_action">Create Vault</string>
++    <string name="vault_locked_title">Vault Locked</string>
++    <string name="vault_locked_subtitle">Enter your vault passphrase to decrypt your vault items.</string>
++    <string name="vault_unlock_action">Unlock Vault</string>
++    <string name="vault_refresh_lockout_action">Refresh Lockout Status</string>
++    <string name="vault_lockout_attempts">Failed attempts: %1$d</string>
++    <string name="vault_lockout_cooldown_seconds">Too many failed attempts. Try again in %1$ds.</string>
++    <string name="vault_lockout_cooldown_minutes">Too many failed attempts. Try again in %1$dm %2$ds.</string>
++    <string name="vault_lockout_persisted_hint">Lockout state persists across app restarts. Auto-wipe is disabled.</string>
++    <string name="vault_unlocked_title">Vault Unlocked</string>
++    <string name="vault_unlocked_subtitle">Encrypted catalog and AES-256-GCM blobs active. Vault contents are excluded from local search.</string>
++    <string name="vault_lock_action">Lock Vault</string>
++    <string name="vault_add_note_action">Add Encrypted Note</string>
++    <string name="vault_empty_items_title">No vault items yet</string>
++    <string name="vault_empty_items_subtitle">Add an encrypted note to store it as an authenticated AES-256-GCM blob.</string>
++    <string name="vault_item_meta">%1$s • %2$d B • SHA-256 %3$s</string>
++    <string name="vault_item_delete_cd">Delete vault item</string>
++    <string name="vault_add_note_dialog_title">New Encrypted Note</string>
++    <string name="vault_note_title_label">Title</string>
++    <string name="vault_note_content_label">Encrypted content</string>
++    <string name="vault_save_encrypted_action">Encrypt &amp; Save</string>
++    <string name="vault_cancel_action">Cancel</string>
++    <string name="vault_close_action">Close</string>
++    <string name="vault_recovery_title">Vault Recovery Required</string>
++    <string name="vault_recovery_keystore_invalidated">The hardware Keystore key was permanently invalidated and no passphrase wrap is configured.</string>
++    <string name="vault_recovery_corrupted_envelope">The persisted vault key envelope is corrupted and cannot be unlocked.</string>
++    <string name="vault_error_passphrase_mismatch">Passphrases do not match.</string>
++    <string name="vault_error_weak_blank">Passphrase cannot be empty or blank.</string>
++    <string name="vault_error_weak_digits_pin">Digits-only PINs are not allowed. Use a strong passphrase.</string>
++    <string name="vault_error_weak_too_short">Passphrase must be at least 12 characters long.</string>
++    <string name="vault_error_weak_low_variety">Passphrase must contain at least 4 distinct characters.</string>
++    <string name="vault_error_weak_repetition">No single character may make up more than half of the passphrase.</string>
++    <string name="vault_error_weak_sequential">Passphrase cannot contain 3 or more consecutive sequential characters.</string>
++    <string name="vault_error_invalid_passphrase">Incorrect passphrase. Failed attempts: %1$d.</string>
++    <string name="vault_error_keystore_invalidated">Keystore key was permanently invalidated. Unlock with your passphrase if configured.</string>
++    <string name="vault_error_hardware_lockout">Biometric hardware lockout is active. Try again later or use your passphrase.</string>
++    <string name="vault_error_empty_title">Enter a title for the vault item.</string>
++    <string name="vault_error_empty_content">Enter content to encrypt.</string>
++    <string name="vault_error_vault_locked">Vault is locked. Unlock to access encrypted items.</string>
++    <string name="vault_error_tamper_detected">Encrypted blob failed integrity verification. Decryption was blocked.</string>
++    <string name="vault_error_blob_not_found">Encrypted blob file was not found on disk.</string>
++    <string name="vault_error_operation_failed">Vault operation could not be completed.</string>
+ </resources>
+diff --git a/app/src/test/java/com/theperfectfilemanager/VaultSearchIsolationTest.kt b/app/src/test/java/com/theperfectfilemanager/VaultSearchIsolationTest.kt
+new file mode 100644
+--- /dev/null
++++ b/app/src/test/java/com/theperfectfilemanager/VaultSearchIsolationTest.kt
+@@ -0,0 +1,373 @@
++package com.theperfectfilemanager
++
++import com.theperfect.core.data.db.DatabaseKeyMaterial
++import com.theperfect.core.model.VaultCatalogRepository
++import com.theperfect.core.model.VaultFolder
++import com.theperfect.core.model.VaultItemRecord
++import com.theperfect.core.model.VaultTag
++import com.theperfect.core.model.search.DeviceHealthProvider
++import com.theperfect.core.model.search.DeviceIndexingConditions
++import com.theperfect.core.model.search.EmbeddingIndexStore
++import com.theperfect.core.model.search.EmbeddingModality
++import com.theperfect.core.model.search.EmbeddingVectorRecord
++import com.theperfect.core.model.search.ExcludedFolderRecord
++import com.theperfect.core.model.search.FileInventoryStore
++import com.theperfect.core.model.search.IndexCheckpointRecord
++import com.theperfect.core.model.search.IndexControlStore
++import com.theperfect.core.model.search.IndexScanPolicy
++import com.theperfect.core.model.search.IndexedFileMetadata
++import com.theperfect.core.model.search.OcrTextRecord
++import com.theperfect.core.model.search.OcrTextStore
++import com.theperfect.core.model.search.StorageVolumeDescriptor
++import com.theperfect.core.model.search.StorageVolumeKind
++import com.theperfect.core.model.search.StorageVolumeProvider
++import com.theperfect.core.security.AndroidKeystoreKekProvider
++import com.theperfect.core.security.FileLockoutStateStore
++import com.theperfect.core.security.FileVaultKeyEnvelopeStore
++import com.theperfect.core.security.KeystoreKekProvider
++import com.theperfect.core.security.KeystoreWrappedDek
++import com.theperfect.core.security.PassphraseKeyWrapper
++import com.theperfect.core.security.PersistedVaultLockoutController
++import com.theperfect.core.security.VaultBlobCipher
++import com.theperfect.core.security.VaultCryptoConstants
++import com.theperfect.core.security.VaultKeyManager
++import com.theperfect.core.storage.inventory.LocalFileInventoryEnumerator
++import com.theperfect.feature.vault.VaultSessionController
++import com.theperfect.feature.vault.VaultUiViewModel
++import java.io.Closeable
++import java.io.File
++import java.security.SecureRandom
++import javax.crypto.Cipher
++import javax.crypto.KeyGenerator
++import javax.crypto.SecretKey
++import javax.crypto.spec.GCMParameterSpec
++import kotlinx.coroutines.Dispatchers
++import kotlinx.coroutines.flow.Flow
++import kotlinx.coroutines.flow.MutableStateFlow
++import kotlinx.coroutines.flow.map
++import kotlinx.coroutines.runBlocking
++import org.junit.Assert.assertEquals
++import org.junit.Assert.assertFalse
++import org.junit.Assert.assertNotNull
++import org.junit.Assert.assertTrue
++import org.junit.Rule
++import org.junit.Test
++import org.junit.rules.TemporaryFolder
++
++class VaultSearchIsolationTest {
++
++  @get:Rule
++  val tempFolder: TemporaryFolder = TemporaryFolder()
++
++  private class InMemoryFileInventoryStore : FileInventoryStore {
++    val map = linkedMapOf<String, IndexedFileMetadata>()
++    private val flow = MutableStateFlow<List<IndexedFileMetadata>>(emptyList())
++    override fun observeIndexedFiles(): Flow<List<IndexedFileMetadata>> = flow
++    override suspend fun getAllIndexedFiles(): List<IndexedFileMetadata> = map.values.toList()
++    override suspend fun upsertFile(record: IndexedFileMetadata) {
++      map[record.canonicalPath] = record
++      flow.value = map.values.toList()
++    }
++    override suspend fun deleteByCanonicalPath(canonicalPath: String) {
++      map.remove(canonicalPath)
++      flow.value = map.values.toList()
++    }
++    override suspend fun deleteAll() {
++      map.clear()
++      flow.value = emptyList()
++    }
++  }
++
++  private class InMemoryOcrTextStore : OcrTextStore {
++    val map = linkedMapOf<String, OcrTextRecord>()
++    private val flow = MutableStateFlow<List<OcrTextRecord>>(emptyList())
++    override fun observeAllOcrRecords(): Flow<List<OcrTextRecord>> = flow
++    override suspend fun getOcrRecord(canonicalPath: String): OcrTextRecord? = map[canonicalPath]
++    override suspend fun getAllOcrRecords(): List<OcrTextRecord> = map.values.toList()
++    override suspend fun upsertOcrRecord(record: OcrTextRecord) {
++      map[record.canonicalPath] = record
++      flow.value = map.values.toList()
++    }
++    override suspend fun deleteByCanonicalPath(canonicalPath: String) {
++      map.remove(canonicalPath)
++      flow.value = map.values.toList()
++    }
++    override suspend fun deleteAll() {
++      map.clear()
++      flow.value = emptyList()
++    }
++  }
++
++  private class InMemoryEmbeddingIndexStore : EmbeddingIndexStore {
++    val rows = mutableListOf<EmbeddingVectorRecord>()
++    private val countFlow = MutableStateFlow(0)
++    override fun observeEmbeddingCount(): Flow<Int> = countFlow
++    override suspend fun getEmbeddingsForFile(canonicalPath: String): List<EmbeddingVectorRecord> =
++      rows.filter { it.canonicalPath == canonicalPath }
++    override suspend fun getEmbeddingsByModality(modality: EmbeddingModality): List<EmbeddingVectorRecord> =
++      rows.filter { it.modality == modality }
++    override suspend fun getAllEmbeddings(): List<EmbeddingVectorRecord> = rows.toList()
++    override suspend fun replaceEmbeddingsForFile(
++      canonicalPath: String,
++      modality: EmbeddingModality,
++      records: List<EmbeddingVectorRecord>,
++    ) {
++      rows.removeAll { it.canonicalPath == canonicalPath && it.modality == modality }
++      rows.addAll(records)
++      countFlow.value = rows.size
++    }
++    override suspend fun deleteByCanonicalPath(canonicalPath: String) {
++      rows.removeAll { it.canonicalPath == canonicalPath }
++      countFlow.value = rows.size
++    }
++    override suspend fun deleteAll() {
++      rows.clear()
++      countFlow.value = 0
++    }
++  }
++
++  private class InMemoryIndexControlStore : IndexControlStore {
++    var checkpoint: IndexCheckpointRecord? = null
++    val excluded = linkedMapOf<String, ExcludedFolderRecord>()
++    private val cpFlow = MutableStateFlow<IndexCheckpointRecord?>(null)
++    private val exFlow = MutableStateFlow<List<ExcludedFolderRecord>>(emptyList())
++    override fun observeCheckpoint(): Flow<IndexCheckpointRecord?> = cpFlow
++    override suspend fun getCheckpoint(): IndexCheckpointRecord? = checkpoint
++    override suspend fun saveCheckpoint(record: IndexCheckpointRecord) {
++      checkpoint = record
++      cpFlow.value = record
++    }
++    override suspend fun clearCheckpoint() {
++      checkpoint = null
++      cpFlow.value = null
++    }
++    override fun observeExcludedFolders(): Flow<List<ExcludedFolderRecord>> = exFlow
++    override suspend fun getExcludedFolders(): List<ExcludedFolderRecord> = excluded.values.toList()
++    override suspend fun addExcludedFolder(record: ExcludedFolderRecord) {
++      excluded[record.canonicalPath] = record
++      exFlow.value = excluded.values.toList()
++    }
++    override suspend fun removeExcludedFolder(canonicalPath: String) {
++      excluded.remove(canonicalPath)
++      exFlow.value = excluded.values.toList()
++    }
++  }
++
++  private class InMemoryVaultCatalogRepository : VaultCatalogRepository {
++    private val folders = MutableStateFlow<Map<String, VaultFolder>>(emptyMap())
++    private val items = MutableStateFlow<Map<String, VaultItemRecord>>(emptyMap())
++
++    override fun observeFolders(): Flow<List<VaultFolder>> = folders.map { it.values.toList() }
++    override fun observeItemsInFolder(folderId: String, includeTrashed: Boolean): Flow<List<VaultItemRecord>> =
++      items.map { map -> map.values.filter { it.folderId == folderId && (includeTrashed || !it.isTrashed) } }
++    override fun observeTagsForItem(itemId: String): Flow<List<VaultTag>> = MutableStateFlow(emptyList())
++    override suspend fun upsertFolder(folder: VaultFolder) {
++      folders.value = folders.value + (folder.id to folder)
++    }
++    override suspend fun upsertItem(item: VaultItemRecord) {
++      items.value = items.value + (item.id to item)
++    }
++    override suspend fun markItemTrashed(itemId: String, trashedAtEpochMs: Long) = Unit
++    override suspend fun upsertTag(tag: VaultTag) = Unit
++    override suspend fun attachTagToItem(itemId: String, tagId: String) = Unit
++    override suspend fun deleteFolder(folderId: String) {
++      folders.value = folders.value - folderId
++    }
++    override suspend fun deleteItem(itemId: String) {
++      items.value = items.value - itemId
++    }
++  }
++
++  private class FakeVaultSession(
++    val keyMaterial: DatabaseKeyMaterial,
++    val catalog: VaultCatalogRepository,
++  ) : Closeable {
++    override fun close() = Unit
++  }
++
++  private class FakeKeystoreKekProvider : KeystoreKekProvider {
++    override val keyAlias: String = AndroidKeystoreKekProvider.DEFAULT_KEY_ALIAS
++    override val requiresUserAuthentication: Boolean = true
++    private var key: SecretKey? = null
++    override fun hasKey(): Boolean = key != null
++    override fun generateAuthBoundKey() {
++      key = KeyGenerator.getInstance("AES").apply { init(256, SecureRandom()) }.generateKey()
++    }
++    override fun deleteKey() {
++      key = null
++    }
++    override fun createEncryptCipher(): Cipher {
++      val iv = ByteArray(VaultCryptoConstants.GCM_IV_BYTES).also { SecureRandom().nextBytes(it) }
++      return Cipher.getInstance(VaultCryptoConstants.AES_GCM_TRANSFORMATION).apply {
++        init(Cipher.ENCRYPT_MODE, requireNotNull(key), GCMParameterSpec(VaultCryptoConstants.GCM_TAG_BITS, iv))
++      }
++    }
++    override fun createDecryptCipher(iv: ByteArray): Cipher =
++      Cipher.getInstance(VaultCryptoConstants.AES_GCM_TRANSFORMATION).apply {
++        init(Cipher.DECRYPT_MODE, requireNotNull(key), GCMParameterSpec(VaultCryptoConstants.GCM_TAG_BITS, iv))
++      }
++    override fun wrapDek(authenticatedCipher: Cipher, dekBytes: ByteArray): KeystoreWrappedDek {
++      authenticatedCipher.updateAAD(AndroidKeystoreKekProvider.KEYSTORE_WRAP_AAD)
++      return KeystoreWrappedDek(keyAlias, authenticatedCipher.iv.copyOf(), authenticatedCipher.doFinal(dekBytes))
++    }
++    override fun unwrapDek(authenticatedCipher: Cipher, wrapped: KeystoreWrappedDek): ByteArray {
++      authenticatedCipher.updateAAD(AndroidKeystoreKekProvider.KEYSTORE_WRAP_AAD)
++      return authenticatedCipher.doFinal(wrapped.ciphertextWithTag)
++    }
++  }
++
++  @Test
++  fun vaultContentsAndEncryptedBlobs_neverAppearInSearchResults() = runBlocking {
++    val root = tempFolder.newFolder("shared_root")
++    val vaultBlobsDir = File(root, "vault").apply { mkdirs() }
++    val securityDir = File(root, "vault_security").apply { mkdirs() }
++    val databasesDir = File(root, "databases").apply { mkdirs() }
++    File(databasesDir, "the_perfect_vault.db").writeBytes(byteArrayOf(0x01, 0x02, 0x03))
++    val publicFile = File(root, "public_report_2026.txt").apply { writeText("Quarterly report") }
++
++    val catalogRepo = InMemoryVaultCatalogRepository()
++    val keyManager = VaultKeyManager(
++      keystoreKekProvider = FakeKeystoreKekProvider(),
++      passphraseKeyWrapper = PassphraseKeyWrapper(iterations = 10_000),
++      envelopeStore = FileVaultKeyEnvelopeStore(File(securityDir, "key_envelopes.properties")),
++      lockoutController = PersistedVaultLockoutController(
++        store = FileLockoutStateStore(File(securityDir, "lockout_state.properties")),
++        monotonicClock = { 10_000L },
++      ),
++    )
++    val sessionController = VaultSessionController(
++      keyManager = keyManager,
++      sessionOpener = { FakeVaultSession(it, catalogRepo) },
++      monotonicClock = { 10_000L },
++    )
++    val vaultVm = VaultUiViewModel(
++      sessionController = sessionController,
++      catalogExtractor = { it.catalog },
++      blobCipher = VaultBlobCipher(),
++      vaultBlobsDir = vaultBlobsDir,
++      ioDispatcher = Dispatchers.IO,
++      idGenerator = { "vault-secret-item-42" },
++    )
++
++    try {
++      assertTrue(
++        vaultVm.setupPassphrase(
++          "emerald-peak-81-pass!".toCharArray(),
++          "emerald-peak-81-pass!".toCharArray(),
++        ),
++      )
++      val vaultRecord = vaultVm.addEncryptedNote(
++        displayName = "secret_tax_return",
++        plaintextContent = "confidential_ssn_999",
++      )
++      assertNotNull(vaultRecord)
++      assertTrue(File(vaultBlobsDir, "vault-secret-item-42.tpvb").isFile)
++
++      val inventoryStore = InMemoryFileInventoryStore()
++      val ocrStore = InMemoryOcrTextStore()
++      val embeddingStore = InMemoryEmbeddingIndexStore()
++      val controlStore = InMemoryIndexControlStore()
++      val enumerator = LocalFileInventoryEnumerator(
++        volumeProvider = StorageVolumeProvider {
++          listOf(
++            StorageVolumeDescriptor(
++              id = "primary",
++              rootCanonicalPath = root.canonicalPath,
++              kind = StorageVolumeKind.INTERNAL,
++              isMounted = true,
++            ),
++          )
++        },
++      )
++      val searchVm = createSearchViewModel(
++        fileInventoryStore = inventoryStore,
++        ocrTextStore = ocrStore,
++        embeddingIndexStore = embeddingStore,
++        indexControlStore = controlStore,
++        enumerator = enumerator,
++        deviceHealthProvider = DeviceHealthProvider {
++          DeviceIndexingConditions(batteryPercent = 90, isCharging = true, isThermalThrottled = false)
++        },
++        basePolicyProvider = {
++          IndexScanPolicy(
++            vaultRootPaths = setOf(
++              vaultBlobsDir.canonicalPath,
++              securityDir.canonicalPath,
++              databasesDir.canonicalPath,
++            ),
++          )
++        },
++      )
++
++      searchVm.startOrResumeIndexing()
++      assertEquals(1, searchVm.uiState.value.indexedFileCount)
++      assertEquals(listOf(publicFile.canonicalPath), inventoryStore.map.keys.toList())
++
++      val forbiddenQueries = listOf(
++        "secret_tax_return",
++        "vault-secret-item-42",
++        "tpvb",
++        "confidential",
++        "key_envelopes",
++        "lockout_state",
++        "the_perfect_vault",
++        "vault",
++      )
++      for (query in forbiddenQueries) {
++        searchVm.onQueryChanged(query)
++        searchVm.submitSearch()
++        assertTrue(
++          "Vault content query '$query' must return zero search results",
++          searchVm.uiState.value.results.isEmpty(),
++        )
++      }
++
++      searchVm.onQueryChanged("public_report")
++      searchVm.submitSearch()
++      assertEquals(1, searchVm.uiState.value.results.size)
++      assertEquals(publicFile.canonicalPath, searchVm.uiState.value.results.single().canonicalPath)
++    } finally {
++      vaultVm.close()
++    }
++  }
++
++  private fun repoRoot(): File {
++    val cwd = File(System.getProperty("user.dir") ?: ".")
++    return if (File(cwd, "settings.gradle.kts").exists()) cwd else cwd.parentFile
++  }
++
++  @Test
++  fun staticCheck_vaultUiReplacesPlaceholderAndHasNoLoggingOrNetworkCalls() {
++    val root = repoRoot()
++    val appShell = File(root, "app/src/main/java/com/theperfectfilemanager/AppShell.kt").readText()
++    assertFalse("Placeholder testTag must be removed from AppShell.kt", appShell.contains("vault_placeholder_screen"))
++    assertFalse("VaultPlaceholderDestination must be removed from AppShell.kt", appShell.contains("VaultPlaceholderDestination"))
++    assertTrue("AppShell.kt must retain FLAG_SECURE on Vault destination", appShell.contains("FLAG_SECURE"))
++
++    val vaultFiles = listOf(
++      File(root, "app/src/main/java/com/theperfectfilemanager/VaultScreen.kt"),
++      File(root, "feature-vault/src/main/java/com/theperfect/feature/vault/VaultUiViewModel.kt"),
++    )
++    val forbiddenTokens = listOf(
++      "android.util.Log",
++      "println(",
++      "java.net.",
++      "javax.net.",
++      "okhttp3",
++      "retrofit2",
++      "io.ktor",
++      "HttpURLConnection",
++      "android.net.ConnectivityManager",
++    )
++    for (file in vaultFiles) {
++      assertTrue("${file.name} must exist", file.isFile)
++      val source = file.readText()
++      for (token in forbiddenTokens) {
++        assertFalse(
++          "Forbidden token '$token' found in ${file.path}",
++          source.contains(token),
++        )
++      }
++    }
++  }
++}
+diff --git a/docs/B2_VAULT_UI.md b/docs/B2_VAULT_UI.md
+new file mode 100644
+--- /dev/null
++++ b/docs/B2_VAULT_UI.md
+@@ -0,0 +1,142 @@
++# Item B2: Vault UI & Encrypted Flow Design Note
++
++- **Base:** post-B1 `main`
++- **Scope:** Replace `vault_placeholder_screen` in `:app` with a real Vault flow (passphrase setup, unlock, persisted lockout display/enforcement, Room `VaultItemEntity` item list via `VaultCatalogRepository`, AES-256-GCM encrypted blobs via `VaultBlobCipher`, and manual/idle lock). Zero network calls; search modules untouched except verifying that vault contents never appear in search results.
++
++---
++
++## 1. Existing Implementation Observed Before B2
++
++1. **`VaultKeyManager` (`core-security/src/main/java/com/theperfect/core/security/VaultKeyManager.kt`, lines 193–415)**
++   - Wraps a random 32-byte Master DEK via `KeystoreKekProvider` (auth-bound Android Keystore) and/or `PassphraseKeyWrapper` (`PBKDF2WithHmacSHA256`, 600,000 default iterations, 16-byte random salt, AES-256-GCM wrap).
++   - `FileVaultKeyEnvelopeStore` (lines 33–122) persists only wrapped DEK envelopes atomically via temp file + `moveFileAtomicallyWithFallback` (`key_envelopes.properties` under `noBackupFilesDir/vault_security`). Never stores plaintext keys.
++   - `initializeWithPassphraseOnly(passphrase: CharArray)` (lines 251–267) validates passphrase strength via `PassphrasePolicy.validate(...)`, wraps the DEK, writes the envelope, resets lockout, and wipes `masterDek` and `passphrase` in `finally`.
++   - `unlockWithPassphrase(passphrase: CharArray, nowElapsedMs)` (lines 324–367) checks `lockoutController.currentStatus(nowElapsedMs)` before attempting decryption; rejects locked-out attempts with `VaultUnlockOutcome.LockedOut`; records failed attempts on `VaultPassphraseMismatchException` and returns `InvalidCredentials` or `LockedOut`; resets lockout on success; wipes `passphrase` and `masterDek` in `finally`.
++   - `VaultKeyHandle` (lines 129–182) derives independent 32-byte SQLCipher DB and file-blob subkeys via `VaultSubkeyDeriver` (RFC 5869 HKDF-SHA256) and zeroes all arrays on `wipe()` / `close()`.
++
++2. **`PassphrasePolicy` (`core-security/src/main/java/com/theperfect/core/security/PassphrasePolicy.kt`, lines 21–95)**
++   - Enforced on setup/rotation only (never on unlock):
++     - Rejects blank/whitespace (`PASSPHRASE_BLANK`)
++     - Rejects digits-only PINs including 4–6 digit PINs (`DIGITS_ONLY_PIN_FORBIDDEN`, `OD-05`)
++     - Minimum 12 characters (`MIN_PASSPHRASE_LENGTH = 12`, `PASSPHRASE_TOO_SHORT`)
++     - At least 4 distinct characters (`MIN_DISTINCT_CHARS = 4`, `PASSPHRASE_LOW_VARIETY`)
++     - No single character > 50% of total length (`PASSPHRASE_EXCESSIVE_REPETITION`)
++     - No 3+ consecutive ascending or descending characters (`PASSPHRASE_SEQUENTIAL_CHARS`)
++
++3. **`PersistedVaultLockoutController` & `FileLockoutStateStore` (`core-security/src/main/java/com/theperfect/core/security/VaultLockoutController.kt`, lines 26–205)**
++   - Atomically persists `failed_attempts`, `lock_start_elapsed_ms`, and `lock_duration_ms` to `noBackupFilesDir/vault_security/lockout_state.properties`.
++   - Monotonic `SystemClock.elapsedRealtime()` clock prevents wall-clock rollback bypass; reboot (`nowElapsedMs < lockStartElapsedMs`) conservatively re-applies `lockDurationMs` from `nowElapsedMs`.
++   - Exponential backoff schedule: attempts 1–4 = 0 ms cooldown, 5 = 30 s, 6 = 60 s, 7 = 120 s, 8 = 300 s, 9 = 900 s, 10+ = 1,800 s (30 min cap). `autoWipeEnabled = false`.
++
++4. **`VaultBlobCipher` (`core-security/src/main/java/com/theperfect/core/security/VaultBlobCipher.kt`, lines 65–176)**
++   - Authenticated AES-256-GCM encryption: header `"TPVB"` (4 bytes) + version `0x01` (1 byte) + fresh 12-byte random IV; AAD binds `header|blobId` to prevent blob-swap tampering.
++   - `encryptBytes(blobKey, blobId, plaintext)` and `decryptBytes(blobKey, blobId, encryptedPayload)` throw `VaultTamperException` on truncation, invalid magic/version, or `AEADBadTagException` with zero partial output.
++
++5. **`VaultSessionController<S : Closeable>` (`feature-vault/src/main/java/com/theperfect/feature/vault/VaultSessionController.kt`, lines 36–309)**
++   - Exposes `state: StateFlow<VaultState>` (`Uninitialized`, `Locked`, `Unlocked`, `RecoveryRequired`).
++   - Opens `EncryptedVaultSession` on setup/unlock via `VaultDatabaseSessionOpener`, enforces 5-minute monotonic idle timeout (`DEFAULT_IDLE_TIMEOUT_MS = 300_000L`), gates access via `withUnlockedSession` and `withUnlockedFileBlobKey` (wipes copied blob key in `finally`), and closes the DB session + wipes `DatabaseKeyMaterial` and `VaultKeyHandle` on `lock()` / `close()`.
++   - `:feature-vault` (`feature-vault/build.gradle.kts`) depends on `:core-model`, `:core-security`, `:core-data`, and `kotlinx-coroutines-core` (no Compose plugin or UI dependencies).
++
++6. **`VaultItemEntity`, `FolderEntity`, `RoomVaultCatalogRepository`, and `EncryptedVaultSession`**
++   - `VaultItemEntity` (`core-data/src/main/java/com/theperfect/core/data/entity/VaultItemEntity.kt`, lines 9–49): table `vault_items` with columns `id`, `folder_id` (FK -> `folders.id` with `ON DELETE CASCADE`, enforced by `ForeignKeyEnforcementCallback` running `PRAGMA foreign_keys = ON`), `display_name`, `mime_type`, `size_bytes`, `content_sha256`, `storage_relative_path`, `created_at_epoch_ms`, `updated_at_epoch_ms`, `is_trashed`, `trashed_at_epoch_ms`.
++   - `RoomVaultCatalogRepository` (`core-data/src/main/java/com/theperfect/core/data/repository/RoomVaultCatalogRepository.kt`, lines 17–70): implements `:core-model`'s `VaultCatalogRepository` (`observeFolders`, `observeItemsInFolder`, `upsertFolder`, `upsertItem`, `deleteItem`, etc.).
++   - `EncryptedVaultSession` (`core-data/src/main/java/com/theperfect/core/data/db/EncryptedDatabaseFactory.kt`, lines 86–114): exposes `catalogRepository: VaultCatalogRepository` so `:feature-vault` and `:app` never reference Room entities or `ThePerfectDatabase` directly (`ADR-0002`).
++
++7. **Current Placeholder Screen & Composition Root**
++   - `AppGraph` (`app/src/main/java/com/theperfectfilemanager/AppGraph.kt`, lines 58–121) already instantiates `vaultBlobCipher`, `vaultKeyManager`, `vaultSessionController`, and `defaultSearchScanPolicy(appContext)` excluding `File(appContext.filesDir, "vault")`, `File(appContext.noBackupFilesDir, "vault_security")`, and the SQLCipher `databases/` directory.
++   - `AppShell.kt` (`app/src/main/java/com/theperfectfilemanager/AppShell.kt`, lines 157–208) currently renders `VaultPlaceholderDestination()` (`testTag("vault_placeholder_screen")`) and toggles `WindowManager.LayoutParams.FLAG_SECURE` via `DisposableEffect` while the Vault tab is active.
++
++---
++
++## 2. Target Vault Flow Map
++
++```
++[App enters Vault tab]
++   │  (FLAG_SECURE enabled; refreshState() checks envelopes, lockout, idle timeout)
++   ▼
++┌──────────────────────────────────────────────────────────────────────┐
++│ VaultState.Uninitialized                                             │
++│  - Setup Passphrase + Confirm Passphrase (masked, no logging)        │
++│  - Submit -> wipes input buffers -> PassphrasePolicy.validate()      │
++│  - On WeakPassphrase / Mismatch -> stay Uninitialized + show error   │
++│  - On Success -> initializeWithPassphraseOnly() on Dispatchers.IO    │
++│    -> open EncryptedVaultSession -> ensure root folder -> Unlocked   │
++└──────────────────────────────────────────────────────────────────────┘
++   │
++   ▼
++┌──────────────────────────────────────────────────────────────────────┐
++│ VaultState.Unlocked                                                  │
++│  - Observes VaultCatalogRepository.observeItemsInFolder("vault-root")│
++│  - Displays Room-backed VaultItemRecord list                         │
++│  - Add Encrypted Note:                                               │
++│      1. Encrypt UTF-8 bytes via VaultBlobCipher.encryptBytes()       │
++│         inside withUnlockedFileBlobKey()                             │
++│      2. Atomic write (tmp + move) to filesDir/vault/<itemId>.tpvb    │
++│      3. Upsert VaultItemRecord (with plaintext SHA-256) in Room      │
++│         (deletes orphan blob if DB upsert fails)                     │
++│  - Open Item:                                                        │
++│      1. Verify storageRelativePath stays inside vaultBlobsDir        │
++│      2. Decrypt via VaultBlobCipher.decryptBytes()                   │
++│      3. Show in-memory preview dialog; catch VaultTamperException    │
++│  - Delete Item: delete DB row + delete encrypted blob file           │
++│  - Lock / Idle Timeout / Activity Destroy:                           │
++│      1. Immediately cancel Flow collector & clear items + preview    │
++│      2. sessionController.lock() -> closes DB + wipes keys -> Locked │
++└──────────────────────────────────────────────────────────────────────┘
++   │ (Lock / App Restart)
++   ▼
++┌──────────────────────────────────────────────────────────────────────┐
++│ VaultState.Locked(hasKeystoreWrap, hasPassphraseWrap, lockoutStatus) │
++│  - Shows ZERO vault items or previews                                │
++│  - Displays persisted lockoutStatus (failedAttempts, cooldown)       │
++│  - Submit Passphrase -> wipes input -> unlockWithPassphrase() on IO  │
++│    - Success -> Unlocked (resets persisted lockout)                  │
++│    - InvalidCredentials -> stays Locked, persisted attempts +1       │
++│    - LockedOut -> stays Locked, inputs disabled until cooldown ends  │
++│    - KeyPermanentlyInvalidated / HardwareLockout -> show error       │
++└──────────────────────────────────────────────────────────────────────┘
++
++┌──────────────────────────────────────────────────────────────────────┐
++│ VaultState.RecoveryRequired(reason)                                  │
++│  - Honest recovery status message; zero vault items shown            │
++└──────────────────────────────────────────────────────────────────────┘
++```
++
++---
++
++## 3. Vault Exclusion From Search
++
++- Search modules (`core-search`, `core-storage`, `core-ocr`, `feature-search`) are **not modified** in B2.
++- Isolation holds on two independent layers:
++  1. **Filesystem enumeration:** `defaultSearchScanPolicy(appContext)` in `AppGraph.kt` passes `File(appContext.filesDir, "vault").absolutePath`, `File(appContext.noBackupFilesDir, "vault_security").absolutePath`, and the SQLCipher `databases/` parent directory into `IndexScanPolicy.vaultRootPaths`. `LocalFileInventoryEnumerator` skips all files inside `vaultRootPaths`, so encrypted `.tpvb` blobs, key envelopes, lockout state, and `the_perfect_vault.db*` are never indexed.
++  2. **Database tables:** `VaultItemEntity` lives in `vault_items` (read only by `VaultCatalogRepository` while unlocked), completely separate from `indexed_files`, `ocr_text`, and `embedding_vectors` queried by `LocalFileSearchCoordinator`.
++
++---
++
++## 4. Engineering Defaults (**assistant default**)
++
++1. **Passphrase-only setup & unlock UI in B2 (`assistant default`):** `VaultKeyManager` supports both Keystore auth-bound and passphrase KDF envelopes. B2 wires passphrase setup and unlock first because `BiometricPrompt` and hardware-backed Android Keystore TEE/StrongBox cannot be verified in the headless sandbox (`NOT VERIFIED`).
++2. **Pure-Kotlin `VaultUiViewModel` in `:feature-vault` + Compose `VaultScreen` in `:app` (`assistant default`):** `:feature-vault` intentionally has no Compose plugin or dependencies; keeping `VaultUiState` and `VaultUiViewModel<S : Closeable>` in `:feature-vault` keeps Gradle dependencies untouched and enables fast JVM unit tests in `:feature-vault:testDebugUnitTest` without requiring native `libsqlcipher.so`.
++3. **Default vault folder (`id = "vault-root"`, `name = "Vault"`, `parentId = null`) (`assistant default`):** Automatically upserted via `VaultCatalogRepository.upsertFolder(...)` when unlocking or adding items so `VaultItemEntity`'s `FOREIGN KEY (folder_id) REFERENCES folders(id)` constraint is always satisfied under `PRAGMA foreign_keys = ON`.
++4. **Encrypted blob directory & filename (`assistant default`):** Blobs are written atomically (`.tmp` + atomic move fallback) to `File(appContext.filesDir, "vault")/<itemId>.tpvb`, matching `defaultSearchScanPolicy(appContext)`'s excluded vault root path without creating a second unexcluded directory.
++5. **In-app encrypted text notes (`mimeType = "text/plain"`) for B2 item creation (`assistant default`):** Exercises `VaultBlobCipher` AES-256-GCM encryption/decryption and Room `VaultItemEntity` persistence with zero manifest permissions (`ManifestSecurityPolicyTest` enforces 0 `<uses-permission>` entries) and without pulling Phase 3 SAF file import into B2.
++6. **Secret & UI hygiene (`assistant default`):**
++   - Passphrase input fields use `PasswordVisualTransformation` with autocorrect disabled, convert text to `CharArray` on submit, clear the Compose `String` immediately before launching IO work, and wipe every `CharArray` / plaintext `ByteArray` in `finally` blocks.
++   - Zero logging (`android.util.Log` / `println`) of passphrases, keys, item titles, paths, or plaintext content.
++   - `FLAG_SECURE` stays active on the Vault destination; locking or navigating away immediately clears decrypted preview state; `MainActivity.onDestroy()` closes `vaultViewModel` when `!isChangingConfigurations`.
++7. **Search ViewModel independence in `MainActivity` (`assistant default`):** `MainActivity` continues constructing `searchViewModel` via `appGraph.createSearchViewModel(session = null)` so B2 does not modify Search behavior or introduce cross-feature coupling.
++
++---
++
++## 5. Verification Plan & `NOT VERIFIED` Boundaries
++
++- **Verified by JVM unit tests (`:feature-vault:testDebugUnitTest`, `:app:testDebugUnitTest`, `:core-search:testDebugUnitTest`) and `./gradlew lintDebug`:**
++  - Setup, unlock, lock, encrypted blob write/decrypt/tamper rejection, and clearing UI items/preview on lock.
++  - Persisted lockout across simulated app restarts (wrong passphrases increment `failedAttempts` and trigger monotonic cooldown persisted to `lockout_state.properties`, surviving fresh `VaultKeyManager` + `VaultSessionController` + `VaultUiViewModel` instances).
++  - Vault contents (`.tpvb` encrypted blobs, `vault_security` files, `the_perfect_vault.db*`, and vault item metadata) never appear in `LocalFileInventoryEnumerator` / `LocalFileSearchCoordinator` / `SearchUiViewModel` search results.
++  - Existing `SearchModuleNoNetworkPolicyTest`, `ManifestSecurityPolicyTest`, `VaultStateNamingPolicyTest`, and `AppNavigationRoutesTest` continue to pass.
++- **`NOT VERIFIED` on physical Android device:**
++  - Android Keystore TEE/StrongBox hardware-backed key generation and invalidation behavior.
++  - `BiometricPrompt` hardware authentication and biometric lockout flows.
++  - SQLCipher native `libsqlcipher.so` on-disk database encryption and WAL behavior on a real device.
++  - On-device `FLAG_SECURE` screenshot/recents blocking and real Compose UI rendering on Android.
+diff --git a/feature-vault/src/main/java/com/theperfect/feature/vault/VaultUiViewModel.kt b/feature-vault/src/main/java/com/theperfect/feature/vault/VaultUiViewModel.kt
+new file mode 100644
+--- /dev/null
++++ b/feature-vault/src/main/java/com/theperfect/feature/vault/VaultUiViewModel.kt
+@@ -0,0 +1,725 @@
++package com.theperfect.feature.vault
++
++import com.theperfect.core.model.VaultCatalogRepository
++import com.theperfect.core.model.VaultFolder
++import com.theperfect.core.model.VaultItemRecord
++import com.theperfect.core.model.security.VaultLockedException
++import com.theperfect.core.model.security.VaultState
++import com.theperfect.core.model.security.VaultTamperException
++import com.theperfect.core.model.security.VaultUnlockOutcome
++import com.theperfect.core.model.security.WeakPassphraseException
++import com.theperfect.core.security.VaultBlobCipher
++import java.io.Closeable
++import java.io.File
++import java.nio.file.AtomicMoveNotSupportedException
++import java.nio.file.Files
++import java.nio.file.StandardCopyOption
++import java.security.MessageDigest
++import java.util.Arrays
++import java.util.UUID
++import kotlinx.coroutines.CancellationException
++import kotlinx.coroutines.CoroutineDispatcher
++import kotlinx.coroutines.CoroutineScope
++import kotlinx.coroutines.Dispatchers
++import kotlinx.coroutines.Job
++import kotlinx.coroutines.SupervisorJob
++import kotlinx.coroutines.cancel
++import kotlinx.coroutines.flow.MutableStateFlow
++import kotlinx.coroutines.flow.StateFlow
++import kotlinx.coroutines.flow.asStateFlow
++import kotlinx.coroutines.flow.update
++import kotlinx.coroutines.launch
++import kotlinx.coroutines.withContext
++
++/**
++ * In-memory decrypted preview for a single vault item while the vault is unlocked.
++ * Cleared immediately when the preview closes, the user leaves Vault, or the vault locks.
++ */
++data class VaultDecryptedItemPreview(
++  val itemId: String,
++  val displayName: String,
++  val contentText: String,
++)
++
++/**
++ * Typed UI errors for Vault setup, unlock, lockout, and encrypted item operations.
++ * Never embeds passphrases, keys, raw paths, or decrypted content.
++ */
++sealed interface VaultUiError {
++  data object PassphraseMismatch : VaultUiError
++
++  data class WeakPassphrase(
++    val reasonCode: String,
++  ) : VaultUiError
++
++  data class InvalidPassphrase(
++    val failedAttempts: Int,
++  ) : VaultUiError
++
++  data class LockedOut(
++    val failedAttempts: Int,
++    val remainingLockoutMs: Long,
++  ) : VaultUiError
++
++  data object KeystoreInvalidated : VaultUiError
++
++  data class HardwareBiometricLockout(
++    val permanent: Boolean,
++  ) : VaultUiError
++
++  data object EmptyItemTitle : VaultUiError
++
++  data object EmptyItemContent : VaultUiError
++
++  data object VaultLocked : VaultUiError
++
++  data object TamperDetected : VaultUiError
++
++  data object BlobNotFound : VaultUiError
++
++  data object OperationFailed : VaultUiError
++}
++
++/**
++ * Immutable UI state for the Vault screen.
++ * [items] and [decryptedPreview] are always empty/null whenever [vaultState] is not [VaultState.Unlocked].
++ */
++data class VaultUiState(
++  val vaultState: VaultState,
++  val items: List<VaultItemRecord> = emptyList(),
++  val decryptedPreview: VaultDecryptedItemPreview? = null,
++  val isBusy: Boolean = false,
++  val error: VaultUiError? = null,
++)
++
++/**
++ * Pure-Kotlin Vault UI controller bridging [VaultSessionController], [VaultCatalogRepository],
++ * and [VaultBlobCipher].
++ *
++ * Security invariants:
++ * - Never logs passphrases, keys, filenames, paths, or plaintext.
++ * - Wipes every passphrase [CharArray] and intermediate plaintext [ByteArray] in `finally` blocks.
++ * - Runs PBKDF2, AEAD encryption/decryption, and file I/O on [ioDispatcher].
++ * - Immediately clears [VaultUiState.items] and [VaultUiState.decryptedPreview] on lock or timeout.
++ */
++class VaultUiViewModel<S : Closeable>(
++  private val sessionController: VaultSessionController<S>,
++  private val catalogExtractor: (S) -> VaultCatalogRepository,
++  private val blobCipher: VaultBlobCipher,
++  private val vaultBlobsDir: File,
++  private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
++  private val clockEpochMs: () -> Long = System::currentTimeMillis,
++  private val idGenerator: () -> String = { UUID.randomUUID().toString() },
++) : Closeable {
++
++  private val scope = CoroutineScope(SupervisorJob() + ioDispatcher)
++  private var itemsObserverJob: Job? = null
++
++  private val _uiState = MutableStateFlow(
++    VaultUiState(vaultState = sessionController.state.value),
++  )
++  val uiState: StateFlow<VaultUiState> = _uiState.asStateFlow()
++
++  init {
++    scope.launch {
++      sessionController.state.collect { latestVaultState ->
++        if (latestVaultState !is VaultState.Unlocked) {
++          stopObservingItems()
++          _uiState.update { current ->
++            current.copy(
++              vaultState = latestVaultState,
++              items = emptyList(),
++              decryptedPreview = null,
++            )
++          }
++        } else {
++          _uiState.update { current ->
++            current.copy(vaultState = latestVaultState)
++          }
++        }
++      }
++    }
++  }
++
++  /**
++   * Refreshes vault lock/lockout/idle-timeout state off the caller thread.
++   */
++  suspend fun refreshState() {
++    val latest = withContext(ioDispatcher) {
++      sessionController.refreshState()
++    }
++    if (latest !is VaultState.Unlocked) {
++      stopObservingItems()
++      _uiState.update { current ->
++        current.copy(
++          vaultState = latest,
++          items = emptyList(),
++          decryptedPreview = null,
++        )
++      }
++    } else {
++      _uiState.update { current ->
++        current.copy(vaultState = latest)
++      }
++      ensureItemsObservedIfUnlocked()
++    }
++  }
++
++  /**
++   * Initializes a brand-new vault with a strong passphrase (OD-05).
++   * Both [passphrase] and [confirmPassphrase] are wiped in `finally`.
++   */
++  suspend fun setupPassphrase(
++    passphrase: CharArray,
++    confirmPassphrase: CharArray,
++  ): Boolean {
++    try {
++      if (!passphrase.contentEquals(confirmPassphrase)) {
++        _uiState.update { it.copy(error = VaultUiError.PassphraseMismatch, isBusy = false) }
++        return false
++      }
++      _uiState.update { it.copy(isBusy = true, error = null) }
++      val passphraseCopy = passphrase.copyOf()
++      val unlockedState = try {
++        withContext(ioDispatcher) {
++          sessionController.initializeWithPassphraseOnly(passphraseCopy)
++        }
++      } catch (weak: WeakPassphraseException) {
++        _uiState.update {
++          it.copy(
++            vaultState = sessionController.state.value,
++            isBusy = false,
++            error = VaultUiError.WeakPassphrase(weak.reasonCode),
++          )
++        }
++        return false
++      } catch (_: Throwable) {
++        _uiState.update {
++          it.copy(
++            vaultState = sessionController.state.value,
++            isBusy = false,
++            error = VaultUiError.OperationFailed,
++          )
++        }
++        return false
++      } finally {
++        Arrays.fill(passphraseCopy, '\u0000')
++      }
++
++      onSessionUnlocked(unlockedState)
++      return true
++    } finally {
++      Arrays.fill(passphrase, '\u0000')
++      Arrays.fill(confirmPassphrase, '\u0000')
++    }
++  }
++
++  /**
++   * Attempts passphrase unlock against [VaultSessionController], respecting persisted lockout.
++   * [passphrase] is always wiped in `finally`.
++   */
++  suspend fun unlockWithPassphrase(passphrase: CharArray): VaultUnlockOutcome {
++    _uiState.update { it.copy(isBusy = true, error = null) }
++    val passphraseCopy = passphrase.copyOf()
++    try {
++      val outcome = try {
++        withContext(ioDispatcher) {
++          sessionController.unlockWithPassphrase(passphraseCopy)
++        }
++      } catch (_: Throwable) {
++        _uiState.update {
++          it.copy(
++            vaultState = sessionController.state.value,
++            items = emptyList(),
++            decryptedPreview = null,
++            isBusy = false,
++            error = VaultUiError.OperationFailed,
++          )
++        }
++        return VaultUnlockOutcome.VaultNotInitialized
++      }
++
++      when (outcome) {
++        is VaultUnlockOutcome.Success -> {
++          onSessionUnlocked(sessionController.state.value)
++        }
++        is VaultUnlockOutcome.InvalidCredentials -> {
++          stopObservingItems()
++          _uiState.update {
++            it.copy(
++              vaultState = sessionController.state.value,
++              items = emptyList(),
++              decryptedPreview = null,
++              isBusy = false,
++              error = VaultUiError.InvalidPassphrase(outcome.lockoutStatus.failedAttempts),
++            )
++          }
++        }
++        is VaultUnlockOutcome.LockedOut -> {
++          stopObservingItems()
++          _uiState.update {
++            it.copy(
++              vaultState = sessionController.state.value,
++              items = emptyList(),
++              decryptedPreview = null,
++              isBusy = false,
++              error = VaultUiError.LockedOut(
++                failedAttempts = outcome.lockoutStatus.failedAttempts,
++                remainingLockoutMs = outcome.lockoutStatus.remainingLockoutMs,
++              ),
++            )
++          }
++        }
++        is VaultUnlockOutcome.KeyPermanentlyInvalidated -> {
++          stopObservingItems()
++          _uiState.update {
++            it.copy(
++              vaultState = sessionController.state.value,
++              items = emptyList(),
++              decryptedPreview = null,
++              isBusy = false,
++              error = VaultUiError.KeystoreInvalidated,
++            )
++          }
++        }
++        is VaultUnlockOutcome.HardwareLockout -> {
++          stopObservingItems()
++          _uiState.update {
++            it.copy(
++              vaultState = sessionController.state.value,
++              items = emptyList(),
++              decryptedPreview = null,
++              isBusy = false,
++              error = VaultUiError.HardwareBiometricLockout(outcome.permanent),
++            )
++          }
++        }
++        VaultUnlockOutcome.VaultNotInitialized -> {
++          stopObservingItems()
++          _uiState.update {
++            it.copy(
++              vaultState = sessionController.state.value,
++              items = emptyList(),
++              decryptedPreview = null,
++              isBusy = false,
++              error = null,
++            )
++          }
++        }
++      }
++      return outcome
++    } finally {
++      Arrays.fill(passphraseCopy, '\u0000')
++      Arrays.fill(passphrase, '\u0000')
++    }
++  }
++
++  /**
++   * Encrypts a UTF-8 text note with [VaultBlobCipher], writes the ciphertext atomically to
++   * [vaultBlobsDir], and records its metadata in Room via [VaultCatalogRepository].
++   */
++  suspend fun addEncryptedNote(
++    displayName: String,
++    plaintextContent: String,
++  ): VaultItemRecord? {
++    val cleanTitle = displayName.trim()
++    if (cleanTitle.isEmpty()) {
++      _uiState.update { it.copy(error = VaultUiError.EmptyItemTitle) }
++      return null
++    }
++    if (plaintextContent.isBlank()) {
++      _uiState.update { it.copy(error = VaultUiError.EmptyItemContent) }
++      return null
++    }
++
++    _uiState.update { it.copy(isBusy = true, error = null) }
++    val plaintextBytes = plaintextContent.toByteArray(Charsets.UTF_8)
++    try {
++      val createdRecord = withContext(ioDispatcher) {
++        val repo = sessionController.withUnlockedSession { catalogExtractor(it) }
++        val now = clockEpochMs()
++        ensureDefaultFolder(repo, now)
++
++        val itemId = idGenerator()
++        val relativePath = "$itemId$BLOB_EXTENSION"
++        val targetFile = resolveBlobFileOrNull(relativePath)
++          ?: throw IllegalStateException("Invalid vault blob relative path.")
++
++        val contentSha256 = sha256Hex(plaintextBytes)
++        val encryptedBytes = sessionController.withUnlockedFileBlobKey { blobKey ->
++          blobCipher.encryptBytes(
++            blobKey = blobKey,
++            blobId = itemId,
++            plaintext = plaintextBytes,
++          )
++        }
++
++        writeBytesAtomically(targetFile, encryptedBytes)
++
++        val record = VaultItemRecord(
++          id = itemId,
++          folderId = DEFAULT_FOLDER_ID,
++          displayName = cleanTitle,
++          mimeType = MIME_TYPE_PLAIN_TEXT,
++          sizeBytes = plaintextBytes.size.toLong(),
++          contentSha256 = contentSha256,
++          storageRelativePath = relativePath,
++          createdAtEpochMs = now,
++          updatedAtEpochMs = now,
++        )
++
++        try {
++          repo.upsertItem(record)
++        } catch (dbError: Throwable) {
++          targetFile.delete()
++          throw dbError
++        }
++        record
++      }
++
++      _uiState.update { current ->
++        current.copy(
++          vaultState = sessionController.state.value,
++          isBusy = false,
++          error = null,
++        )
++      }
++      return createdRecord
++    } catch (_: VaultLockedException) {
++      handleSessionLockedError()
++      return null
++    } catch (_: Throwable) {
++      _uiState.update {
++        it.copy(
++          vaultState = sessionController.state.value,
++          isBusy = false,
++          error = VaultUiError.OperationFailed,
++        )
++      }
++      return null
++    } finally {
++      Arrays.fill(plaintextBytes, 0.toByte())
++    }
++  }
++
++  /**
++   * Authenticates and decrypts the encrypted blob for [item] into an in-memory preview.
++   */
++  suspend fun openItemPreview(item: VaultItemRecord): VaultDecryptedItemPreview? {
++    _uiState.update { it.copy(isBusy = true, error = null) }
++    try {
++      val preview = withContext(ioDispatcher) {
++        val blobFile = resolveBlobFileOrNull(item.storageRelativePath)
++        if (blobFile == null || !blobFile.isFile) {
++          return@withContext null
++        }
++        val encryptedBytes = blobFile.readBytes()
++        val decryptedBytes = sessionController.withUnlockedFileBlobKey { blobKey ->
++          blobCipher.decryptBytes(
++            blobKey = blobKey,
++            blobId = item.id,
++            encryptedPayload = encryptedBytes,
++          )
++        }
++        try {
++          VaultDecryptedItemPreview(
++            itemId = item.id,
++            displayName = item.displayName,
++            contentText = decryptedBytes.toString(Charsets.UTF_8),
++          )
++        } finally {
++          Arrays.fill(decryptedBytes, 0.toByte())
++        }
++      }
++
++      if (preview == null) {
++        _uiState.update {
++          it.copy(
++            isBusy = false,
++            decryptedPreview = null,
++            error = VaultUiError.BlobNotFound,
++          )
++        }
++        return null
++      }
++
++      _uiState.update {
++        it.copy(
++          vaultState = sessionController.state.value,
++          decryptedPreview = preview,
++          isBusy = false,
++          error = null,
++        )
++      }
++      return preview
++    } catch (_: VaultLockedException) {
++      handleSessionLockedError()
++      return null
++    } catch (_: VaultTamperException) {
++      _uiState.update {
++        it.copy(
++          decryptedPreview = null,
++          isBusy = false,
++          error = VaultUiError.TamperDetected,
++        )
++      }
++      return null
++    } catch (_: Throwable) {
++      _uiState.update {
++        it.copy(
++          decryptedPreview = null,
++          isBusy = false,
++          error = VaultUiError.OperationFailed,
++        )
++      }
++      return null
++    }
++  }
++
++  fun closeItemPreview() {
++    _uiState.update { it.copy(decryptedPreview = null) }
++  }
++
++  fun clearError() {
++    _uiState.update { it.copy(error = null) }
++  }
++
++  /**
++   * Deletes [item] from the encrypted Room catalog and removes its encrypted blob file.
++   */
++  suspend fun deleteItem(item: VaultItemRecord): Boolean {
++    _uiState.update { it.copy(isBusy = true, error = null) }
++    try {
++      withContext(ioDispatcher) {
++        val repo = sessionController.withUnlockedSession { catalogExtractor(it) }
++        repo.deleteItem(item.id)
++        val blobFile = resolveBlobFileOrNull(item.storageRelativePath)
++        if (blobFile != null && blobFile.exists()) {
++          blobFile.delete()
++        }
++      }
++      _uiState.update { current ->
++        current.copy(
++          vaultState = sessionController.state.value,
++          decryptedPreview = if (current.decryptedPreview?.itemId == item.id) null else current.decryptedPreview,
++          isBusy = false,
++          error = null,
++        )
++      }
++      return true
++    } catch (_: VaultLockedException) {
++      handleSessionLockedError()
++      return false
++    } catch (_: Throwable) {
++      _uiState.update {
++        it.copy(
++          vaultState = sessionController.state.value,
++          isBusy = false,
++          error = VaultUiError.OperationFailed,
++        )
++      }
++      return false
++    }
++  }
++
++  /**
++   * Explicitly locks the vault: immediately clears items & decrypted preview from UI state,
++   * cancels DB flow observation, closes the encrypted DB session, and wipes active key material.
++   */
++  suspend fun lock() {
++    stopObservingItems()
++    _uiState.update { current ->
++      current.copy(
++        items = emptyList(),
++        decryptedPreview = null,
++        isBusy = false,
++        error = null,
++      )
++    }
++    val lockedState = withContext(ioDispatcher) {
++      sessionController.lock()
++    }
++    _uiState.update { current ->
++      current.copy(
++        vaultState = lockedState,
++        items = emptyList(),
++        decryptedPreview = null,
++        isBusy = false,
++      )
++    }
++  }
++
++  override fun close() {
++    stopObservingItems()
++    _uiState.update {
++      it.copy(
++        items = emptyList(),
++        decryptedPreview = null,
++        isBusy = false,
++        error = null,
++      )
++    }
++    scope.cancel()
++    sessionController.lock()
++  }
++
++  private suspend fun onSessionUnlocked(unlockedState: VaultState) {
++    try {
++      val repo = withContext(ioDispatcher) {
++        val catalog = sessionController.withUnlockedSession { catalogExtractor(it) }
++        ensureDefaultFolder(catalog, clockEpochMs())
++        catalog
++      }
++      _uiState.update {
++        it.copy(
++          vaultState = unlockedState,
++          isBusy = false,
++          error = null,
++        )
++      }
++      startObservingItems(repo)
++    } catch (_: VaultLockedException) {
++      handleSessionLockedError()
++    } catch (_: Throwable) {
++      _uiState.update {
++        it.copy(
++          vaultState = sessionController.state.value,
++          isBusy = false,
++          error = VaultUiError.OperationFailed,
++        )
++      }
++    }
++  }
++
++  private suspend fun ensureItemsObservedIfUnlocked() {
++    if (itemsObserverJob?.isActive == true) return
++    val repo = try {
++      withContext(ioDispatcher) {
++        sessionController.withUnlockedSession { catalogExtractor(it) }
++      }
++    } catch (_: VaultLockedException) {
++      handleSessionLockedError()
++      return
++    }
++    startObservingItems(repo)
++  }
++
++  private fun startObservingItems(repo: VaultCatalogRepository) {
++    stopObservingItems()
++    itemsObserverJob = scope.launch(ioDispatcher) {
++      try {
++        repo.observeItemsInFolder(DEFAULT_FOLDER_ID, includeTrashed = false).collect { records ->
++          if (sessionController.state.value is VaultState.Unlocked) {
++            _uiState.update { current ->
++              if (current.vaultState is VaultState.Unlocked) {
++                current.copy(items = records)
++              } else {
++                current.copy(items = emptyList(), decryptedPreview = null)
++              }
++            }
++          }
++        }
++      } catch (cancelled: CancellationException) {
++        throw cancelled
++      } catch (_: Throwable) {
++        if (sessionController.state.value !is VaultState.Unlocked) {
++          _uiState.update { it.copy(items = emptyList(), decryptedPreview = null) }
++        }
++      }
++    }
++  }
++
++  private fun stopObservingItems() {
++    itemsObserverJob?.cancel()
++    itemsObserverJob = null
++  }
++
++  private fun handleSessionLockedError() {
++    stopObservingItems()
++    _uiState.update {
++      it.copy(
++        vaultState = sessionController.state.value,
++        items = emptyList(),
++        decryptedPreview = null,
++        isBusy = false,
++        error = VaultUiError.VaultLocked,
++      )
++    }
++  }
++
++  private suspend fun ensureDefaultFolder(
++    repo: VaultCatalogRepository,
++    nowEpochMs: Long,
++  ) {
++    repo.upsertFolder(
++      VaultFolder(
++        id = DEFAULT_FOLDER_ID,
++        name = DEFAULT_FOLDER_NAME,
++        parentId = null,
++        createdAtEpochMs = nowEpochMs,
++        updatedAtEpochMs = nowEpochMs,
++      ),
++    )
++  }
++
++  private fun resolveBlobFileOrNull(storageRelativePath: String): File? {
++    if (storageRelativePath.isBlank() || storageRelativePath.contains("..") || File(storageRelativePath).isAbsolute) {
++      return null
++    }
++    if (!vaultBlobsDir.exists()) {
++      vaultBlobsDir.mkdirs()
++    }
++    val canonicalRoot = vaultBlobsDir.canonicalFile
++    val candidate = File(canonicalRoot, storageRelativePath).canonicalFile
++    val rootPrefix = canonicalRoot.path + File.separator
++    return if (candidate.path.startsWith(rootPrefix)) candidate else null
++  }
++
++  private fun writeBytesAtomically(
++    targetFile: File,
++    bytes: ByteArray,
++  ) {
++    val parent = targetFile.parentFile ?: error("Vault blob file must have a parent directory.")
++    parent.mkdirs()
++    val tmpFile = File(parent, ".${targetFile.name}.tmp")
++    try {
++      tmpFile.writeBytes(bytes)
++      try {
++        Files.move(
++          tmpFile.toPath(),
++          targetFile.toPath(),
++          StandardCopyOption.REPLACE_EXISTING,
++          StandardCopyOption.ATOMIC_MOVE,
++        )
++      } catch (_: AtomicMoveNotSupportedException) {
++        Files.move(
++          tmpFile.toPath(),
++          targetFile.toPath(),
++          StandardCopyOption.REPLACE_EXISTING,
++        )
++      }
++    } catch (e: Exception) {
++      tmpFile.delete()
++      throw e
++    }
++  }
++
++  private fun sha256Hex(bytes: ByteArray): String {
++    val digest = MessageDigest.getInstance("SHA-256").digest(bytes)
++    val hex = StringBuilder(digest.size * 2)
++    for (b in digest) {
++      val v = b.toInt() and 0xFF
++      hex.append(HEX_CHARS[v ushr 4])
++      hex.append(HEX_CHARS[v and 0x0F])
++    }
++    return hex.toString()
++  }
++
++  companion object {
++    const val DEFAULT_FOLDER_ID: String = "vault-root"
++    const val DEFAULT_FOLDER_NAME: String = "Vault"
++    const val BLOB_EXTENSION: String = ".tpvb"
++    const val MIME_TYPE_PLAIN_TEXT: String = "text/plain"
++    private val HEX_CHARS: CharArray = "0123456789abcdef".toCharArray()
++  }
++}
+diff --git a/feature-vault/src/test/java/com/theperfect/feature/vault/VaultUiViewModelTest.kt b/feature-vault/src/test/java/com/theperfect/feature/vault/VaultUiViewModelTest.kt
+new file mode 100644
+--- /dev/null
++++ b/feature-vault/src/test/java/com/theperfect/feature/vault/VaultUiViewModelTest.kt
+@@ -0,0 +1,393 @@
++package com.theperfect.feature.vault
++
++import com.theperfect.core.data.db.DatabaseKeyMaterial
++import com.theperfect.core.model.VaultCatalogRepository
++import com.theperfect.core.model.VaultFolder
++import com.theperfect.core.model.VaultItemRecord
++import com.theperfect.core.model.VaultTag
++import com.theperfect.core.model.security.VaultAuthMethod
++import com.theperfect.core.model.security.VaultState
++import com.theperfect.core.model.security.VaultUnlockOutcome
++import com.theperfect.core.security.AndroidKeystoreKekProvider
++import com.theperfect.core.security.FileLockoutStateStore
++import com.theperfect.core.security.FileVaultKeyEnvelopeStore
++import com.theperfect.core.security.KeystoreKekProvider
++import com.theperfect.core.security.KeystoreWrappedDek
++import com.theperfect.core.security.PassphraseKeyWrapper
++import com.theperfect.core.security.PassphrasePolicy
++import com.theperfect.core.security.PersistedVaultLockoutController
++import com.theperfect.core.security.VaultBlobCipher
++import com.theperfect.core.security.VaultCryptoConstants
++import com.theperfect.core.security.VaultKeyManager
++import java.io.Closeable
++import java.io.File
++import java.security.SecureRandom
++import javax.crypto.Cipher
++import javax.crypto.KeyGenerator
++import javax.crypto.SecretKey
++import javax.crypto.spec.GCMParameterSpec
++import kotlinx.coroutines.Dispatchers
++import kotlinx.coroutines.delay
++import kotlinx.coroutines.flow.Flow
++import kotlinx.coroutines.flow.MutableStateFlow
++import kotlinx.coroutines.flow.map
++import kotlinx.coroutines.runBlocking
++import org.junit.Assert.assertEquals
++import org.junit.Assert.assertFalse
++import org.junit.Assert.assertNotNull
++import org.junit.Assert.assertNull
++import org.junit.Assert.assertTrue
++import org.junit.Rule
++import org.junit.Test
++import org.junit.rules.TemporaryFolder
++
++class VaultUiViewModelTest {
++
++  @get:Rule
++  val tempFolder: TemporaryFolder = TemporaryFolder()
++
++  private class InMemoryVaultCatalogRepository : VaultCatalogRepository {
++    private val folders = MutableStateFlow<Map<String, VaultFolder>>(emptyMap())
++    private val items = MutableStateFlow<Map<String, VaultItemRecord>>(emptyMap())
++    private val tags = MutableStateFlow<Map<String, VaultTag>>(emptyMap())
++
++    override fun observeFolders(): Flow<List<VaultFolder>> =
++      folders.map { it.values.toList() }
++
++    override fun observeItemsInFolder(
++      folderId: String,
++      includeTrashed: Boolean,
++    ): Flow<List<VaultItemRecord>> = items.map { map ->
++      map.values.filter { it.folderId == folderId && (includeTrashed || !it.isTrashed) }
++    }
++
++    override fun observeTagsForItem(itemId: String): Flow<List<VaultTag>> =
++      tags.map { emptyList() }
++
++    override suspend fun upsertFolder(folder: VaultFolder) {
++      folders.value = folders.value + (folder.id to folder)
++    }
++
++    override suspend fun upsertItem(item: VaultItemRecord) {
++      require(folders.value.containsKey(item.folderId)) {
++        "Foreign key violation: missing folder ${item.folderId}"
++      }
++      items.value = items.value + (item.id to item)
++    }
++
++    override suspend fun markItemTrashed(itemId: String, trashedAtEpochMs: Long) {
++      val current = items.value[itemId] ?: return
++      items.value = items.value + (itemId to current.copy(isTrashed = true, trashedAtEpochMs = trashedAtEpochMs))
++    }
++
++    override suspend fun upsertTag(tag: VaultTag) {
++      tags.value = tags.value + (tag.id to tag)
++    }
++
++    override suspend fun attachTagToItem(itemId: String, tagId: String) = Unit
++
++    override suspend fun deleteFolder(folderId: String) {
++      folders.value = folders.value - folderId
++    }
++
++    override suspend fun deleteItem(itemId: String) {
++      items.value = items.value - itemId
++    }
++  }
++
++  private class FakeVaultSession(
++    val openedKeyMaterial: DatabaseKeyMaterial,
++    val catalogRepository: VaultCatalogRepository,
++  ) : Closeable {
++    var closed: Boolean = false
++      private set
++
++    override fun close() {
++      closed = true
++    }
++  }
++
++  private class FakeKeystoreKekProvider : KeystoreKekProvider {
++    override val keyAlias: String = AndroidKeystoreKekProvider.DEFAULT_KEY_ALIAS
++    override val requiresUserAuthentication: Boolean = true
++    private var key: SecretKey? = null
++
++    override fun hasKey(): Boolean = key != null
++    override fun generateAuthBoundKey() {
++      key = KeyGenerator.getInstance("AES").apply { init(256, SecureRandom()) }.generateKey()
++    }
++    override fun deleteKey() {
++      key = null
++    }
++    override fun createEncryptCipher(): Cipher {
++      val iv = ByteArray(VaultCryptoConstants.GCM_IV_BYTES).also { SecureRandom().nextBytes(it) }
++      return Cipher.getInstance(VaultCryptoConstants.AES_GCM_TRANSFORMATION).apply {
++        init(Cipher.ENCRYPT_MODE, requireNotNull(key), GCMParameterSpec(VaultCryptoConstants.GCM_TAG_BITS, iv))
++      }
++    }
++    override fun createDecryptCipher(iv: ByteArray): Cipher =
++      Cipher.getInstance(VaultCryptoConstants.AES_GCM_TRANSFORMATION).apply {
++        init(Cipher.DECRYPT_MODE, requireNotNull(key), GCMParameterSpec(VaultCryptoConstants.GCM_TAG_BITS, iv))
++      }
++    override fun wrapDek(authenticatedCipher: Cipher, dekBytes: ByteArray): KeystoreWrappedDek {
++      authenticatedCipher.updateAAD(AndroidKeystoreKekProvider.KEYSTORE_WRAP_AAD)
++      return KeystoreWrappedDek(keyAlias, authenticatedCipher.iv.copyOf(), authenticatedCipher.doFinal(dekBytes))
++    }
++    override fun unwrapDek(authenticatedCipher: Cipher, wrapped: KeystoreWrappedDek): ByteArray {
++      authenticatedCipher.updateAAD(AndroidKeystoreKekProvider.KEYSTORE_WRAP_AAD)
++      return authenticatedCipher.doFinal(wrapped.ciphertextWithTag)
++    }
++  }
++
++  private suspend fun awaitCondition(
++    timeoutMs: Long = 2_000L,
++    predicate: () -> Boolean,
++  ) {
++    val deadline = System.currentTimeMillis() + timeoutMs
++    while (!predicate() && System.currentTimeMillis() < deadline) {
++      delay(15L)
++    }
++    assertTrue("Condition was not satisfied within ${timeoutMs}ms", predicate())
++  }
++
++  @Test
++  fun setupAddDecryptLockAndUnlock_encryptsBlobsWithVaultBlobCipherAndClearsStateOnLock() = runBlocking {
++    val dir = tempFolder.newFolder("vault_ui_flow")
++    val securityDir = File(dir, "vault_security")
++    val blobsDir = File(dir, "vault")
++    val catalogRepo = InMemoryVaultCatalogRepository()
++    val openedSessions = mutableListOf<FakeVaultSession>()
++    var nowElapsed = 50_000L
++
++    val keyManager = VaultKeyManager(
++      keystoreKekProvider = FakeKeystoreKekProvider(),
++      passphraseKeyWrapper = PassphraseKeyWrapper(iterations = 10_000),
++      envelopeStore = FileVaultKeyEnvelopeStore(File(securityDir, "key_envelopes.properties")),
++      lockoutController = PersistedVaultLockoutController(
++        store = FileLockoutStateStore(File(securityDir, "lockout_state.properties")),
++        monotonicClock = { nowElapsed },
++      ),
++    )
++    val controller = VaultSessionController(
++      keyManager = keyManager,
++      sessionOpener = { keyMaterial -> FakeVaultSession(keyMaterial, catalogRepo).also(openedSessions::add) },
++      monotonicClock = { nowElapsed },
++    )
++    val viewModel = VaultUiViewModel(
++      sessionController = controller,
++      catalogExtractor = { it.catalogRepository },
++      blobCipher = VaultBlobCipher(),
++      vaultBlobsDir = blobsDir,
++      ioDispatcher = Dispatchers.IO,
++      clockEpochMs = { 1_700_000_000_000L },
++      idGenerator = { "item-001" },
++    )
++
++    try {
++      assertEquals(VaultState.Uninitialized, viewModel.uiState.value.vaultState)
++
++      val passChars = "cobalt-harbor-92-vault!".toCharArray()
++      val confirmChars = "cobalt-harbor-92-vault!".toCharArray()
++      val setupOk = viewModel.setupPassphrase(passChars, confirmChars)
++      assertTrue(setupOk)
++      assertTrue("Passphrase buffer must be wiped after setup", passChars.all { it == '\u0000' })
++      assertTrue("Confirm buffer must be wiped after setup", confirmChars.all { it == '\u0000' })
++      assertTrue(viewModel.uiState.value.vaultState is VaultState.Unlocked)
++
++      val secretText = "Passport number P-88412-CONFIDENTIAL"
++      val record = viewModel.addEncryptedNote("Passport Backup", secretText)
++      assertNotNull(record)
++      record!!
++      assertEquals("item-001", record.id)
++      assertEquals("item-001.tpvb", record.storageRelativePath)
++
++      val blobFile = File(blobsDir, record.storageRelativePath)
++      assertTrue("Encrypted blob file must exist on disk", blobFile.isFile)
++      val rawDiskBytes = blobFile.readBytes()
++      assertEquals("TPVB", String(rawDiskBytes.copyOfRange(0, 4), Charsets.US_ASCII))
++      assertFalse(
++        "Plaintext must NEVER appear in encrypted blob on disk",
++        rawDiskBytes.toString(Charsets.UTF_8).contains("CONFIDENTIAL"),
++      )
++
++      awaitCondition { viewModel.uiState.value.items.size == 1 }
++      assertEquals("Passport Backup", viewModel.uiState.value.items.single().displayName)
++
++      val preview = viewModel.openItemPreview(record)
++      assertNotNull(preview)
++      assertEquals(secretText, preview!!.contentText)
++      assertEquals(secretText, viewModel.uiState.value.decryptedPreview?.contentText)
++
++      // Lock immediately clears items & decrypted preview from UI state and closes/wipes session.
++      viewModel.lock()
++      assertTrue(viewModel.uiState.value.vaultState is VaultState.Locked)
++      assertTrue("Vault items must be cleared from UI state when locked", viewModel.uiState.value.items.isEmpty())
++      assertNull("Decrypted preview must be cleared when locked", viewModel.uiState.value.decryptedPreview)
++      assertTrue(openedSessions[0].closed)
++      assertTrue(openedSessions[0].openedKeyMaterial.isWiped())
++
++      // Unlock restores observed items.
++      val unlockChars = "cobalt-harbor-92-vault!".toCharArray()
++      val unlockOutcome = viewModel.unlockWithPassphrase(unlockChars)
++      assertTrue("Unlock passphrase buffer must be wiped", unlockChars.all { it == '\u0000' })
++      assertEquals(VaultUnlockOutcome.Success(VaultAuthMethod.PASSPHRASE_KDF), unlockOutcome)
++      awaitCondition { viewModel.uiState.value.items.size == 1 }
++
++      // Tampering a ciphertext byte causes AEAD rejection with zero decrypted output.
++      val tampered = blobFile.readBytes()
++      tampered[tampered.lastIndex] = (tampered[tampered.lastIndex].toInt() xor 0xFF).toByte()
++      blobFile.writeBytes(tampered)
++      val failedPreview = viewModel.openItemPreview(record)
++      assertNull(failedPreview)
++      assertEquals(VaultUiError.TamperDetected, viewModel.uiState.value.error)
++      assertNull(viewModel.uiState.value.decryptedPreview)
++    } finally {
++      viewModel.close()
++    }
++  }
++
++  @Test
++  fun wrongPassphrase_incrementsLockoutAndPersistsAcrossSimulatedRestart() = runBlocking {
++    val dir = tempFolder.newFolder("vault_lockout_restart")
++    val envelopeFile = File(dir, "vault_security/key_envelopes.properties")
++    val lockoutFile = File(dir, "vault_security/lockout_state.properties")
++    val blobsDir = File(dir, "vault")
++    val catalogRepo = InMemoryVaultCatalogRepository()
++    var nowElapsed = 100_000L
++
++    fun buildViewModel(): VaultUiViewModel<FakeVaultSession> {
++      val keyManager = VaultKeyManager(
++        keystoreKekProvider = FakeKeystoreKekProvider(),
++        passphraseKeyWrapper = PassphraseKeyWrapper(iterations = 10_000),
++        envelopeStore = FileVaultKeyEnvelopeStore(envelopeFile),
++        lockoutController = PersistedVaultLockoutController(
++          store = FileLockoutStateStore(lockoutFile),
++          monotonicClock = { nowElapsed },
++        ),
++      )
++      val controller = VaultSessionController(
++        keyManager = keyManager,
++        sessionOpener = { keyMaterial -> FakeVaultSession(keyMaterial, catalogRepo) },
++        monotonicClock = { nowElapsed },
++      )
++      return VaultUiViewModel(
++        sessionController = controller,
++        catalogExtractor = { it.catalogRepository },
++        blobCipher = VaultBlobCipher(),
++        vaultBlobsDir = blobsDir,
++        ioDispatcher = Dispatchers.IO,
++      )
++    }
++
++    val firstVm = buildViewModel()
++    try {
++      assertTrue(
++        firstVm.setupPassphrase(
++          "amber-forest-74-strong!".toCharArray(),
++          "amber-forest-74-strong!".toCharArray(),
++        ),
++      )
++      firstVm.lock()
++
++      // First 4 wrong attempts increment persisted counter without cooldown.
++      for (attempt in 1..4) {
++        val outcome = firstVm.unlockWithPassphrase("wrong-passphrase-attempt-$attempt".toCharArray())
++        assertTrue(outcome is VaultUnlockOutcome.InvalidCredentials)
++        assertEquals(attempt, (outcome as VaultUnlockOutcome.InvalidCredentials).lockoutStatus.failedAttempts)
++        assertFalse(outcome.lockoutStatus.isLockedOut)
++        assertTrue(firstVm.uiState.value.items.isEmpty())
++      }
++
++      // 5th wrong attempt activates 30-second persisted lockout cooldown.
++      val fifthOutcome = firstVm.unlockWithPassphrase("wrong-passphrase-attempt-5".toCharArray())
++      assertTrue(fifthOutcome is VaultUnlockOutcome.LockedOut)
++      val fifthStatus = (fifthOutcome as VaultUnlockOutcome.LockedOut).lockoutStatus
++      assertEquals(5, fifthStatus.failedAttempts)
++      assertEquals(30_000L, fifthStatus.remainingLockoutMs)
++      assertTrue(fifthStatus.isLockedOut)
++      assertTrue("Lockout state file must exist on disk", lockoutFile.isFile)
++    } finally {
++      firstVm.close()
++    }
++
++    // Simulate full app restart 10 seconds later with brand-new instances over the same files.
++    nowElapsed += 10_000L
++    val restartedVm = buildViewModel()
++    try {
++      restartedVm.refreshState()
++      val lockedAfterRestart = restartedVm.uiState.value.vaultState as VaultState.Locked
++      assertEquals(5, lockedAfterRestart.lockoutStatus.failedAttempts)
++      assertTrue("Lockout must persist across app restart", lockedAfterRestart.lockoutStatus.isLockedOut)
++      assertEquals(20_000L, lockedAfterRestart.lockoutStatus.remainingLockoutMs)
++      assertTrue(restartedVm.uiState.value.items.isEmpty())
++
++      // Even the correct passphrase must be rejected while persisted cooldown is active.
++      val blockedOutcome = restartedVm.unlockWithPassphrase("amber-forest-74-strong!".toCharArray())
++      assertTrue(blockedOutcome is VaultUnlockOutcome.LockedOut)
++      assertTrue(restartedVm.uiState.value.vaultState is VaultState.Locked)
++      assertTrue(restartedVm.uiState.value.items.isEmpty())
++
++      // Once monotonic cooldown expires, correct passphrase succeeds and resets persisted counter.
++      nowElapsed += 21_000L
++      restartedVm.refreshState()
++      val postCooldownLocked = restartedVm.uiState.value.vaultState as VaultState.Locked
++      assertFalse(postCooldownLocked.lockoutStatus.isLockedOut)
++
++      val successOutcome = restartedVm.unlockWithPassphrase("amber-forest-74-strong!".toCharArray())
++      assertEquals(VaultUnlockOutcome.Success(VaultAuthMethod.PASSPHRASE_KDF), successOutcome)
++      assertTrue(restartedVm.uiState.value.vaultState is VaultState.Unlocked)
++    } finally {
++      restartedVm.close()
++    }
++  }
++
++  @Test
++  fun setupPassphrase_rejectsDigitsOnlyPinAndMismatchedConfirmationAndWipesBuffers() = runBlocking {
++    val dir = tempFolder.newFolder("vault_weak_pass")
++    val catalogRepo = InMemoryVaultCatalogRepository()
++    val keyManager = VaultKeyManager(
++      keystoreKekProvider = FakeKeystoreKekProvider(),
++      passphraseKeyWrapper = PassphraseKeyWrapper(iterations = 10_000),
++      envelopeStore = FileVaultKeyEnvelopeStore(File(dir, "env.properties")),
++      lockoutController = PersistedVaultLockoutController(
++        store = FileLockoutStateStore(File(dir, "lockout.properties")),
++        monotonicClock = { 1_000L },
++      ),
++    )
++    val controller = VaultSessionController(
++      keyManager = keyManager,
++      sessionOpener = { FakeVaultSession(it, catalogRepo) },
++      monotonicClock = { 1_000L },
++    )
++    val viewModel = VaultUiViewModel(
++      sessionController = controller,
++      catalogExtractor = { it.catalogRepository },
++      blobCipher = VaultBlobCipher(),
++      vaultBlobsDir = File(dir, "vault"),
++      ioDispatcher = Dispatchers.IO,
++    )
++
++    try {
++      val pinA = "123456".toCharArray()
++      val pinB = "123456".toCharArray()
++      assertFalse(viewModel.setupPassphrase(pinA, pinB))
++      assertEquals(
++        VaultUiError.WeakPassphrase(PassphrasePolicy.REASON_DIGITS_ONLY_PIN_FORBIDDEN),
++        viewModel.uiState.value.error,
++      )
++      assertEquals(VaultState.Uninitialized, viewModel.uiState.value.vaultState)
++      assertTrue(pinA.all { it == '\u0000' })
++      assertTrue(pinB.all { it == '\u0000' })
++
++      val p1 = "valid-passphrase-alpha!".toCharArray()
++      val p2 = "valid-passphrase-bravo!".toCharArray()
++      assertFalse(viewModel.setupPassphrase(p1, p2))
++      assertEquals(VaultUiError.PassphraseMismatch, viewModel.uiState.value.error)
++      assertEquals(VaultState.Uninitialized, viewModel.uiState.value.vaultState)
++      assertTrue(p1.all { it == '\u0000' })
++      assertTrue(p2.all { it == '\u0000' })
++    } finally {
++      viewModel.close()
++    }
++  }
++}

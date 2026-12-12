@@ -61,6 +61,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import com.theperfect.core.model.search.AllFilesAccessStatus
 import com.theperfect.core.model.search.EmbeddingModelReadiness
 import com.theperfect.core.model.search.IndexPauseReason
 import com.theperfect.core.model.search.IndexRunStatus
@@ -89,6 +90,8 @@ fun SearchScreen(
   onAddExcludedFolder: (String) -> Unit,
   onRemoveExcludedFolder: (String) -> Unit,
   onDeleteEntireIndex: () -> Unit,
+  onRequestAllFilesAccess: () -> Unit = {},
+  onRefreshAllFilesAccess: () -> Unit = {},
   modifier: Modifier = Modifier,
 ) {
   var showDeleteConfirmation by remember { mutableStateOf(false) }
@@ -127,6 +130,18 @@ fun SearchScreen(
     modifier = modifier.fillMaxSize(),
     contentWindowInsets = WindowInsets.safeDrawing,
   ) { innerPadding ->
+    if (state.requiresAllFilesAccessPermission) {
+      AllFilesAccessGateScreen(
+        status = state.allFilesAccessStatus,
+        onOpenAllFilesAccessSettings = onRequestAllFilesAccess,
+        onRecheckPermission = onRefreshAllFilesAccess,
+        modifier = Modifier
+          .fillMaxSize()
+          .padding(innerPadding),
+      )
+      return@Scaffold
+    }
+
     LazyColumn(
       modifier = Modifier
         .fillMaxSize()
@@ -218,6 +233,99 @@ fun SearchScreen(
             title = stringResource(R.string.search_screen_title),
             subtitle = stringResource(R.string.search_initial_prompt),
           )
+        }
+      }
+    }
+  }
+}
+
+@Composable
+private fun AllFilesAccessGateScreen(
+  status: AllFilesAccessStatus,
+  onOpenAllFilesAccessSettings: () -> Unit,
+  onRecheckPermission: () -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  val isSupported = status == AllFilesAccessStatus.REQUIRED
+  Column(
+    modifier = modifier
+      .padding(horizontal = 20.dp, vertical = 24.dp)
+      .widthIn(max = 600.dp)
+      .testTag("all_files_access_gate_screen"),
+    verticalArrangement = Arrangement.spacedBy(16.dp),
+  ) {
+    ElevatedCard(
+      modifier = Modifier.fillMaxWidth(),
+    ) {
+      Column(
+        modifier = Modifier.padding(20.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+      ) {
+        Row(
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+          Icon(
+            imageVector = if (isSupported) Icons.Default.Lock else Icons.Default.Warning,
+            contentDescription = stringResource(R.string.all_files_access_icon_cd),
+            tint = if (isSupported) {
+              MaterialTheme.colorScheme.primary
+            } else {
+              MaterialTheme.colorScheme.error
+            },
+            modifier = Modifier.size(24.dp),
+          )
+          Text(
+            text = stringResource(
+              if (isSupported) {
+                R.string.all_files_access_title
+              } else {
+                R.string.all_files_access_not_supported_title
+              },
+            ),
+            style = MaterialTheme.typography.titleLarge,
+            color = MaterialTheme.colorScheme.onSurface,
+          )
+        }
+
+        Text(
+          text = stringResource(
+            if (isSupported) {
+              R.string.all_files_access_reason
+            } else {
+              R.string.all_files_access_not_supported_body
+            },
+          ),
+          style = MaterialTheme.typography.bodyMedium,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+
+        if (isSupported) {
+          Text(
+            text = stringResource(R.string.all_files_access_personal_use_note),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+
+          Button(
+            onClick = onOpenAllFilesAccessSettings,
+            modifier = Modifier
+              .fillMaxWidth()
+              .minimumInteractiveComponentSize()
+              .testTag("open_all_files_access_settings_button"),
+          ) {
+            Text(text = stringResource(R.string.all_files_access_grant_button))
+          }
+
+          OutlinedButton(
+            onClick = onRecheckPermission,
+            modifier = Modifier
+              .fillMaxWidth()
+              .minimumInteractiveComponentSize()
+              .testTag("recheck_all_files_access_button"),
+          ) {
+            Text(text = stringResource(R.string.all_files_access_recheck_button))
+          }
         }
       }
     }

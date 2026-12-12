@@ -1,0 +1,725 @@
+package com.theperfect.feature.vault
+
+import com.theperfect.core.model.VaultCatalogRepository
+import com.theperfect.core.model.VaultFolder
+import com.theperfect.core.model.VaultItemRecord
+import com.theperfect.core.model.security.VaultLockedException
+import com.theperfect.core.model.security.VaultState
+import com.theperfect.core.model.security.VaultTamperException
+import com.theperfect.core.model.security.VaultUnlockOutcome
+import com.theperfect.core.model.security.WeakPassphraseException
+import com.theperfect.core.security.VaultBlobCipher
+import java.io.Closeable
+import java.io.File
+import java.nio.file.AtomicMoveNotSupportedException
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
+import java.security.MessageDigest
+import java.util.Arrays
+import java.util.UUID
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+/**
+ * In-memory decrypted preview for a single vault item while the vault is unlocked.
+ * Cleared immediately when the preview closes, the user leaves Vault, or the vault locks.
+ */
+data class VaultDecryptedItemPreview(
+  val itemId: String,
+  val displayName: String,
+  val contentText: String,
+)
+
+/**
+ * Typed UI errors for Vault setup, unlock, lockout, and encrypted item operations.
+ * Never embeds passphrases, keys, raw paths, or decrypted content.
+ */
+sealed interface VaultUiError {
+  data object PassphraseMismatch : VaultUiError
+
+  data class WeakPassphrase(
+    val reasonCode: String,
+  ) : VaultUiError
+
+  data class InvalidPassphrase(
+    val failedAttempts: Int,
+  ) : VaultUiError
+
+  data class LockedOut(
+    val failedAttempts: Int,
+    val remainingLockoutMs: Long,
+  ) : VaultUiError
+
+  data object KeystoreInvalidated : VaultUiError
+
+  data class HardwareBiometricLockout(
+    val permanent: Boolean,
+  ) : VaultUiError
+
+  data object EmptyItemTitle : VaultUiError
+
+  data object EmptyItemContent : VaultUiError
+
+  data object VaultLocked : VaultUiError
+
+  data object TamperDetected : VaultUiError
+
+  data object BlobNotFound : VaultUiError
+
+  data object OperationFailed : VaultUiError
+}
+
+/**
+ * Immutable UI state for the Vault screen.
+ * [items] and [decryptedPreview] are always empty/null whenever [vaultState] is not [VaultState.Unlocked].
+ */
+data class VaultUiState(
+  val vaultState: VaultState,
+  val items: List<VaultItemRecord> = emptyList(),
+  val decryptedPreview: VaultDecryptedItemPreview? = null,
+  val isBusy: Boolean = false,
+  val error: VaultUiError? = null,
+)
+
+/**
+ * Pure-Kotlin Vault UI controller bridging [VaultSessionController], [VaultCatalogRepository],
+ * and [VaultBlobCipher].
+ *
+ * Security invariants:
+ * - Never logs passphrases, keys, filenames, paths, or plaintext.
+ * - Wipes every passphrase [CharArray] and intermediate plaintext [ByteArray] in `finally` blocks.
+ * - Runs PBKDF2, AEAD encryption/decryption, and file I/O on [ioDispatcher].
+ * - Immediately clears [VaultUiState.items] and [VaultUiState.decryptedPreview] on lock or timeout.
+ */
+class VaultUiViewModel<S : Closeable>(
+  private val sessionController: VaultSessionController<S>,
+  private val catalogExtractor: (S) -> VaultCatalogRepository,
+  private val blobCipher: VaultBlobCipher,
+  private val vaultBlobsDir: File,
+  private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+  private val clockEpochMs: () -> Long = System::currentTimeMillis,
+  private val idGenerator: () -> String = { UUID.randomUUID().toString() },
+) : Closeable {
+
+  private val scope = CoroutineScope(SupervisorJob() + ioDispatcher)
+  private var itemsObserverJob: Job? = null
+
+  private val _uiState = MutableStateFlow(
+    VaultUiState(vaultState = sessionController.state.value),
+  )
+  val uiState: StateFlow<VaultUiState> = _uiState.asStateFlow()
+
+  init {
+    scope.launch {
+      sessionController.state.collect { latestVaultState ->
+        if (latestVaultState !is VaultState.Unlocked) {
+          stopObservingItems()
+          _uiState.update { current ->
+            current.copy(
+              vaultState = latestVaultState,
+              items = emptyList(),
+              decryptedPreview = null,
+            )
+          }
+        } else {
+          _uiState.update { current ->
+            current.copy(vaultState = latestVaultState)
+          }
+        }
+      }
+    }
+  }
+
+  /**
+   * Refreshes vault lock/lockout/idle-timeout state off the caller thread.
+   */
+  suspend fun refreshState() {
+    val latest = withContext(ioDispatcher) {
+      sessionController.refreshState()
+    }
+    if (latest !is VaultState.Unlocked) {
+      stopObservingItems()
+      _uiState.update { current ->
+        current.copy(
+          vaultState = latest,
+          items = emptyList(),
+          decryptedPreview = null,
+        )
+      }
+    } else {
+      _uiState.update { current ->
+        current.copy(vaultState = latest)
+      }
+      ensureItemsObservedIfUnlocked()
+    }
+  }
+
+  /**
+   * Initializes a brand-new vault with a strong passphrase (OD-05).
+   * Both [passphrase] and [confirmPassphrase] are wiped in `finally`.
+   */
+  suspend fun setupPassphrase(
+    passphrase: CharArray,
+    confirmPassphrase: CharArray,
+  ): Boolean {
+    try {
+      if (!passphrase.contentEquals(confirmPassphrase)) {
+        _uiState.update { it.copy(error = VaultUiError.PassphraseMismatch, isBusy = false) }
+        return false
+      }
+      _uiState.update { it.copy(isBusy = true, error = null) }
+      val passphraseCopy = passphrase.copyOf()
+      val unlockedState = try {
+        withContext(ioDispatcher) {
+          sessionController.initializeWithPassphraseOnly(passphraseCopy)
+        }
+      } catch (weak: WeakPassphraseException) {
+        _uiState.update {
+          it.copy(
+            vaultState = sessionController.state.value,
+            isBusy = false,
+            error = VaultUiError.WeakPassphrase(weak.reasonCode),
+          )
+        }
+        return false
+      } catch (_: Throwable) {
+        _uiState.update {
+          it.copy(
+            vaultState = sessionController.state.value,
+            isBusy = false,
+            error = VaultUiError.OperationFailed,
+          )
+        }
+        return false
+      } finally {
+        Arrays.fill(passphraseCopy, '\u0000')
+      }
+
+      onSessionUnlocked(unlockedState)
+      return true
+    } finally {
+      Arrays.fill(passphrase, '\u0000')
+      Arrays.fill(confirmPassphrase, '\u0000')
+    }
+  }
+
+  /**
+   * Attempts passphrase unlock against [VaultSessionController], respecting persisted lockout.
+   * [passphrase] is always wiped in `finally`.
+   */
+  suspend fun unlockWithPassphrase(passphrase: CharArray): VaultUnlockOutcome {
+    _uiState.update { it.copy(isBusy = true, error = null) }
+    val passphraseCopy = passphrase.copyOf()
+    try {
+      val outcome = try {
+        withContext(ioDispatcher) {
+          sessionController.unlockWithPassphrase(passphraseCopy)
+        }
+      } catch (_: Throwable) {
+        _uiState.update {
+          it.copy(
+            vaultState = sessionController.state.value,
+            items = emptyList(),
+            decryptedPreview = null,
+            isBusy = false,
+            error = VaultUiError.OperationFailed,
+          )
+        }
+        return VaultUnlockOutcome.VaultNotInitialized
+      }
+
+      when (outcome) {
+        is VaultUnlockOutcome.Success -> {
+          onSessionUnlocked(sessionController.state.value)
+        }
+        is VaultUnlockOutcome.InvalidCredentials -> {
+          stopObservingItems()
+          _uiState.update {
+            it.copy(
+              vaultState = sessionController.state.value,
+              items = emptyList(),
+              decryptedPreview = null,
+              isBusy = false,
+              error = VaultUiError.InvalidPassphrase(outcome.lockoutStatus.failedAttempts),
+            )
+          }
+        }
+        is VaultUnlockOutcome.LockedOut -> {
+          stopObservingItems()
+          _uiState.update {
+            it.copy(
+              vaultState = sessionController.state.value,
+              items = emptyList(),
+              decryptedPreview = null,
+              isBusy = false,
+              error = VaultUiError.LockedOut(
+                failedAttempts = outcome.lockoutStatus.failedAttempts,
+                remainingLockoutMs = outcome.lockoutStatus.remainingLockoutMs,
+              ),
+            )
+          }
+        }
+        is VaultUnlockOutcome.KeyPermanentlyInvalidated -> {
+          stopObservingItems()
+          _uiState.update {
+            it.copy(
+              vaultState = sessionController.state.value,
+              items = emptyList(),
+              decryptedPreview = null,
+              isBusy = false,
+              error = VaultUiError.KeystoreInvalidated,
+            )
+          }
+        }
+        is VaultUnlockOutcome.HardwareLockout -> {
+          stopObservingItems()
+          _uiState.update {
+            it.copy(
+              vaultState = sessionController.state.value,
+              items = emptyList(),
+              decryptedPreview = null,
+              isBusy = false,
+              error = VaultUiError.HardwareBiometricLockout(outcome.permanent),
+            )
+          }
+        }
+        VaultUnlockOutcome.VaultNotInitialized -> {
+          stopObservingItems()
+          _uiState.update {
+            it.copy(
+              vaultState = sessionController.state.value,
+              items = emptyList(),
+              decryptedPreview = null,
+              isBusy = false,
+              error = null,
+            )
+          }
+        }
+      }
+      return outcome
+    } finally {
+      Arrays.fill(passphraseCopy, '\u0000')
+      Arrays.fill(passphrase, '\u0000')
+    }
+  }
+
+  /**
+   * Encrypts a UTF-8 text note with [VaultBlobCipher], writes the ciphertext atomically to
+   * [vaultBlobsDir], and records its metadata in Room via [VaultCatalogRepository].
+   */
+  suspend fun addEncryptedNote(
+    displayName: String,
+    plaintextContent: String,
+  ): VaultItemRecord? {
+    val cleanTitle = displayName.trim()
+    if (cleanTitle.isEmpty()) {
+      _uiState.update { it.copy(error = VaultUiError.EmptyItemTitle) }
+      return null
+    }
+    if (plaintextContent.isBlank()) {
+      _uiState.update { it.copy(error = VaultUiError.EmptyItemContent) }
+      return null
+    }
+
+    _uiState.update { it.copy(isBusy = true, error = null) }
+    val plaintextBytes = plaintextContent.toByteArray(Charsets.UTF_8)
+    try {
+      val createdRecord = withContext(ioDispatcher) {
+        val repo = sessionController.withUnlockedSession { catalogExtractor(it) }
+        val now = clockEpochMs()
+        ensureDefaultFolder(repo, now)
+
+        val itemId = idGenerator()
+        val relativePath = "$itemId$BLOB_EXTENSION"
+        val targetFile = resolveBlobFileOrNull(relativePath)
+          ?: throw IllegalStateException("Invalid vault blob relative path.")
+
+        val contentSha256 = sha256Hex(plaintextBytes)
+        val encryptedBytes = sessionController.withUnlockedFileBlobKey { blobKey ->
+          blobCipher.encryptBytes(
+            blobKey = blobKey,
+            blobId = itemId,
+            plaintext = plaintextBytes,
+          )
+        }
+
+        writeBytesAtomically(targetFile, encryptedBytes)
+
+        val record = VaultItemRecord(
+          id = itemId,
+          folderId = DEFAULT_FOLDER_ID,
+          displayName = cleanTitle,
+          mimeType = MIME_TYPE_PLAIN_TEXT,
+          sizeBytes = plaintextBytes.size.toLong(),
+          contentSha256 = contentSha256,
+          storageRelativePath = relativePath,
+          createdAtEpochMs = now,
+          updatedAtEpochMs = now,
+        )
+
+        try {
+          repo.upsertItem(record)
+        } catch (dbError: Throwable) {
+          targetFile.delete()
+          throw dbError
+        }
+        record
+      }
+
+      _uiState.update { current ->
+        current.copy(
+          vaultState = sessionController.state.value,
+          isBusy = false,
+          error = null,
+        )
+      }
+      return createdRecord
+    } catch (_: VaultLockedException) {
+      handleSessionLockedError()
+      return null
+    } catch (_: Throwable) {
+      _uiState.update {
+        it.copy(
+          vaultState = sessionController.state.value,
+          isBusy = false,
+          error = VaultUiError.OperationFailed,
+        )
+      }
+      return null
+    } finally {
+      Arrays.fill(plaintextBytes, 0.toByte())
+    }
+  }
+
+  /**
+   * Authenticates and decrypts the encrypted blob for [item] into an in-memory preview.
+   */
+  suspend fun openItemPreview(item: VaultItemRecord): VaultDecryptedItemPreview? {
+    _uiState.update { it.copy(isBusy = true, error = null) }
+    try {
+      val preview = withContext(ioDispatcher) {
+        val blobFile = resolveBlobFileOrNull(item.storageRelativePath)
+        if (blobFile == null || !blobFile.isFile) {
+          return@withContext null
+        }
+        val encryptedBytes = blobFile.readBytes()
+        val decryptedBytes = sessionController.withUnlockedFileBlobKey { blobKey ->
+          blobCipher.decryptBytes(
+            blobKey = blobKey,
+            blobId = item.id,
+            encryptedPayload = encryptedBytes,
+          )
+        }
+        try {
+          VaultDecryptedItemPreview(
+            itemId = item.id,
+            displayName = item.displayName,
+            contentText = decryptedBytes.toString(Charsets.UTF_8),
+          )
+        } finally {
+          Arrays.fill(decryptedBytes, 0.toByte())
+        }
+      }
+
+      if (preview == null) {
+        _uiState.update {
+          it.copy(
+            isBusy = false,
+            decryptedPreview = null,
+            error = VaultUiError.BlobNotFound,
+          )
+        }
+        return null
+      }
+
+      _uiState.update {
+        it.copy(
+          vaultState = sessionController.state.value,
+          decryptedPreview = preview,
+          isBusy = false,
+          error = null,
+        )
+      }
+      return preview
+    } catch (_: VaultLockedException) {
+      handleSessionLockedError()
+      return null
+    } catch (_: VaultTamperException) {
+      _uiState.update {
+        it.copy(
+          decryptedPreview = null,
+          isBusy = false,
+          error = VaultUiError.TamperDetected,
+        )
+      }
+      return null
+    } catch (_: Throwable) {
+      _uiState.update {
+        it.copy(
+          decryptedPreview = null,
+          isBusy = false,
+          error = VaultUiError.OperationFailed,
+        )
+      }
+      return null
+    }
+  }
+
+  fun closeItemPreview() {
+    _uiState.update { it.copy(decryptedPreview = null) }
+  }
+
+  fun clearError() {
+    _uiState.update { it.copy(error = null) }
+  }
+
+  /**
+   * Deletes [item] from the encrypted Room catalog and removes its encrypted blob file.
+   */
+  suspend fun deleteItem(item: VaultItemRecord): Boolean {
+    _uiState.update { it.copy(isBusy = true, error = null) }
+    try {
+      withContext(ioDispatcher) {
+        val repo = sessionController.withUnlockedSession { catalogExtractor(it) }
+        repo.deleteItem(item.id)
+        val blobFile = resolveBlobFileOrNull(item.storageRelativePath)
+        if (blobFile != null && blobFile.exists()) {
+          blobFile.delete()
+        }
+      }
+      _uiState.update { current ->
+        current.copy(
+          vaultState = sessionController.state.value,
+          decryptedPreview = if (current.decryptedPreview?.itemId == item.id) null else current.decryptedPreview,
+          isBusy = false,
+          error = null,
+        )
+      }
+      return true
+    } catch (_: VaultLockedException) {
+      handleSessionLockedError()
+      return false
+    } catch (_: Throwable) {
+      _uiState.update {
+        it.copy(
+          vaultState = sessionController.state.value,
+          isBusy = false,
+          error = VaultUiError.OperationFailed,
+        )
+      }
+      return false
+    }
+  }
+
+  /**
+   * Explicitly locks the vault: immediately clears items & decrypted preview from UI state,
+   * cancels DB flow observation, closes the encrypted DB session, and wipes active key material.
+   */
+  suspend fun lock() {
+    stopObservingItems()
+    _uiState.update { current ->
+      current.copy(
+        items = emptyList(),
+        decryptedPreview = null,
+        isBusy = false,
+        error = null,
+      )
+    }
+    val lockedState = withContext(ioDispatcher) {
+      sessionController.lock()
+    }
+    _uiState.update { current ->
+      current.copy(
+        vaultState = lockedState,
+        items = emptyList(),
+        decryptedPreview = null,
+        isBusy = false,
+      )
+    }
+  }
+
+  override fun close() {
+    stopObservingItems()
+    _uiState.update {
+      it.copy(
+        items = emptyList(),
+        decryptedPreview = null,
+        isBusy = false,
+        error = null,
+      )
+    }
+    scope.cancel()
+    sessionController.lock()
+  }
+
+  private suspend fun onSessionUnlocked(unlockedState: VaultState) {
+    try {
+      val repo = withContext(ioDispatcher) {
+        val catalog = sessionController.withUnlockedSession { catalogExtractor(it) }
+        ensureDefaultFolder(catalog, clockEpochMs())
+        catalog
+      }
+      _uiState.update {
+        it.copy(
+          vaultState = unlockedState,
+          isBusy = false,
+          error = null,
+        )
+      }
+      startObservingItems(repo)
+    } catch (_: VaultLockedException) {
+      handleSessionLockedError()
+    } catch (_: Throwable) {
+      _uiState.update {
+        it.copy(
+          vaultState = sessionController.state.value,
+          isBusy = false,
+          error = VaultUiError.OperationFailed,
+        )
+      }
+    }
+  }
+
+  private suspend fun ensureItemsObservedIfUnlocked() {
+    if (itemsObserverJob?.isActive == true) return
+    val repo = try {
+      withContext(ioDispatcher) {
+        sessionController.withUnlockedSession { catalogExtractor(it) }
+      }
+    } catch (_: VaultLockedException) {
+      handleSessionLockedError()
+      return
+    }
+    startObservingItems(repo)
+  }
+
+  private fun startObservingItems(repo: VaultCatalogRepository) {
+    stopObservingItems()
+    itemsObserverJob = scope.launch(ioDispatcher) {
+      try {
+        repo.observeItemsInFolder(DEFAULT_FOLDER_ID, includeTrashed = false).collect { records ->
+          if (sessionController.state.value is VaultState.Unlocked) {
+            _uiState.update { current ->
+              if (current.vaultState is VaultState.Unlocked) {
+                current.copy(items = records)
+              } else {
+                current.copy(items = emptyList(), decryptedPreview = null)
+              }
+            }
+          }
+        }
+      } catch (cancelled: CancellationException) {
+        throw cancelled
+      } catch (_: Throwable) {
+        if (sessionController.state.value !is VaultState.Unlocked) {
+          _uiState.update { it.copy(items = emptyList(), decryptedPreview = null) }
+        }
+      }
+    }
+  }
+
+  private fun stopObservingItems() {
+    itemsObserverJob?.cancel()
+    itemsObserverJob = null
+  }
+
+  private fun handleSessionLockedError() {
+    stopObservingItems()
+    _uiState.update {
+      it.copy(
+        vaultState = sessionController.state.value,
+        items = emptyList(),
+        decryptedPreview = null,
+        isBusy = false,
+        error = VaultUiError.VaultLocked,
+      )
+    }
+  }
+
+  private suspend fun ensureDefaultFolder(
+    repo: VaultCatalogRepository,
+    nowEpochMs: Long,
+  ) {
+    repo.upsertFolder(
+      VaultFolder(
+        id = DEFAULT_FOLDER_ID,
+        name = DEFAULT_FOLDER_NAME,
+        parentId = null,
+        createdAtEpochMs = nowEpochMs,
+        updatedAtEpochMs = nowEpochMs,
+      ),
+    )
+  }
+
+  private fun resolveBlobFileOrNull(storageRelativePath: String): File? {
+    if (storageRelativePath.isBlank() || storageRelativePath.contains("..") || File(storageRelativePath).isAbsolute) {
+      return null
+    }
+    if (!vaultBlobsDir.exists()) {
+      vaultBlobsDir.mkdirs()
+    }
+    val canonicalRoot = vaultBlobsDir.canonicalFile
+    val candidate = File(canonicalRoot, storageRelativePath).canonicalFile
+    val rootPrefix = canonicalRoot.path + File.separator
+    return if (candidate.path.startsWith(rootPrefix)) candidate else null
+  }
+
+  private fun writeBytesAtomically(
+    targetFile: File,
+    bytes: ByteArray,
+  ) {
+    val parent = targetFile.parentFile ?: error("Vault blob file must have a parent directory.")
+    parent.mkdirs()
+    val tmpFile = File(parent, ".${targetFile.name}.tmp")
+    try {
+      tmpFile.writeBytes(bytes)
+      try {
+        Files.move(
+          tmpFile.toPath(),
+          targetFile.toPath(),
+          StandardCopyOption.REPLACE_EXISTING,
+          StandardCopyOption.ATOMIC_MOVE,
+        )
+      } catch (_: AtomicMoveNotSupportedException) {
+        Files.move(
+          tmpFile.toPath(),
+          targetFile.toPath(),
+          StandardCopyOption.REPLACE_EXISTING,
+        )
+      }
+    } catch (e: Exception) {
+      tmpFile.delete()
+      throw e
+    }
+  }
+
+  private fun sha256Hex(bytes: ByteArray): String {
+    val digest = MessageDigest.getInstance("SHA-256").digest(bytes)
+    val hex = StringBuilder(digest.size * 2)
+    for (b in digest) {
+      val v = b.toInt() and 0xFF
+      hex.append(HEX_CHARS[v ushr 4])
+      hex.append(HEX_CHARS[v and 0x0F])
+    }
+    return hex.toString()
+  }
+
+  companion object {
+    const val DEFAULT_FOLDER_ID: String = "vault-root"
+    const val DEFAULT_FOLDER_NAME: String = "Vault"
+    const val BLOB_EXTENSION: String = ".tpvb"
+    const val MIME_TYPE_PLAIN_TEXT: String = "text/plain"
+    private val HEX_CHARS: CharArray = "0123456789abcdef".toCharArray()
+  }
+}

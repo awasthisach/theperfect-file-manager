@@ -1,5 +1,6 @@
 package com.theperfect.feature.search
 
+import com.theperfect.core.model.search.AllFilesAccessStatus
 import com.theperfect.core.model.search.EmbeddingModelReadiness
 import com.theperfect.core.model.search.IndexPauseReason
 import com.theperfect.core.model.search.IndexRunStatus
@@ -29,6 +30,7 @@ data class SearchUiState(
   val hasSearched: Boolean = false,
   val errorMessage: String? = null,
   val isIndexStoreWired: Boolean = false,
+  val allFilesAccessStatus: AllFilesAccessStatus = AllFilesAccessStatus.GRANTED,
 ) {
   /**
    * Semantic / vector search toggle is strictly disabled whenever no license-approved on-device
@@ -45,10 +47,17 @@ data class SearchUiState(
     get() = modelReadiness.takeUnless { it == EmbeddingModelReadiness.READY }
 
   /**
-   * Start / Resume indexing is enabled only when a real or test index store is wired.
+   * True whenever all-files storage access is not granted (API 30+ REQUIRED or API 26-29 NOT_SUPPORTED).
+   */
+  val requiresAllFilesAccessPermission: Boolean
+    get() = allFilesAccessStatus != AllFilesAccessStatus.GRANTED
+
+  /**
+   * Start / Resume indexing is enabled only when a real or test index store is wired AND
+   * all-files access has been granted.
    */
   val isStartOrResumeEnabled: Boolean
-    get() = isIndexStoreWired
+    get() = isIndexStoreWired && allFilesAccessStatus == AllFilesAccessStatus.GRANTED
 
   /**
    * Pause indexing is enabled only when an index store is wired and indexing is actively running.

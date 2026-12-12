@@ -3,45 +3,48 @@ package com.theperfectfilemanager
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.provider.Settings
 import android.view.WindowManager
 import androidx.annotation.StringRes
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
-import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.navigation.NavDestination.Companion.hierarchy
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import com.theperfect.core.model.search.AllFilesAccessGate
+import com.theperfect.core.model.search.AllFilesAccessStatus
 import com.theperfect.core.model.search.EmbeddingIndexStore
 import com.theperfect.core.model.search.EmbeddingModality
 import com.theperfect.core.model.search.EmbeddingVectorRecord
@@ -59,6 +62,7 @@ import com.theperfect.core.search.LocalFileSearchCoordinator
 import com.theperfect.core.search.ResumableIndexController
 import com.theperfect.feature.search.SearchScreen
 import com.theperfect.feature.search.SearchUiViewModel
+import com.theperfect.feature.vault.VaultUiViewModel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.launch
@@ -89,6 +93,7 @@ enum class AppDestination(
 @Composable
 fun ThePerfectAppShell(
   searchViewModel: SearchUiViewModel,
+  vaultViewModel: VaultUiViewModel<*>,
   modifier: Modifier = Modifier,
 ) {
   val navController = rememberNavController()
@@ -140,7 +145,22 @@ fun ThePerfectAppShell(
         modifier = Modifier.fillMaxSize(),
       ) {
         composable(route = AppShellRoutes.SEARCH) {
+          val context = LocalContext.current
+          val lifecycleOwner = LocalLifecycleOwner.current
           val searchState by searchViewModel.uiState.collectAsState()
+
+          DisposableEffect(lifecycleOwner, searchViewModel) {
+            val observer = LifecycleEventObserver { _, event ->
+              if (event == Lifecycle.Event.ON_RESUME) {
+                searchViewModel.refreshAllFilesAccessStatus()
+              }
+            }
+            lifecycleOwner.lifecycle.addObserver(observer)
+            onDispose {
+              lifecycleOwner.lifecycle.removeObserver(observer)
+            }
+          }
+
           SearchScreen(
             state = searchState,
             onQueryChanged = searchViewModel::onQueryChanged,
@@ -151,11 +171,13 @@ fun ThePerfectAppShell(
             onAddExcludedFolder = { path -> scope.launch { searchViewModel.addExcludedFolder(path) } },
             onRemoveExcludedFolder = { path -> scope.launch { searchViewModel.removeExcludedFolder(path) } },
             onDeleteEntireIndex = { scope.launch { searchViewModel.deleteEntireIndex() } },
+            onRequestAllFilesAccess = { launchManageAllFilesAccessSettings(context) },
+            onRefreshAllFilesAccess = { searchViewModel.refreshAllFilesAccessStatus() },
           )
         }
 
         composable(route = AppShellRoutes.VAULT) {
-          VaultPlaceholderDestination()
+          VaultDestination(vaultViewModel = vaultViewModel)
         }
       }
     }
@@ -163,48 +185,54 @@ fun ThePerfectAppShell(
 }
 
 @Composable
-private fun VaultPlaceholderDestination() {
+private fun VaultDestination(
+  vaultViewModel: VaultUiViewModel<*>,
+) {
   val context = LocalContext.current
+  val scope = rememberCoroutineScope()
+  val vaultState by vaultViewModel.uiState.collectAsState()
+
   DisposableEffect(context) {
-    // Precaution for when the vault shows content: enable FLAG_SECURE only while
-    // the Vault destination is active, and clear it when navigating away.
+    // Enable FLAG_SECURE only while the Vault destination is active, and clear it
+    // plus any open decrypted preview when navigating away.
     val window = context.findActivity()?.window
     window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
     onDispose {
+      vaultViewModel.closeItemPreview()
       window?.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
     }
   }
 
-  Column(
-    modifier = Modifier
-      .fillMaxSize()
-      .padding(horizontal = 24.dp, vertical = 32.dp)
-      .testTag("vault_placeholder_screen"),
-    verticalArrangement = Arrangement.Center,
-    horizontalAlignment = Alignment.CenterHorizontally,
-  ) {
-    Icon(
-      imageVector = Icons.Default.Lock,
-      contentDescription = null,
-      tint = MaterialTheme.colorScheme.primary,
-      modifier = Modifier.size(48.dp),
-    )
-    Text(
-      text = stringResource(R.string.vault_screen_title),
-      style = MaterialTheme.typography.headlineSmall,
-      color = MaterialTheme.colorScheme.onSurface,
-      modifier = Modifier.padding(top = 16.dp),
-    )
-    Text(
-      text = stringResource(R.string.vault_placeholder_message),
-      style = MaterialTheme.typography.bodyLarge,
-      color = MaterialTheme.colorScheme.onSurfaceVariant,
-      textAlign = TextAlign.Center,
-      modifier = Modifier
-        .padding(top = 8.dp)
-        .testTag("vault_placeholder_message"),
-    )
+  LaunchedEffect(vaultViewModel) {
+    vaultViewModel.refreshState()
   }
+
+  VaultScreen(
+    state = vaultState,
+    onSetupPassphrase = { passphrase, confirm ->
+      scope.launch { vaultViewModel.setupPassphrase(passphrase, confirm) }
+    },
+    onUnlockWithPassphrase = { passphrase ->
+      scope.launch { vaultViewModel.unlockWithPassphrase(passphrase) }
+    },
+    onRefreshLockoutStatus = {
+      scope.launch { vaultViewModel.refreshState() }
+    },
+    onLockVault = {
+      scope.launch { vaultViewModel.lock() }
+    },
+    onAddEncryptedNote = { title, content ->
+      scope.launch { vaultViewModel.addEncryptedNote(title, content) }
+    },
+    onOpenItem = { item ->
+      scope.launch { vaultViewModel.openItemPreview(item) }
+    },
+    onDeleteItem = { item ->
+      scope.launch { vaultViewModel.deleteItem(item) }
+    },
+    onClosePreview = vaultViewModel::closeItemPreview,
+    onClearError = vaultViewModel::clearError,
+  )
 }
 
 private tailrec fun Context.findActivity(): Activity? = when (this) {
@@ -213,12 +241,37 @@ private tailrec fun Context.findActivity(): Activity? = when (this) {
   else -> null
 }
 
+private fun launchManageAllFilesAccessSettings(context: Context) {
+  if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
+  val packageIntent = Intent(
+    Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+    Uri.fromParts("package", context.packageName, null),
+  ).apply {
+    if (context !is Activity) {
+      addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    }
+  }
+  val launchedPackageIntent = runCatching {
+    context.startActivity(packageIntent)
+  }.isSuccess
+  if (!launchedPackageIntent) {
+    val fallbackIntent = Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION).apply {
+      if (context !is Activity) {
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+      }
+    }
+    runCatching { context.startActivity(fallbackIntent) }
+  }
+}
+
 /**
- * Builds [SearchUiViewModel] for Phase A Step 1 (shell and navigation only) without wiring
- * any real index database or filesystem scanner. Readiness logic in [SearchUiViewModel] and
- * [LocalFileSearchCoordinator] remains unchanged.
+ * Fallback [SearchUiViewModel] builder used when the four real encrypted Room index stores are
+ * not yet available (for example, before Vault unlock supplies an open session in B2). Keeps
+ * `isIndexStoreWired = false` so indexing controls remain honestly disabled.
  */
-internal fun createUnwiredSearchViewModel(): SearchUiViewModel {
+internal fun createUnwiredSearchViewModel(
+  allFilesAccessGate: AllFilesAccessGate = AllFilesAccessGate { AllFilesAccessStatus.GRANTED },
+): SearchUiViewModel {
   val fileInventoryStore = UnwiredFileInventoryStore()
   val ocrTextStore = UnwiredOcrTextStore()
   val embeddingIndexStore = UnwiredEmbeddingIndexStore()
@@ -250,6 +303,7 @@ internal fun createUnwiredSearchViewModel(): SearchUiViewModel {
     indexControlStore = indexControlStore,
     basePolicyProvider = { IndexScanPolicy(vaultRootPaths = emptySet()) },
     isIndexStoreWired = false,
+    allFilesAccessGate = allFilesAccessGate,
   )
 }
 

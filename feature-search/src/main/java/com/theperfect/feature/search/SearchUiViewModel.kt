@@ -1,5 +1,7 @@
 package com.theperfect.feature.search
 
+import com.theperfect.core.model.search.AllFilesAccessGate
+import com.theperfect.core.model.search.AllFilesAccessStatus
 import com.theperfect.core.model.search.EmbeddingModelReadiness
 import com.theperfect.core.model.search.IndexControlStore
 import com.theperfect.core.model.search.IndexPauseReason
@@ -26,14 +28,22 @@ class SearchUiViewModel(
   private val basePolicyProvider: () -> IndexScanPolicy,
   private val clockEpochMs: () -> Long = System::currentTimeMillis,
   private val isIndexStoreWired: Boolean = false,
+  private val allFilesAccessGate: AllFilesAccessGate = AllFilesAccessGate { AllFilesAccessStatus.GRANTED },
 ) {
   private val _uiState = MutableStateFlow(
     SearchUiState(
       modelReadiness = searchCoordinator.activeModelReadiness(),
       isIndexStoreWired = isIndexStoreWired,
+      allFilesAccessStatus = allFilesAccessGate.currentStatus(),
     )
   )
   val uiState: StateFlow<SearchUiState> = _uiState.asStateFlow()
+
+  fun refreshAllFilesAccessStatus(): AllFilesAccessStatus {
+    val status = allFilesAccessGate.currentStatus()
+    _uiState.update { it.copy(allFilesAccessStatus = status) }
+    return status
+  }
 
   fun onQueryChanged(newQuery: String) {
     _uiState.update { it.copy(query = newQuery, errorMessage = null) }
@@ -65,6 +75,7 @@ class SearchUiViewModel(
   }
 
   suspend fun refreshStatus() {
+    refreshAllFilesAccessStatus()
     try {
       val checkpoint = indexControlStore.getCheckpoint()
       val excluded = indexControlStore.getExcludedFolders().map { it.canonicalPath }
@@ -155,6 +166,8 @@ class SearchUiViewModel(
   }
 
   suspend fun startOrResumeIndexing() {
+    val accessStatus = refreshAllFilesAccessStatus()
+    if (accessStatus != AllFilesAccessStatus.GRANTED) return
     if (!isIndexStoreWired) return
     indexController.clearPauseRequest()
     _uiState.update {

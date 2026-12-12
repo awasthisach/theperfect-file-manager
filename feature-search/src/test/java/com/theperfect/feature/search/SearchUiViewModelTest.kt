@@ -1,5 +1,7 @@
 package com.theperfect.feature.search
 
+import com.theperfect.core.model.search.AllFilesAccessGate
+import com.theperfect.core.model.search.AllFilesAccessStatus
 import com.theperfect.core.model.search.DeviceHealthProvider
 import com.theperfect.core.model.search.DeviceIndexingConditions
 import com.theperfect.core.model.search.EmbeddingIndexStore
@@ -30,6 +32,7 @@ import com.theperfect.core.search.LicenseGatedTextEmbeddingProvider
 import com.theperfect.core.search.LocalFileSearchCoordinator
 import com.theperfect.core.search.ResumableIndexController
 import java.io.File
+import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.runTest
@@ -162,6 +165,8 @@ class SearchUiViewModelTest {
       DeviceIndexingConditions(batteryPercent = 90, isCharging = true, isThermalThrottled = false)
     },
     isIndexStoreWired: Boolean = false,
+    allFilesAccessGate: AllFilesAccessGate = AllFilesAccessGate { AllFilesAccessStatus.GRANTED },
+    enumerateCalls: AtomicInteger? = null,
   ): SearchUiViewModel {
     val coordinator = LocalFileSearchCoordinator(
       fileInventoryStore = inventory,
@@ -171,6 +176,7 @@ class SearchUiViewModelTest {
     )
     val controller = ResumableIndexController(
       enumerator = FileInventoryEnumerator { policy, _ ->
+        enumerateCalls?.incrementAndGet()
         val filtered = discoveredFiles.filter { f ->
           policy.excludedFolderPaths.none { ex -> f.canonicalPath.startsWith("$ex/") }
         }
@@ -189,6 +195,7 @@ class SearchUiViewModelTest {
       basePolicyProvider = { basePolicy },
       clockEpochMs = { 10_000L },
       isIndexStoreWired = isIndexStoreWired,
+      allFilesAccessGate = allFilesAccessGate,
     )
   }
 
@@ -453,6 +460,61 @@ class SearchUiViewModelTest {
     assertTrue(state.results.isEmpty())
     assertNotNull("Expected error message on store failure", state.errorMessage)
     assertTrue(state.errorMessage!!.contains("Simulated index read error"))
+  }
+
+  @Test
+  fun permissionGate_blocksIndexingWhenNotGranted_andAllowsWhenGranted() = runTest {
+    var gateStatus = AllFilesAccessStatus.REQUIRED
+    val fakeGate = AllFilesAccessGate { gateStatus }
+    val enumerateCalls = AtomicInteger(0)
+    val inventory = FakeInventoryStore()
+    val sampleFile = IndexedFileMetadata(
+      canonicalPath = "/storage/emulated/0/Documents/report.pdf",
+      volumeId = "primary",
+      displayName = "report.pdf",
+      mimeType = "application/pdf",
+      mediaType = IndexableMediaType.PDF,
+      sizeBytes = 1024,
+      lastModifiedEpochMs = 1000,
+      indexedAtEpochMs = 2000,
+    )
+
+    val vm = buildHarness(
+      inventory = inventory,
+      discoveredFiles = listOf(sampleFile),
+      isIndexStoreWired = true,
+      allFilesAccessGate = fakeGate,
+      enumerateCalls = enumerateCalls,
+    )
+
+    // 1. Permission REQUIRED -> indexing blocked and Start/Resume disabled.
+    assertEquals(AllFilesAccessStatus.REQUIRED, vm.uiState.value.allFilesAccessStatus)
+    assertTrue(vm.uiState.value.requiresAllFilesAccessPermission)
+    assertFalse(vm.uiState.value.isStartOrResumeEnabled)
+    vm.startOrResumeIndexing()
+    assertEquals(0, enumerateCalls.get())
+    assertEquals(IndexRunStatus.IDLE, vm.uiState.value.indexRunStatus)
+    assertTrue(inventory.getAllIndexedFiles().isEmpty())
+
+    // 2. API 26-29 NOT_SUPPORTED -> indexing still blocked.
+    gateStatus = AllFilesAccessStatus.NOT_SUPPORTED
+    assertEquals(AllFilesAccessStatus.NOT_SUPPORTED, vm.refreshAllFilesAccessStatus())
+    assertTrue(vm.uiState.value.requiresAllFilesAccessPermission)
+    assertFalse(vm.uiState.value.isStartOrResumeEnabled)
+    vm.startOrResumeIndexing()
+    assertEquals(0, enumerateCalls.get())
+    assertEquals(IndexRunStatus.IDLE, vm.uiState.value.indexRunStatus)
+
+    // 3. Permission GRANTED -> indexing runs and completes.
+    gateStatus = AllFilesAccessStatus.GRANTED
+    assertEquals(AllFilesAccessStatus.GRANTED, vm.refreshAllFilesAccessStatus())
+    assertFalse(vm.uiState.value.requiresAllFilesAccessPermission)
+    assertTrue(vm.uiState.value.isStartOrResumeEnabled)
+    vm.startOrResumeIndexing()
+    assertEquals(1, enumerateCalls.get())
+    assertEquals(IndexRunStatus.COMPLETED, vm.uiState.value.indexRunStatus)
+    assertEquals(1, vm.uiState.value.indexedFileCount)
+    assertEquals(1, inventory.getAllIndexedFiles().size)
   }
 
   @Test

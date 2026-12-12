@@ -41,4 +41,12 @@
     <string name="search_initial_prompt">Enter a query above to search indexed filenames and available OCR text.</string>
     <string name="search_status_icon_cd">Search readiness status</string>
     <string name="search_error_icon_cd">Error indicator</string>
+    <string name="all_files_access_title">All-Files Access Required</string>
+    <string name="all_files_access_reason">Local indexing scans files on internal storage and mounted SD cards on this device so you can search filenames and extracted text offline. Vault folders are always excluded, and no data leaves this device.</string>
+    <string name="all_files_access_personal_use_note">Personal-use build (S-2 / OD-20): indexing will not start until all-files access is granted in system settings.</string>
+    <string name="all_files_access_grant_button">Open All-Files Access Settings</string>
+    <string name="all_files_access_recheck_button">Check Permission Status</string>
+    <string name="all_files_access_not_supported_title">All-Files Access Not Supported</string>
+    <string name="all_files_access_not_supported_body">NOT SUPPORTED on Android 8–10 (API 26–29). Legacy storage permissions are not used as a fallback. Use Storage Access Framework (SAF) folder access instead.</string>
+    <string name="all_files_access_icon_cd">Storage access status</string>
 </resources>

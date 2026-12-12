@@ -36,10 +36,18 @@ class ManifestSecurityPolicyTest {
   }
 
   @Test
-  fun staticCheck_manifest_declaresZeroPermissionsInPhase1() {
+  fun staticCheck_manifest_declaresOnlyManageExternalStoragePermission() {
     val root = parseXml(appFile("src/main/AndroidManifest.xml"))
     val permissions = root.getElementsByTagName("uses-permission")
-    assertEquals("Phase 0/1 must declare zero permissions", 0, permissions.length)
+    val declared = (0 until permissions.length).map { index ->
+      val el = permissions.item(index) as Element
+      el.getAttributeNS("http://schemas.android.com/apk/res/android", "name")
+    }
+    assertEquals(
+      "Manifest must declare exactly one permission: android.permission.MANAGE_EXTERNAL_STORAGE (S-2, OD-20)",
+      listOf("android.permission.MANAGE_EXTERNAL_STORAGE"),
+      declared,
+    )
   }
 
   @Test
