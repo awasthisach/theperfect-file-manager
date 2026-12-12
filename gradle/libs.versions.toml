@@ -1,6 +1,6 @@
 [versions]
 agp = "9.1.1"
-kotlin = "2.4.21"
+kotlin = "2.5.0"
 googleDevtoolsKsp = "2.3.14"
 coreKtx = "1.18.0"
 lifecycleRuntimeKtx = "2.8.7"
