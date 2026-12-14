@@ -32,7 +32,7 @@
     <string name="privacy_policy_section_title">Privacy Policy (Owner Pending — OD-22)</string>
     <string name="privacy_policy_placeholder_text">[OWNER_TODO: OD-22 — Owner-approved privacy policy text goes here before release. This build does not invent legal wording.]</string>
     <string name="privacy_support_email_label">Support Email</string>
-    <string name="privacy_support_email_placeholder">[OWNER_TODO: OD-22 — Owner support email]</string>
+    <string name="privacy_support_email_placeholder">awasthi.sach@gmail.com</string>
     <string name="privacy_policy_url_label">Privacy Policy URL</string>
     <string name="privacy_policy_url_placeholder">[OWNER_TODO: OD-22 — Owner privacy policy URL]</string>
     <string name="privacy_verified_section_title">Verified On-Device Guarantees</string>
