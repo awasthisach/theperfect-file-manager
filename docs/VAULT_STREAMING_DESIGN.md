@@ -1,9 +1,9 @@
 # Vault Blob Streaming Encryption & Decryption Design (Item A3)
 
-- **Status:** Design Note Only (no code changes made yet; awaiting owner approval on format upgrade / migration posture)
-- **Scope:** `core-security` (`VaultBlobCipher.kt`) and its callers
-- **Branch / Base:** `main` (current workspace HEAD after B1/B2; no new branch, no commit, no push)
-- **Problem Statement:** `VaultBlobCipher.decryptFileVerified` currently reads the entire encrypted blob into heap via `encryptedFile.readBytes()` (`VaultBlobCipher.kt:146`), and `decryptBytes` allocates additional full-file copies (`copyOfRange` at line 119, `cipher.doFinal` at line 129). Large vault files can trigger `OutOfMemoryError` on Android.
+- **Status:** Implemented in Item A3 (streaming format `0x02` write + dual-format `0x01`/`0x02` read; no migration of legacy `0x01` blobs)
+- **Scope:** `core-security` (`VaultBlobCipher.kt`) and its unit tests
+- **Branch / Base:** `main` (`origin/main` `409dc80`; one item, one commit; no new branch, no push)
+- **Problem Statement:** `VaultBlobCipher.decryptFileVerified` previously read the entire encrypted blob into heap via `encryptedFile.readBytes()`, and `decryptBytes` allocated additional full-file copies (`copyOfRange`, `cipher.doFinal`). Large vault files could trigger `OutOfMemoryError` on Android. Item A3 removes `readBytes()` from `VaultBlobCipher` and introduces bounded-memory streaming encryption/decryption.
 
 ---
 
@@ -146,8 +146,12 @@ This binds the entire header (`magic`, `version`, `chunkPlaintextSize`, `streamS
   3. Stream verified plaintext chunks into `tmp` via `BufferedOutputStream`.
   4. **Only after** the `finalFlag = 0x01` chunk passes GCM verification and EOF is reached: flush + close `tmp`, then call `moveFileAtomicallyWithFallback(tmp, destinationFile)` (`AtomicFileMove.kt:25-51`).
   5. On **any** `VaultTamperException`, `AEADBadTagException`, or `IOException` on chunk `k`: close streams and delete `tmp` in `catch`/`finally`. `destinationFile` is **never created or modified** — preserving the zero-partial-output guarantee.
-- **Symmetric streaming encryption (`encryptFile`):**
-  - Add `encryptFile(blobKey: ByteArray, blobId: String, sourceFile: File, destinationFile: File)` (plus optional `InputStream`/`OutputStream` helpers if needed by SAF import in Phase 3) that writes the v2 header + chunks to `.${destinationFile.name}.stage.tmp` and commits via `moveFileAtomicallyWithFallback(tmp, destinationFile)`.
+- **Symmetric streaming APIs (`VaultBlobCipher`):**
+  - `encryptStream(blobKey, blobId, input, output, chunkPlaintextSize = DEFAULT_CHUNK_PLAINTEXT_BYTES)` — writes format `0x02` (25-byte header + chunked AES-256-GCM records, each with its own deterministic 12-byte nonce and trailing 16-byte authentication tag).
+  - `decryptStream(blobKey, blobId, input, output)` — reads the 5-byte prefix (`"TPVB"` + version) and dispatches transparently to the legacy `0x01` streamed reader or the `0x02` chunked streaming reader.
+  - `encryptFile(blobKey, blobId, sourceFile, destinationFile, chunkPlaintextSize = DEFAULT_CHUNK_PLAINTEXT_BYTES)` — streams via `BufferedInputStream`/`BufferedOutputStream` into `.${destinationFile.name}.stage.tmp`, flushes and fsyncs (`fd.sync()`), and commits atomically via `moveFileAtomicallyWithFallback(tmp, destinationFile)`.
+  - `decryptFileVerified(blobKey, blobId, encryptedFile, destinationFile)` — removes `readBytes()` completely; streams through `decryptStream` into `.${destinationFile.name}.stage.tmp`, flushes and fsyncs, and commits atomically ONLY after EOF and final-chunk GCM verification succeed (deleting `tmp` on any failure so zero partial plaintext reaches `destinationFile`).
+  - `encryptBytes(...)` / `decryptBytes(...)` — retained as thin wrappers delegating to `encryptStream` (always writes `0x02`) and `decryptStream` (reads both `0x01` and `0x02`) for existing small in-memory callers (`VaultUiViewModel`).
 
 #### D. Unified Dual-Format Dispatch
 
@@ -168,9 +172,9 @@ Read bytes [0..4]: magic ("TPVB") + version
        └── other version ────────────────► throw VaultTamperException
 ```
 
-- Both `decryptFileVerified(...)` and `decryptBytes(...)` use this same version dispatch, so existing callers (including `VaultUiViewModel.openItemPreview` at `VaultUiViewModel.kt:418`) transparently decrypt both `0x01` and `0x02` blobs.
-- `encryptFile(...)` writes format `0x02`.
-- `encryptBytes(...)` can also emit format `0x02` (recommended for a single active write format once approved) while keeping a `@VisibleForTesting` v1 encoder helper exclusively for backward-compatibility tests.
+- `decryptFileVerified(...)`, `decryptStream(...)`, and `decryptBytes(...)` all share this version dispatch, so existing callers (including `VaultUiViewModel.openItemPreview`) transparently decrypt both `0x01` and `0x02` blobs.
+- `encryptFile(...)`, `encryptStream(...)`, and `encryptBytes(...)` always emit format `0x02` (`assistant default`). Legacy `0x01` blobs remain untouched on disk and are never automatically migrated.
+- Vault keys (`VaultKeyManager`), KEK wrapping, passphrase KDF/lockout flow, and `VaultSubkeyDeriver` remain completely unchanged.
 
 ---
 
@@ -179,13 +183,8 @@ Read bytes [0..4]: magic ("TPVB") + version
 1. **Transparent dual-format reads:** Existing `0x01` blobs remain 100% readable indefinitely. Byte offset `4` (`0x01` vs `0x02`) unambiguously identifies the blob format without heuristics or metadata changes.
 2. **No Room / SQLCipher schema change:** `VaultItemEntity` stores `id`, `storageRelativePath`, `sizeBytes` (plaintext size), and `contentSha256` (plaintext SHA-256). None of these depend on whether the encrypted blob file is `0x01` or `0x02`.
 3. **No key or envelope change:** `VaultKeyManager`, `PassphraseKeyWrapper`, `key_envelopes.properties`, and `VaultSubkeyDeriver.deriveFileBlobKey(masterDek)` remain unchanged.
-4. **Migration posture options (requires owner decision — see Section 5):**
-   - **Option 1 — Dual-read, no automatic migration (assistant default / safest):** Keep existing `0x01` blobs untouched on disk; write all new blobs as `0x02`. Zero risk of corrupting existing user files; existing small `0x01` blobs continue decrypting cleanly (and benefit from removing the 3× array copies in `decryptFileVerified`).
-   - **Option 2 — Explicit or lazy atomic migration (`0x01` -> `0x02`):** Only if the owner wants existing `0x01` blobs converted to `0x02` (for example, if large `0x01` files already exist). Must follow strict crash-safe staging:
-     1. Decrypt `0x01` blob while computing plaintext SHA-256.
-     2. Re-encrypt to sibling `.migrate.v2.tmp` in format `0x02`.
-     3. Verify decrypted SHA-256 matches `VaultItemEntity.contentSha256` (and verify the newly written `.migrate.v2.tmp` decrypts back cleanly).
-     4. Atomically replace the original blob via `moveFileAtomicallyWithFallback`. Never delete or overwrite the original `0x01` file before verification succeeds.
+4. **Migration posture (locked `assistant default` for Item A3):**
+   - **Dual-read `0x01` + `0x02`, always write `0x02`, NO automatic migration:** Existing `0x01` blobs remain untouched on disk and continue decrypting via the streamed `0x01` reader (eliminating `readBytes()` and redundant full-file array copies); all newly written blobs use format `0x02`. Zero risk of corrupting existing user blobs during an implicit migration.
 
 ---
 
@@ -230,6 +229,10 @@ Introducing format `0x02` is a **backward-compatible (new app reads old blobs)**
 4. **Unchanged components (no risk to keys or DB):**
    - Master DEK, passphrase KDF/envelopes (`VaultKeyManager`), `VaultSubkeyDeriver`, and Room/SQLCipher schema are unaffected.
 
-### Open Owner Decision (Before Coding A3)
+### Adopted Decision (Item A3)
 
-- **Decision required:** Should existing `0x01` vault blobs remain untouched on disk (dual-read `0x01` + `0x02`, write new blobs as `0x02`), or should existing `0x01` blobs be migrated to `0x02`?
+- **Resolved (`assistant default`, locked for Item A3):** Keep existing `0x01` blobs untouched on disk (no migration); read both `0x01` and `0x02`; always write `0x02`.
+
+### `NOT VERIFIED` on Physical Device
+
+- Real-world Android ART / native Conscrypt RSS memory behavior when encrypting and decrypting very large vault files on a physical Android device (`NOT VERIFIED on device`; JVM unit tests verify streaming correctness, chunk boundaries, legacy `0x01` compatibility, tamper/truncation rejection, and multi-megabyte round-trips only).
