@@ -6,6 +6,7 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.pdf.PdfRenderer
 import android.os.ParcelFileDescriptor
+import androidx.core.graphics.createBitmap
 import java.io.File
 import kotlin.math.max
 import kotlin.math.min
@@ -119,7 +120,7 @@ class AndroidOcrPageDecoder(
               pageHeight = page.height,
               maxDimensionPx = maxPdfRenderDimensionPx,
             )
-            val rendered = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+            val rendered = createBitmap(width, height, Bitmap.Config.ARGB_8888)
             try {
               Canvas(rendered).drawColor(Color.WHITE)
               page.render(rendered, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)

@@ -30,6 +30,7 @@ android {
 dependencies {
   implementation(project(":core-model"))
   implementation(project(":core-storage"))
+  implementation(libs.androidx.core.ktx)
   implementation(libs.kotlinx.coroutines.core)
   implementation(libs.mlkit.text.recognition)
   implementation(libs.mlkit.text.recognition.devanagari)
