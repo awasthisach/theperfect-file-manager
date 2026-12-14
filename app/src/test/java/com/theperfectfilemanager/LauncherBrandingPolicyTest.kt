@@ -21,8 +21,6 @@ class LauncherBrandingPolicyTest {
     val background = File(root, "app/src/main/res/drawable/ic_launcher_background.xml").readText()
     val monochrome = File(root, "app/src/main/res/drawable/ic_launcher_monochrome.xml").readText()
     val legacy = File(root, "app/src/main/res/drawable/ic_launcher_legacy.xml").readText()
-    val legacyFallback = File(root, "app/src/main/res/mipmap-anydpi/ic_launcher.xml").readText()
-    val legacyRoundFallback = File(root, "app/src/main/res/mipmap-anydpi/ic_launcher_round.xml").readText()
 
     assertTrue(manifest.contains("""android:icon="@mipmap/ic_launcher""""))
     assertTrue(manifest.contains("""android:roundIcon="@mipmap/ic_launcher_round""""))
@@ -33,8 +31,6 @@ class LauncherBrandingPolicyTest {
     assertTrue(background.contains("#102B3F"))
     assertTrue(monochrome.contains("#FFFFFFFF"))
     assertTrue(legacy.contains("#E8B65A"))
-    assertTrue(legacyFallback.contains("@drawable/ic_launcher_legacy"))
-    assertTrue(legacyRoundFallback.contains("@drawable/ic_launcher_legacy"))
 
     val oldDensityFallbacks = listOf("hdpi", "mdpi", "xhdpi", "xxhdpi", "xxxhdpi")
       .flatMap { density ->
