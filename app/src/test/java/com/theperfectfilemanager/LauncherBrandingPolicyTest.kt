@@ -15,8 +15,8 @@ class LauncherBrandingPolicyTest {
   fun launcher_usesAdaptiveMonochromeAndVectorLegacyIconsWithoutTemplateBitmaps() {
     val root = repoRoot()
     val manifest = File(root, "app/src/main/AndroidManifest.xml").readText()
-    val adaptive = File(root, "app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml").readText()
-    val adaptiveRound = File(root, "app/src/main/res/mipmap-anydpi-v26/ic_launcher_round.xml").readText()
+    val adaptive = File(root, "app/src/main/res/mipmap-anydpi/ic_launcher.xml").readText()
+    val adaptiveRound = File(root, "app/src/main/res/mipmap-anydpi/ic_launcher_round.xml").readText()
     val foreground = File(root, "app/src/main/res/drawable/ic_launcher_foreground.xml").readText()
     val background = File(root, "app/src/main/res/drawable/ic_launcher_background.xml").readText()
     val monochrome = File(root, "app/src/main/res/drawable/ic_launcher_monochrome.xml").readText()
