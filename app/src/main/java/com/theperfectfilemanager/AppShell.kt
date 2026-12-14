@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Icon
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -62,6 +63,9 @@ import com.theperfect.core.search.LocalFileSearchCoordinator
 import com.theperfect.core.search.ResumableIndexController
 import com.theperfect.feature.search.SearchScreen
 import com.theperfect.feature.search.SearchUiViewModel
+import com.theperfect.feature.settings.PrivacyScreen
+import com.theperfect.feature.settings.SettingsScreen
+import com.theperfect.feature.settings.SettingsUiViewModel
 import com.theperfect.feature.vault.VaultUiViewModel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
@@ -70,6 +74,8 @@ import kotlinx.coroutines.launch
 object AppShellRoutes {
   const val SEARCH: String = "search"
   const val VAULT: String = "vault"
+  const val SETTINGS: String = "settings"
+  const val PRIVACY: String = "privacy"
   const val START_DESTINATION: String = SEARCH
 }
 
@@ -88,12 +94,18 @@ enum class AppDestination(
     labelResId = R.string.nav_vault,
     icon = Icons.Default.Lock,
   ),
+  SETTINGS(
+    route = AppShellRoutes.SETTINGS,
+    labelResId = R.string.nav_settings,
+    icon = Icons.Default.Settings,
+  ),
 }
 
 @Composable
 fun ThePerfectAppShell(
   searchViewModel: SearchUiViewModel,
   vaultViewModel: VaultUiViewModel<*>,
+  settingsViewModel: SettingsUiViewModel,
   modifier: Modifier = Modifier,
 ) {
   val navController = rememberNavController()
@@ -107,7 +119,8 @@ fun ThePerfectAppShell(
     bottomBar = {
       NavigationBar(modifier = Modifier.testTag("app_bottom_nav")) {
         AppDestination.entries.forEach { destination ->
-          val selected = currentDestination?.hierarchy?.any { it.route == destination.route } == true
+          val selected = currentDestination?.hierarchy?.any { it.route == destination.route } == true ||
+            (destination == AppDestination.SETTINGS && currentDestination?.route == AppShellRoutes.PRIVACY)
           val label = stringResource(destination.labelResId)
           NavigationBarItem(
             selected = selected,
@@ -178,6 +191,31 @@ fun ThePerfectAppShell(
 
         composable(route = AppShellRoutes.VAULT) {
           VaultDestination(vaultViewModel = vaultViewModel)
+        }
+
+        composable(route = AppShellRoutes.SETTINGS) {
+          val settingsState by settingsViewModel.uiState.collectAsState()
+          LaunchedEffect(settingsViewModel) {
+            settingsViewModel.refreshExcludedFolders()
+          }
+          SettingsScreen(
+            state = settingsState,
+            onSelectAutoLockTimeout = settingsViewModel::selectAutoLockTimeout,
+            onDeleteEntireIndex = { scope.launch { settingsViewModel.deleteEntireIndex() } },
+            onAddExcludedFolder = { path -> scope.launch { settingsViewModel.addExcludedFolder(path) } },
+            onRemoveExcludedFolder = { path -> scope.launch { settingsViewModel.removeExcludedFolder(path) } },
+            onOpenPrivacy = {
+              navController.navigate(AppShellRoutes.PRIVACY) {
+                launchSingleTop = true
+              }
+            },
+          )
+        }
+
+        composable(route = AppShellRoutes.PRIVACY) {
+          PrivacyScreen(
+            onNavigateBack = { navController.popBackStack() },
+          )
         }
       }
     }

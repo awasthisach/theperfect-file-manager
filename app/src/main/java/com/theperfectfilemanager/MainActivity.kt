@@ -6,6 +6,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import com.theperfect.core.data.db.EncryptedVaultSession
 import com.theperfect.feature.search.SearchUiViewModel
+import com.theperfect.feature.settings.SettingsUiViewModel
 import com.theperfect.feature.vault.VaultUiViewModel
 import com.theperfectfilemanager.ui.theme.ThePerfectTheme
 
@@ -19,6 +20,12 @@ class MainActivity : ComponentActivity() {
     vaultViewModelInitialized = true
     appGraph.createVaultViewModel()
   }
+  private val settingsViewModel: SettingsUiViewModel by lazy {
+    appGraph.createSettingsViewModel(
+      session = null,
+      onIndexMutated = { searchViewModel.refreshStatus() },
+    )
+  }
 
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
@@ -28,6 +35,7 @@ class MainActivity : ComponentActivity() {
         ThePerfectAppShell(
           searchViewModel = searchViewModel,
           vaultViewModel = vaultViewModel,
+          settingsViewModel = settingsViewModel,
         )
       }
     }

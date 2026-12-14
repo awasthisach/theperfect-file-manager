@@ -45,6 +45,7 @@ class VaultSessionController<S : Closeable>(
   }
 
   private val stateLock = Any()
+  private var currentIdleTimeoutMs: Long = idleTimeoutMs
   private var activeKeyHandle: VaultKeyHandle? = null
   private var activeDatabaseKeyMaterial: DatabaseKeyMaterial? = null
   private var activeSession: S? = null
@@ -176,6 +177,30 @@ class VaultSessionController<S : Closeable>(
     _state.value
   }
 
+  fun currentIdleTimeoutMs(): Long = synchronized(stateLock) {
+    currentIdleTimeoutMs
+  }
+
+  /**
+   * Updates the inactivity auto-lock timeout. If the vault is currently unlocked and the elapsed
+   * idle duration already meets or exceeds [newIdleTimeoutMs], locks immediately and wipes keys.
+   *
+   * @return true if the vault was immediately locked due to exceeding the new timeout.
+   */
+  fun updateIdleTimeoutMs(
+    newIdleTimeoutMs: Long,
+    nowElapsedMs: Long = monotonicClock(),
+  ): Boolean = synchronized(stateLock) {
+    require(newIdleTimeoutMs > 0L) { "idleTimeoutMs must be positive." }
+    currentIdleTimeoutMs = newIdleTimeoutMs
+    if (activeKeyHandle != null && isIdleTimedOut(nowElapsedMs)) {
+      lockInternal(nowElapsedMs)
+      true
+    } else {
+      false
+    }
+  }
+
   fun checkIdleTimeout(nowElapsedMs: Long = monotonicClock()): Boolean = synchronized(stateLock) {
     if (activeKeyHandle != null && isIdleTimedOut(nowElapsedMs)) {
       lockInternal(nowElapsedMs)
@@ -283,7 +308,7 @@ class VaultSessionController<S : Closeable>(
       // Monotonic clock moved backwards (reboot): treat session as expired.
       return true
     }
-    return nowElapsedMs - lastActivity >= idleTimeoutMs
+    return nowElapsedMs - lastActivity >= currentIdleTimeoutMs
   }
 
   private fun touchActivityLocked(nowElapsedMs: Long) {

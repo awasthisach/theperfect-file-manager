@@ -263,4 +263,79 @@ class VaultSessionControllerTest {
     assertTrue(openedSessions[0].closed)
     assertTrue(openedSessions[0].openedKeyMaterial.isWiped())
   }
+
+  @Test
+  fun updateIdleTimeoutMs_loweringBelowCurrentIdleDuration_locksVaultImmediatelyAndWipesKeys() {
+    val dir = tempFolder.newFolder("vault_idle_lower_lock_now")
+    var monotonicNow = 100_000L
+    val keyManager = VaultKeyManager(
+      keystoreKekProvider = InMemoryFakeKeystore(),
+      passphraseKeyWrapper = PassphraseKeyWrapper(iterations = 20_000),
+      envelopeStore = FileVaultKeyEnvelopeStore(File(dir, "env.properties")),
+      lockoutController = PersistedVaultLockoutController(
+        store = FileLockoutStateStore(File(dir, "lockout.properties")),
+        monotonicClock = { monotonicNow },
+      ),
+    )
+    val openedSessions = mutableListOf<FakeSession>()
+    val controller = VaultSessionController(
+      keyManager = keyManager,
+      sessionOpener = { FakeSession(it).also(openedSessions::add) },
+      idleTimeoutMs = 15L * 60L * 1000L, // 15 minutes
+      monotonicClock = { monotonicNow },
+    )
+
+    controller.initializeWithPassphraseOnly("my-strong-vault-passphrase-99".toCharArray(), monotonicNow)
+    assertTrue(controller.state.value is VaultState.Unlocked)
+    assertEquals(15L * 60L * 1000L, controller.currentIdleTimeoutMs())
+
+    // Advance 3 minutes (still well within 15-minute timeout).
+    monotonicNow += 3L * 60L * 1000L
+    assertFalse(controller.checkIdleTimeout(monotonicNow))
+    assertTrue(controller.state.value is VaultState.Unlocked)
+
+    // Lower timeout to 1 minute -> elapsed idle (3m) >= new limit (1m) -> immediate lock & wipe!
+    val lockedImmediately = controller.updateIdleTimeoutMs(60_000L, monotonicNow)
+    assertTrue("Lowering timeout below current idle duration must lock immediately", lockedImmediately)
+    assertEquals(60_000L, controller.currentIdleTimeoutMs())
+    assertTrue(controller.state.value is VaultState.Locked)
+    assertTrue("Immediate lock must close active DB session", openedSessions[0].closed)
+    assertTrue("Immediate lock must wipe DatabaseKeyMaterial", openedSessions[0].openedKeyMaterial.isWiped())
+  }
+
+  @Test
+  fun updateIdleTimeoutMs_loweringAboveCurrentIdleDuration_staysUnlockedUntilNewLimit() {
+    val dir = tempFolder.newFolder("vault_idle_lower_later")
+    var monotonicNow = 200_000L
+    val keyManager = VaultKeyManager(
+      keystoreKekProvider = InMemoryFakeKeystore(),
+      passphraseKeyWrapper = PassphraseKeyWrapper(iterations = 20_000),
+      envelopeStore = FileVaultKeyEnvelopeStore(File(dir, "env.properties")),
+      lockoutController = PersistedVaultLockoutController(
+        store = FileLockoutStateStore(File(dir, "lockout.properties")),
+        monotonicClock = { monotonicNow },
+      ),
+    )
+    val openedSessions = mutableListOf<FakeSession>()
+    val controller = VaultSessionController(
+      keyManager = keyManager,
+      sessionOpener = { FakeSession(it).also(openedSessions::add) },
+      idleTimeoutMs = 30L * 60L * 1000L,
+      monotonicClock = { monotonicNow },
+    )
+
+    controller.initializeWithPassphraseOnly("my-strong-vault-passphrase-99".toCharArray(), monotonicNow)
+
+    // Advance 30 seconds, lower timeout to 1 minute -> remains unlocked.
+    monotonicNow += 30_000L
+    assertFalse(controller.updateIdleTimeoutMs(60_000L, monotonicNow))
+    assertTrue(controller.state.value is VaultState.Unlocked)
+
+    // Advance another 30 seconds (total 60s) -> locks under new 1-minute limit.
+    monotonicNow += 30_000L
+    assertTrue(controller.checkIdleTimeout(monotonicNow))
+    assertTrue(controller.state.value is VaultState.Locked)
+    assertTrue(openedSessions[0].closed)
+    assertTrue(openedSessions[0].openedKeyMaterial.isWiped())
+  }
 }

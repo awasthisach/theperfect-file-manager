@@ -28,6 +28,9 @@ import com.theperfect.core.storage.inventory.AndroidStorageVolumeProvider
 import com.theperfect.core.storage.inventory.LocalFileInventoryEnumerator
 import com.theperfect.core.storage.permission.AndroidAllFilesAccessGate
 import com.theperfect.feature.search.SearchUiViewModel
+import com.theperfect.feature.settings.FileSettingsPreferenceStore
+import com.theperfect.feature.settings.SettingsPreferenceStore
+import com.theperfect.feature.settings.SettingsUiViewModel
 import com.theperfect.feature.vault.VaultDatabaseSessionOpener
 import com.theperfect.feature.vault.VaultSessionController
 import com.theperfect.feature.vault.VaultUiViewModel
@@ -59,6 +62,7 @@ fun EncryptedVaultSession.toSearchIndexStores(): SearchIndexStores = SearchIndex
  * Item B1: Local search coordinator, resumable index controller, and SearchUiViewModel wiring
  * with fallback to [createUnwiredSearchViewModel] when any index store is unavailable.
  * Item B2: VaultUiViewModel wiring with VaultSessionController, VaultBlobCipher, and vault blob dir.
+ * Item B4: App-private SettingsPreferenceStore, Vault auto-lock timeout sync, and SettingsUiViewModel wiring.
  */
 class AppGraph(
   private val appContext: Context,
@@ -71,9 +75,19 @@ class AppGraph(
   private val deviceHealthProvider: DeviceHealthProvider = AndroidDeviceHealthProvider(appContext),
   private val clockEpochMs: () -> Long = System::currentTimeMillis,
   private val basePolicyProvider: () -> IndexScanPolicy = { defaultSearchScanPolicy(appContext) },
+  private val customSettingsPreferenceStore: SettingsPreferenceStore? = null,
 ) {
   private val securityDir: File by lazy {
     File(appContext.noBackupFilesDir, "vault_security").apply { mkdirs() }
+  }
+
+  private val settingsDir: File by lazy {
+    File(appContext.noBackupFilesDir, "settings").apply { mkdirs() }
+  }
+
+  val settingsPreferenceStore: SettingsPreferenceStore by lazy {
+    customSettingsPreferenceStore
+      ?: FileSettingsPreferenceStore(File(settingsDir, "app_settings.properties"))
   }
 
   val vaultBlobsDir: File by lazy {
@@ -99,6 +113,7 @@ class AppGraph(
       sessionOpener = VaultDatabaseSessionOpener { keyMaterial ->
         openEncryptedVaultSession(keyMaterial)
       },
+      idleTimeoutMs = settingsPreferenceStore.readAutoLockTimeout().toMillis(),
     )
   }
 
@@ -132,6 +147,32 @@ class AppGraph(
       clockEpochMs = clockEpochMs,
       allFilesAccessGate = allFilesAccessGate,
     )
+
+  fun createSettingsViewModel(
+    session: EncryptedVaultSession? = null,
+    onIndexMutated: suspend () -> Unit = {},
+  ): SettingsUiViewModel = createSettingsViewModel(
+    stores = session?.toSearchIndexStores(),
+    onIndexMutated = onIndexMutated,
+  )
+
+  fun createSettingsViewModel(
+    stores: SearchIndexStores?,
+    onIndexMutated: suspend () -> Unit = {},
+  ): SettingsUiViewModel = createSettingsViewModel(
+    preferenceStore = settingsPreferenceStore,
+    onApplyVaultIdleTimeoutMs = { newTimeoutMs ->
+      vaultSessionController.updateIdleTimeoutMs(newTimeoutMs)
+    },
+    fileInventoryStore = stores?.fileInventoryStore,
+    ocrTextStore = stores?.ocrTextStore,
+    embeddingIndexStore = stores?.embeddingIndexStore,
+    indexControlStore = stores?.indexControlStore,
+    enumerator = fileInventoryEnumerator,
+    deviceHealthProvider = deviceHealthProvider,
+    clockEpochMs = clockEpochMs,
+    onIndexMutated = onIndexMutated,
+  )
 }
 
 internal fun defaultSearchScanPolicy(appContext: Context): IndexScanPolicy = IndexScanPolicy(
@@ -188,5 +229,46 @@ internal fun createSearchViewModel(
     clockEpochMs = clockEpochMs,
     isIndexStoreWired = true,
     allFilesAccessGate = allFilesAccessGate,
+  )
+}
+
+internal fun createSettingsViewModel(
+  preferenceStore: SettingsPreferenceStore,
+  onApplyVaultIdleTimeoutMs: (Long) -> Boolean,
+  fileInventoryStore: FileInventoryStore?,
+  ocrTextStore: OcrTextStore?,
+  embeddingIndexStore: EmbeddingIndexStore?,
+  indexControlStore: IndexControlStore?,
+  enumerator: FileInventoryEnumerator,
+  deviceHealthProvider: DeviceHealthProvider,
+  clockEpochMs: () -> Long = System::currentTimeMillis,
+  onIndexMutated: suspend () -> Unit = {},
+): SettingsUiViewModel {
+  val allStoresPresent =
+    fileInventoryStore != null &&
+      ocrTextStore != null &&
+      embeddingIndexStore != null &&
+      indexControlStore != null
+
+  val indexController = if (allStoresPresent) {
+    ResumableIndexController(
+      enumerator = enumerator,
+      fileInventoryStore = fileInventoryStore,
+      ocrTextStore = ocrTextStore,
+      embeddingIndexStore = embeddingIndexStore,
+      indexControlStore = indexControlStore,
+      deviceHealthProvider = deviceHealthProvider,
+    )
+  } else {
+    null
+  }
+
+  return SettingsUiViewModel(
+    preferenceStore = preferenceStore,
+    onApplyVaultIdleTimeoutMs = onApplyVaultIdleTimeoutMs,
+    indexController = indexController,
+    isIndexStoreWired = allStoresPresent,
+    clockEpochMs = clockEpochMs,
+    onIndexMutated = onIndexMutated,
   )
 }
