@@ -11,9 +11,18 @@
     <string name="search_semantic_disabled_model_missing">Vector search disabled (MODEL_ASSET_MISSING): Local model asset is not present on this device.</string>
     <string name="search_semantic_disabled_failed">Vector search disabled (FAILED): On-device model initialization failed.</string>
     <string name="search_semantic_disabled_not_supported">Vector search disabled (NOT_SUPPORTED): On-device embedding model is not supported here.</string>
-    <string name="search_readiness_indexing">Indexing (%1$d of %2$d files)</string>
-    <string name="search_readiness_ready">Ready (%1$d files indexed)</string>
-    <string name="search_readiness_partially_ready">Partially ready (%1$d indexed, %2$d skipped or pending)</string>
+    <plurals name="search_readiness_indexing">
+        <item quantity="one">Indexing (%1$d of %2$d file)</item>
+        <item quantity="other">Indexing (%1$d of %2$d files)</item>
+    </plurals>
+    <plurals name="search_readiness_ready">
+        <item quantity="one">Ready (%1$d file indexed)</item>
+        <item quantity="other">Ready (%1$d files indexed)</item>
+    </plurals>
+    <plurals name="search_readiness_partially_ready">
+        <item quantity="one">Partially ready (%1$d indexed, %2$d skipped or pending file)</item>
+        <item quantity="other">Partially ready (%1$d indexed, %2$d skipped or pending files)</item>
+    </plurals>
     <string name="search_readiness_not_supported">Not supported for vector search</string>
     <string name="search_pause_low_battery">Paused: Low battery</string>
     <string name="search_pause_thermal">Paused: Device thermal pressure</string>

@@ -545,4 +545,28 @@ class SearchUiViewModelTest {
       }
     }
   }
+  @Test
+  fun staticCheck_readinessMessagesUseQuantityAwarePluralResources() {
+    val cwd = File(System.getProperty("user.dir") ?: ".")
+    val root = if (File(cwd, "settings.gradle.kts").exists()) cwd else cwd.parentFile
+    val strings = File(root, "feature-search/src/main/res/values/strings.xml").readText()
+    val screen = File(
+      root,
+      "feature-search/src/main/java/com/theperfect/feature/search/SearchScreen.kt",
+    ).readText()
+
+    val pluralNames = listOf(
+      "search_readiness_indexing",
+      "search_readiness_ready",
+      "search_readiness_partially_ready",
+    )
+    for (name in pluralNames) {
+      assertTrue("Missing plural resource: $name", strings.contains("<plurals name=\"$name\">"))
+      assertTrue("$name must define singular quantity", strings.contains("<item quantity=\"one\">"))
+      assertTrue("$name must define other quantity", strings.contains("<item quantity=\"other\">"))
+      assertTrue("UI must use pluralStringResource for $name", screen.contains("pluralStringResource(\\n      R.plurals.$name"))
+      assertFalse("UI must not format $name with stringResource", screen.contains("stringResource(\\n      R.string.$name"))
+    }
+  }
+
 }

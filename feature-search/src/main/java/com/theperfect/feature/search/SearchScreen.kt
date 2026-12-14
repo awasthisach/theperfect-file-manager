@@ -56,6 +56,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
@@ -359,17 +360,20 @@ private fun ReadinessStatusCard(state: SearchUiState) {
   }
 
   val primaryStatusText = when (state.readinessState) {
-    SearchReadinessState.INDEXING -> stringResource(
-      R.string.search_readiness_indexing,
+    SearchReadinessState.INDEXING -> pluralStringResource(
+      R.plurals.search_readiness_indexing,
+      state.totalFilesCount,
       state.processedFilesCount,
       state.totalFilesCount,
     )
-    SearchReadinessState.READY -> stringResource(
-      R.string.search_readiness_ready,
+    SearchReadinessState.READY -> pluralStringResource(
+      R.plurals.search_readiness_ready,
+      state.indexedFileCount,
       state.indexedFileCount,
     )
-    SearchReadinessState.PARTIALLY_READY -> stringResource(
-      R.string.search_readiness_partially_ready,
+    SearchReadinessState.PARTIALLY_READY -> pluralStringResource(
+      R.plurals.search_readiness_partially_ready,
+      state.skippedFileCount,
       state.indexedFileCount,
       state.skippedFileCount,
     )
