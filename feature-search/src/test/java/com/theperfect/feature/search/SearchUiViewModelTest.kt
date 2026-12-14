@@ -564,8 +564,8 @@ class SearchUiViewModelTest {
       assertTrue("Missing plural resource: $name", strings.contains("<plurals name=\"$name\">"))
       assertTrue("$name must define singular quantity", strings.contains("<item quantity=\"one\">"))
       assertTrue("$name must define other quantity", strings.contains("<item quantity=\"other\">"))
-      assertTrue("UI must use pluralStringResource for $name", screen.contains("pluralStringResource(\\n      R.plurals.$name"))
-      assertFalse("UI must not format $name with stringResource", screen.contains("stringResource(\\n      R.string.$name"))
+      assertTrue("UI must use pluralStringResource for $name", screen.contains("R.plurals.$name") && screen.contains("pluralStringResource("))
+      assertFalse("UI must not format $name with stringResource", screen.contains("R.string.$name"))
     }
   }
 
