@@ -8,6 +8,8 @@ import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import android.view.WindowManager
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
@@ -16,6 +18,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
@@ -59,8 +62,11 @@ import com.theperfect.core.model.search.IndexedFileMetadata
 import com.theperfect.core.model.search.InventoryEnumerationResult
 import com.theperfect.core.model.search.OcrTextRecord
 import com.theperfect.core.model.search.OcrTextStore
+import com.theperfect.core.model.security.VaultState
 import com.theperfect.core.search.LocalFileSearchCoordinator
 import com.theperfect.core.search.ResumableIndexController
+import com.theperfect.feature.browser.BrowserScreen
+import com.theperfect.feature.browser.BrowserUiViewModel
 import com.theperfect.feature.search.SearchScreen
 import com.theperfect.feature.search.SearchUiViewModel
 import com.theperfect.feature.settings.PrivacyScreen
@@ -73,6 +79,7 @@ import kotlinx.coroutines.launch
 
 object AppShellRoutes {
   const val SEARCH: String = "search"
+  const val BROWSER: String = "browser"
   const val VAULT: String = "vault"
   const val SETTINGS: String = "settings"
   const val PRIVACY: String = "privacy"
@@ -89,6 +96,11 @@ enum class AppDestination(
     labelResId = R.string.nav_search,
     icon = Icons.Default.Search,
   ),
+  BROWSER(
+    route = AppShellRoutes.BROWSER,
+    labelResId = R.string.nav_browser,
+    icon = Icons.AutoMirrored.Filled.List,
+  ),
   VAULT(
     route = AppShellRoutes.VAULT,
     labelResId = R.string.nav_vault,
@@ -104,6 +116,7 @@ enum class AppDestination(
 @Composable
 fun ThePerfectAppShell(
   searchViewModel: SearchUiViewModel,
+  browserViewModel: BrowserUiViewModel,
   vaultViewModel: VaultUiViewModel<*>,
   settingsViewModel: SettingsUiViewModel,
   modifier: Modifier = Modifier,
@@ -189,6 +202,13 @@ fun ThePerfectAppShell(
           )
         }
 
+        composable(route = AppShellRoutes.BROWSER) {
+          BrowserDestination(
+            browserViewModel = browserViewModel,
+            vaultViewModel = vaultViewModel,
+          )
+        }
+
         composable(route = AppShellRoutes.VAULT) {
           VaultDestination(vaultViewModel = vaultViewModel)
         }
@@ -220,6 +240,82 @@ fun ThePerfectAppShell(
       }
     }
   }
+}
+
+@Composable
+private fun BrowserDestination(
+  browserViewModel: BrowserUiViewModel,
+  vaultViewModel: VaultUiViewModel<*>,
+) {
+  val context = LocalContext.current
+  val lifecycleOwner = LocalLifecycleOwner.current
+  val scope = rememberCoroutineScope()
+  val browserState by browserViewModel.uiState.collectAsState()
+  val vaultUiState by vaultViewModel.uiState.collectAsState()
+
+  val safTreePickerLauncher = rememberLauncherForActivityResult(
+    contract = ActivityResultContracts.OpenDocumentTree(),
+  ) { pickedUri: Uri? ->
+    if (pickedUri != null) {
+      runCatching {
+        context.contentResolver.takePersistableUriPermission(
+          pickedUri,
+          Intent.FLAG_GRANT_READ_URI_PERMISSION,
+        )
+      }
+      scope.launch {
+        browserViewModel.onSafFolderPicked(pickedUri.toString())
+      }
+    }
+  }
+
+  LaunchedEffect(browserViewModel) {
+    browserViewModel.refreshAccessStatus()
+  }
+
+  LaunchedEffect(vaultUiState.vaultState, vaultUiState.items) {
+    val isUnlocked = vaultUiState.vaultState is VaultState.Unlocked
+    browserViewModel.updateVaultVisibility(
+      isUnlocked = isUnlocked,
+      items = if (isUnlocked) vaultUiState.items else emptyList(),
+    )
+  }
+
+  DisposableEffect(lifecycleOwner, browserViewModel) {
+    val observer = LifecycleEventObserver { _, event ->
+      if (event == Lifecycle.Event.ON_RESUME) {
+        scope.launch {
+          browserViewModel.refreshAccessStatus()
+        }
+      }
+    }
+    lifecycleOwner.lifecycle.addObserver(observer)
+    onDispose {
+      lifecycleOwner.lifecycle.removeObserver(observer)
+    }
+  }
+
+  BrowserScreen(
+    state = browserState,
+    onRequestAllFilesAccess = { launchManageAllFilesAccessSettings(context) },
+    onRefreshAccessStatus = { scope.launch { browserViewModel.refreshAccessStatus() } },
+    onPickSafFolder = { safTreePickerLauncher.launch(null) },
+    onOpenVolume = { volume -> scope.launch { browserViewModel.openVolume(volume) } },
+    onOpenSafGrant = { grant -> scope.launch { browserViewModel.openSafGrant(grant) } },
+    onRemoveSafGrant = { uriString ->
+      runCatching {
+        context.contentResolver.releasePersistableUriPermission(
+          Uri.parse(uriString),
+          Intent.FLAG_GRANT_READ_URI_PERMISSION,
+        )
+      }
+      scope.launch { browserViewModel.removeSafGrant(uriString) }
+    },
+    onOpenEntry = { entry -> scope.launch { browserViewModel.openEntry(entry) } },
+    onNavigateToBreadcrumb = { index -> scope.launch { browserViewModel.navigateToBreadcrumb(index) } },
+    onNavigateUp = { scope.launch { browserViewModel.navigateUp() } },
+    onChangeSortSpec = browserViewModel::setSortSpec,
+  )
 }
 
 @Composable

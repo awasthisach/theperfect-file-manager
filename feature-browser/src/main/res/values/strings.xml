@@ -1,0 +1,31 @@
+<resources>
+    <string name="browser_screen_title">Files</string>
+    <string name="browser_navigate_up_cd">Navigate up</string>
+    <string name="browser_refresh_cd">Refresh storage access</string>
+    <string name="browser_manage_gate_title">All-Files Access Required (Android 11+)</string>
+    <string name="browser_manage_gate_body">On Android 11 and higher (API 30+), browsing device storage uses All-Files Access (personal-use build, S-2). No files leave your device, and Vault files stay hidden while locked.</string>
+    <string name="browser_manage_gate_open_settings">Open All-Files Access Settings</string>
+    <string name="browser_manage_gate_recheck">Check Permission Status</string>
+    <string name="browser_saf_title">Folder Access via SAF (Android 8–10)</string>
+    <string name="browser_saf_subtitle">On API 26–29, All-Files Access is not supported and legacy storage permissions are not used. Pick folders with the Android Storage Access Framework (SAF) picker below.</string>
+    <string name="browser_saf_pick_button">Choose Folder (SAF)</string>
+    <string name="browser_saf_empty_grants">No SAF folders added yet. Tap Choose Folder (SAF) to select a folder to browse.</string>
+    <string name="browser_saf_grant_subtitle">Granted via SAF document tree</string>
+    <string name="browser_saf_remove_cd">Remove granted folder %1$s</string>
+    <string name="browser_manage_volumes_title">Device Storage Volumes</string>
+    <string name="browser_manage_volumes_subtitle">Browsing via All-Files Access (API 30+). App-private Vault directories are always excluded from regular storage browsing.</string>
+    <string name="browser_manage_no_volumes">No mounted storage volumes reported.</string>
+    <string name="browser_volume_internal">Internal Storage</string>
+    <string name="browser_volume_sd">Removable SD Card</string>
+    <string name="browser_open_volume_cd">Open storage volume %1$s</string>
+    <string name="browser_empty_folder">This folder is empty.</string>
+    <string name="browser_entry_folder_label">Folder</string>
+    <string name="browser_size_unknown">Unknown size</string>
+    <string name="browser_open_folder_cd">Open folder %1$s</string>
+    <string name="browser_sort_name">Name</string>
+    <string name="browser_sort_date">Modified</string>
+    <string name="browser_sort_size">Size</string>
+    <string name="browser_unlocked_vault_title">Unlocked Vault</string>
+    <string name="browser_unlocked_vault_subtitle">Visible only while Vault is unlocked. Locking the Vault immediately hides these items.</string>
+    <string name="browser_unlocked_vault_empty">Vault is unlocked with no stored items yet.</string>
+</resources>

@@ -1,0 +1,64 @@
+package com.theperfect.core.storage.browser
+
+import com.theperfect.core.model.browser.SafTreeGrant
+import java.io.File
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+
+class SafUriValidatorAndGrantStoreTest {
+
+  @get:Rule
+  val tempFolder: TemporaryFolder = TemporaryFolder()
+
+  @Test
+  fun safUriValidator_acceptsValidContentUris_andRejectsNonContentOrMalformedUris() {
+    assertTrue(
+      SafUriValidator.isValidContentUri(
+        "content://com.android.externalstorage.documents/tree/primary%3ADocuments"
+      )
+    )
+    assertFalse(SafUriValidator.isValidContentUri(""))
+    assertFalse(SafUriValidator.isValidContentUri("   "))
+    assertFalse(SafUriValidator.isValidContentUri("file:///storage/emulated/0/Documents"))
+    assertFalse(SafUriValidator.isValidContentUri("/storage/emulated/0/Documents"))
+    assertFalse(SafUriValidator.isValidContentUri("https://example.com/tree/primary"))
+    assertFalse(SafUriValidator.isValidContentUri("content://"))
+    assertFalse(SafUriValidator.isValidContentUri("content:///missing-authority"))
+    assertFalse(SafUriValidator.isValidContentUri("content://bad authority/tree/doc"))
+  }
+
+  @Test
+  fun fileSafTreeGrantStore_persistsGrantsAcrossRecreation_andRemovesCleanly() {
+    val file = File(tempFolder.newFolder("saf_store"), "saf_grants.properties")
+    val grant1 = SafTreeGrant(
+      treeUriString = "content://com.android.externalstorage.documents/tree/primary%3ADocuments",
+      displayLabel = "Documents",
+      grantedAtEpochMs = 1_000L,
+    )
+    val grant2 = SafTreeGrant(
+      treeUriString = "content://com.android.externalstorage.documents/tree/1234-5678%3APhotos",
+      displayLabel = "Photos",
+      grantedAtEpochMs = 2_000L,
+    )
+
+    val writer = FileSafTreeGrantStore(file)
+    assertTrue(writer.readGrants().isEmpty())
+
+    writer.saveGrant(grant1)
+    writer.saveGrant(grant2)
+
+    val recreated = FileSafTreeGrantStore(file)
+    val loaded = recreated.readGrants()
+    assertEquals(2, loaded.size)
+    assertEquals(grant2, loaded[0])
+    assertEquals(grant1, loaded[1])
+
+    recreated.removeGrant(grant1.treeUriString)
+    val afterRemove = FileSafTreeGrantStore(file).readGrants()
+    assertEquals(listOf(grant2), afterRemove)
+  }
+}

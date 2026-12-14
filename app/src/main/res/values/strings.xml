@@ -1,6 +1,7 @@
 <resources>
     <string name="app_name">The Perfect</string>
     <string name="nav_search">Search</string>
+    <string name="nav_browser">Files</string>
     <string name="nav_vault">Vault</string>
     <string name="nav_settings">Settings</string>
     <string name="vault_setup_title">Set Up Encrypted Vault</string>
