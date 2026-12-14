@@ -24,10 +24,14 @@ import com.theperfect.core.security.PersistedVaultLockoutController
 import com.theperfect.core.security.VaultBlobCipher
 import com.theperfect.core.security.VaultKeyManager
 import com.theperfect.core.storage.health.AndroidDeviceHealthProvider
+import com.theperfect.core.storage.browser.AndroidSafTreeBrowser
+import com.theperfect.core.storage.browser.FileSafTreeGrantStore
+import com.theperfect.core.storage.browser.LocalDirectDirectoryBrowser
 import com.theperfect.core.storage.inventory.AndroidStorageVolumeProvider
 import com.theperfect.core.storage.inventory.LocalFileInventoryEnumerator
 import com.theperfect.core.storage.permission.AndroidAllFilesAccessGate
 import com.theperfect.feature.search.SearchUiViewModel
+import com.theperfect.feature.browser.BrowserUiViewModel
 import com.theperfect.feature.settings.FileSettingsPreferenceStore
 import com.theperfect.feature.settings.SettingsPreferenceStore
 import com.theperfect.feature.settings.SettingsUiViewModel
@@ -123,6 +127,36 @@ class AppGraph(
 
   fun openEncryptedVaultSession(keyMaterial: DatabaseKeyMaterial): EncryptedVaultSession =
     encryptedDatabaseFactory.openSession(appContext, keyMaterial)
+
+  private val directDirectoryBrowser by lazy { LocalDirectDirectoryBrowser() }
+
+  private val safTreeBrowser by lazy { AndroidSafTreeBrowser(appContext) }
+
+  private val safTreeGrantStore by lazy {
+    FileSafTreeGrantStore(File(appContext.noBackupFilesDir, "browser/saf_grants.properties"))
+  }
+
+  /**
+   * Creates the File Browser with the same permission gate and storage-volume provider used by
+   * local indexing. App-private Vault, security, and database roots are excluded from direct browsing.
+   */
+  fun createBrowserViewModel(): BrowserUiViewModel = BrowserUiViewModel(
+    allFilesAccessGate = allFilesAccessGate,
+    storageVolumeProvider = storageVolumeProvider,
+    directDirectoryBrowser = directDirectoryBrowser,
+    safTreeBrowser = safTreeBrowser,
+    safTreeGrantStore = safTreeGrantStore,
+    excludedVaultRootPathsProvider = {
+      buildSet {
+        add(vaultBlobsDir.canonicalPath)
+        add(securityDir.canonicalPath)
+        appContext.getDatabasePath("the_perfect_vault.db").parentFile
+          ?.canonicalPath
+          ?.let(::add)
+      }
+    },
+    clockEpochMs = clockEpochMs,
+  )
 
   fun createVaultViewModel(): VaultUiViewModel<EncryptedVaultSession> = VaultUiViewModel(
     sessionController = vaultSessionController,
