@@ -16,6 +16,9 @@ import com.theperfect.core.model.search.OcrTextStore
 import com.theperfect.core.model.search.StorageVolumeProvider
 import com.theperfect.core.search.LocalFileSearchCoordinator
 import com.theperfect.core.search.ResumableIndexController
+import com.theperfect.core.model.browser.DirectDirectoryBrowser
+import com.theperfect.core.model.browser.SafTreeBrowser
+import com.theperfect.core.model.browser.SafTreeGrantStore
 import com.theperfect.core.security.AndroidKeystoreKekProvider
 import com.theperfect.core.security.FileLockoutStateStore
 import com.theperfect.core.security.FileVaultKeyEnvelopeStore
@@ -23,6 +26,9 @@ import com.theperfect.core.security.PassphraseKeyWrapper
 import com.theperfect.core.security.PersistedVaultLockoutController
 import com.theperfect.core.security.VaultBlobCipher
 import com.theperfect.core.security.VaultKeyManager
+import com.theperfect.core.storage.browser.AndroidSafTreeBrowser
+import com.theperfect.core.storage.browser.FileSafTreeGrantStore
+import com.theperfect.core.storage.browser.LocalDirectDirectoryBrowser
 import com.theperfect.core.storage.health.AndroidDeviceHealthProvider
 import com.theperfect.core.storage.browser.AndroidSafTreeBrowser
 import com.theperfect.core.storage.browser.FileSafTreeGrantStore
@@ -30,6 +36,7 @@ import com.theperfect.core.storage.browser.LocalDirectDirectoryBrowser
 import com.theperfect.core.storage.inventory.AndroidStorageVolumeProvider
 import com.theperfect.core.storage.inventory.LocalFileInventoryEnumerator
 import com.theperfect.core.storage.permission.AndroidAllFilesAccessGate
+import com.theperfect.feature.browser.BrowserUiViewModel
 import com.theperfect.feature.search.SearchUiViewModel
 import com.theperfect.feature.browser.BrowserUiViewModel
 import com.theperfect.feature.settings.FileSettingsPreferenceStore
@@ -66,6 +73,7 @@ fun EncryptedVaultSession.toSearchIndexStores(): SearchIndexStores = SearchIndex
  * Item B1: Local search coordinator, resumable index controller, and SearchUiViewModel wiring
  * with fallback to [createUnwiredSearchViewModel] when any index store is unavailable.
  * Item B2: VaultUiViewModel wiring with VaultSessionController, VaultBlobCipher, and vault blob dir.
+ * Item B3: File Browser wiring with AllFilesAccessGate (API 30+ MANAGE vs API 26-29 SAF fallback).
  * Item B4: App-private SettingsPreferenceStore, Vault auto-lock timeout sync, and SettingsUiViewModel wiring.
  */
 class AppGraph(
@@ -80,9 +88,28 @@ class AppGraph(
   private val clockEpochMs: () -> Long = System::currentTimeMillis,
   private val basePolicyProvider: () -> IndexScanPolicy = { defaultSearchScanPolicy(appContext) },
   private val customSettingsPreferenceStore: SettingsPreferenceStore? = null,
+  private val customDirectDirectoryBrowser: DirectDirectoryBrowser? = null,
+  private val customSafTreeBrowser: SafTreeBrowser? = null,
+  private val customSafTreeGrantStore: SafTreeGrantStore? = null,
 ) {
   private val securityDir: File by lazy {
     File(appContext.noBackupFilesDir, "vault_security").apply { mkdirs() }
+  }
+
+  private val browserDir: File by lazy {
+    File(appContext.noBackupFilesDir, "browser").apply { mkdirs() }
+  }
+
+  val directDirectoryBrowser: DirectDirectoryBrowser by lazy {
+    customDirectDirectoryBrowser ?: LocalDirectDirectoryBrowser()
+  }
+
+  val safTreeBrowser: SafTreeBrowser by lazy {
+    customSafTreeBrowser ?: AndroidSafTreeBrowser(appContext)
+  }
+
+  val safTreeGrantStore: SafTreeGrantStore by lazy {
+    customSafTreeGrantStore ?: FileSafTreeGrantStore(File(browserDir, "saf_grants.properties"))
   }
 
   private val settingsDir: File by lazy {
@@ -206,6 +233,16 @@ class AppGraph(
     deviceHealthProvider = deviceHealthProvider,
     clockEpochMs = clockEpochMs,
     onIndexMutated = onIndexMutated,
+  )
+
+  fun createBrowserViewModel(): BrowserUiViewModel = BrowserUiViewModel(
+    allFilesAccessGate = allFilesAccessGate,
+    storageVolumeProvider = storageVolumeProvider,
+    directDirectoryBrowser = directDirectoryBrowser,
+    safTreeBrowser = safTreeBrowser,
+    safTreeGrantStore = safTreeGrantStore,
+    excludedVaultRootPathsProvider = { basePolicyProvider().vaultRootPaths },
+    clockEpochMs = clockEpochMs,
   )
 }
 
