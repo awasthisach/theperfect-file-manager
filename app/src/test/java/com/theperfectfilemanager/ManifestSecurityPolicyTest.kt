@@ -92,4 +92,14 @@ class ManifestSecurityPolicyTest {
   fun staticCheck_appBuildConfig_matchesApprovedApplicationId() {
     assertEquals("com.theperfectfilemanager", BuildConfig.APPLICATION_ID)
   }
+  @Test
+  fun staticCheck_mainActivityDoesNotDuplicateApplicationLabel() {
+    val root = parseXml(appFile("src/main/AndroidManifest.xml"))
+    val activities = root.getElementsByTagName("activity")
+    assertTrue("Main activity must exist", activities.length > 0)
+    val activity = activities.item(0) as Element
+    assertEquals("Activity should inherit the application label", "", activity.getAttributeNS(
+      "http://schemas.android.com/apk/res/android", "label"
+    ))
+  }
 }

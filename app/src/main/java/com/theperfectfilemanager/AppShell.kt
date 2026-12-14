@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.ContextWrapper
 import android.content.Intent
 import android.net.Uri
+import androidx.core.net.toUri
 import android.os.Build
 import android.provider.Settings
 import android.view.WindowManager
@@ -305,7 +306,7 @@ private fun BrowserDestination(
     onRemoveSafGrant = { uriString ->
       runCatching {
         context.contentResolver.releasePersistableUriPermission(
-          Uri.parse(uriString),
+          uriString.toUri(),
           Intent.FLAG_GRANT_READ_URI_PERMISSION,
         )
       }

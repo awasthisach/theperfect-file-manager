@@ -43,4 +43,9 @@ class TemplateCleanupPolicyTest {
       violations.isEmpty(),
     )
   }
+  @Test
+  fun staticCheck_legacyTemplateColorsResourceIsRemoved() {
+    val legacyColors = File(repoRoot(), "app/src/main/res/values/colors.xml")
+    assertTrue("Unused Android template colors must not remain", !legacyColors.exists())
+  }
 }
