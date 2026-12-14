@@ -9,13 +9,16 @@ import org.junit.Test
 class AppNavigationRoutesTest {
 
   @Test
-  fun navigationDestinations_containSearchAndVault_andStartAtSearch() {
+  fun navigationDestinations_containSearchVaultAndSettings_andStartAtSearch() {
     val routes = AppDestination.entries.map { it.route }
-    assertEquals(2, routes.size)
+    assertEquals(3, routes.size)
     assertTrue("Navigation must include 'search' route", "search" in routes)
     assertTrue("Navigation must include 'vault' route", "vault" in routes)
+    assertTrue("Navigation must include 'settings' route", "settings" in routes)
     assertEquals("search", AppShellRoutes.SEARCH)
     assertEquals("vault", AppShellRoutes.VAULT)
+    assertEquals("settings", AppShellRoutes.SETTINGS)
+    assertEquals("privacy", AppShellRoutes.PRIVACY)
     assertEquals("search", AppShellRoutes.START_DESTINATION)
   }
 
