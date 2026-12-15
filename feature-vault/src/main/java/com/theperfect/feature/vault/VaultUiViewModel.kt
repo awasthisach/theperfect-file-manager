@@ -8,6 +8,7 @@ import com.theperfect.core.model.security.VaultState
 import com.theperfect.core.model.security.VaultTamperException
 import com.theperfect.core.model.security.VaultUnlockOutcome
 import com.theperfect.core.model.security.WeakPassphraseException
+import com.theperfect.core.security.PassphrasePolicy
 import com.theperfect.core.security.VaultBlobCipher
 import java.io.Closeable
 import java.io.File
@@ -311,6 +312,544 @@ class VaultUiViewModel<S : Closeable>(
     } finally {
       Arrays.fill(passphraseCopy, '\u0000')
       Arrays.fill(passphrase, '\u0000')
+    }
+  }
+
+  /**
+   * Initializes a brand-new vault with a mandatory strong recovery passphrase AND an auth-bound
+   * Keystore key wrap (`ks.*` + `pw.*`). Weak passphrases are rejected before launching biometrics.
+   * Both [passphrase] and [confirmPassphrase] are wiped in `finally`.
+   */
+  suspend fun setupPassphraseWithBiometric(
+    passphrase: CharArray,
+    confirmPassphrase: CharArray,
+    biometricGateway: BiometricAuthGateway,
+  ): Boolean {
+    try {
+      if (!passphrase.contentEquals(confirmPassphrase)) {
+        _uiState.update { it.copy(error = VaultUiError.PassphraseMismatch, isBusy = false) }
+        return false
+      }
+      try {
+        PassphrasePolicy.validate(passphrase)
+      } catch (weak: WeakPassphraseException) {
+        _uiState.update {
+          it.copy(
+            vaultState = sessionController.state.value,
+            isBusy = false,
+            error = VaultUiError.WeakPassphrase(weak.reasonCode),
+          )
+        }
+        return false
+      }
+
+      val currentState = withContext(ioDispatcher) { sessionController.refreshState() }
+      if (currentState !is VaultState.Uninitialized) {
+        _uiState.update {
+          it.copy(
+            vaultState = currentState,
+            isBusy = false,
+            error = VaultUiError.OperationFailed,
+          )
+        }
+        return false
+      }
+
+      if (biometricGateway.checkCapability() != BiometricCapability.AVAILABLE) {
+        _uiState.update {
+          it.copy(
+            vaultState = currentState,
+            isBusy = false,
+            error = VaultUiError.OperationFailed,
+          )
+        }
+        return false
+      }
+
+      _uiState.update { it.copy(isBusy = true, error = null) }
+      val encryptCipher = try {
+        withContext(ioDispatcher) {
+          sessionController.prepareKeystoreEnrollmentCipher()
+        }
+      } catch (_: Throwable) {
+        _uiState.update {
+          it.copy(
+            vaultState = sessionController.state.value,
+            isBusy = false,
+            error = VaultUiError.OperationFailed,
+          )
+        }
+        return false
+      }
+
+      val authResult = try {
+        biometricGateway.authenticate(
+          BiometricAuthRequest(
+            purpose = BiometricAuthPurpose.ENROLL_VAULT_KEY,
+            cipher = encryptCipher,
+          ),
+        )
+      } catch (_: Throwable) {
+        _uiState.update {
+          it.copy(
+            vaultState = sessionController.state.value,
+            isBusy = false,
+            error = VaultUiError.OperationFailed,
+          )
+        }
+        return false
+      }
+
+      return when (authResult) {
+        is BiometricAuthResult.Success -> {
+          val passphraseCopy = passphrase.copyOf()
+          val unlockedState = try {
+            withContext(ioDispatcher) {
+              sessionController.initializeWithAuthenticatedKeystoreCipher(
+                authenticatedEncryptCipher = authResult.authenticatedCipher,
+                optionalPassphrase = passphraseCopy,
+              )
+            }
+          } catch (weak: WeakPassphraseException) {
+            _uiState.update {
+              it.copy(
+                vaultState = sessionController.state.value,
+                isBusy = false,
+                error = VaultUiError.WeakPassphrase(weak.reasonCode),
+              )
+            }
+            return false
+          } catch (_: Throwable) {
+            _uiState.update {
+              it.copy(
+                vaultState = sessionController.state.value,
+                isBusy = false,
+                error = VaultUiError.OperationFailed,
+              )
+            }
+            return false
+          } finally {
+            Arrays.fill(passphraseCopy, '\u0000')
+          }
+
+          onSessionUnlocked(unlockedState)
+          true
+        }
+        BiometricAuthResult.Cancelled -> {
+          _uiState.update {
+            it.copy(
+              vaultState = sessionController.state.value,
+              isBusy = false,
+              error = null,
+            )
+          }
+          false
+        }
+        is BiometricAuthResult.HardwareLockout -> {
+          val outcome = sessionController.reportHardwareBiometricLockout(authResult.permanent)
+          applyBiometricUnlockOutcome(outcome)
+          false
+        }
+        BiometricAuthResult.KeyInvalidated -> {
+          _uiState.update {
+            it.copy(
+              vaultState = sessionController.state.value,
+              isBusy = false,
+              error = VaultUiError.KeystoreInvalidated,
+            )
+          }
+          false
+        }
+        is BiometricAuthResult.Unavailable,
+        is BiometricAuthResult.Error,
+        -> {
+          _uiState.update {
+            it.copy(
+              vaultState = sessionController.state.value,
+              isBusy = false,
+              error = VaultUiError.OperationFailed,
+            )
+          }
+          false
+        }
+      }
+    } finally {
+      Arrays.fill(passphrase, '\u0000')
+      Arrays.fill(confirmPassphrase, '\u0000')
+    }
+  }
+
+  /**
+   * Adds or re-wraps the auth-bound Keystore envelope (`ks.*`) for an already-unlocked vault
+   * while preserving the existing passphrase recovery envelope (`pw.*`) byte-for-byte.
+   */
+  suspend fun enableBiometricForUnlockedVault(
+    biometricGateway: BiometricAuthGateway,
+  ): Boolean {
+    val latest = withContext(ioDispatcher) { sessionController.refreshState() }
+    if (latest !is VaultState.Unlocked) {
+      handleSessionLockedError()
+      return false
+    }
+    if (biometricGateway.checkCapability() != BiometricCapability.AVAILABLE) {
+      _uiState.update {
+        it.copy(
+          vaultState = latest,
+          isBusy = false,
+          error = VaultUiError.OperationFailed,
+        )
+      }
+      return false
+    }
+
+    _uiState.update { it.copy(isBusy = true, error = null) }
+    val encryptCipher = try {
+      withContext(ioDispatcher) {
+        sessionController.prepareKeystoreEnrollmentCipher()
+      }
+    } catch (_: Throwable) {
+      _uiState.update {
+        it.copy(
+          vaultState = sessionController.state.value,
+          isBusy = false,
+          error = VaultUiError.OperationFailed,
+        )
+      }
+      return false
+    }
+
+    val authResult = try {
+      biometricGateway.authenticate(
+        BiometricAuthRequest(
+          purpose = BiometricAuthPurpose.ENROLL_VAULT_KEY,
+          cipher = encryptCipher,
+        ),
+      )
+    } catch (_: Throwable) {
+      _uiState.update {
+        it.copy(
+          vaultState = sessionController.state.value,
+          isBusy = false,
+          error = VaultUiError.OperationFailed,
+        )
+      }
+      return false
+    }
+
+    return when (authResult) {
+      is BiometricAuthResult.Success -> {
+        try {
+          withContext(ioDispatcher) {
+            sessionController.rewrapKeystoreAfterUnlock(authResult.authenticatedCipher)
+          }
+          _uiState.update {
+            it.copy(
+              vaultState = sessionController.state.value,
+              isBusy = false,
+              error = null,
+            )
+          }
+          true
+        } catch (_: VaultLockedException) {
+          handleSessionLockedError()
+          false
+        } catch (_: Throwable) {
+          _uiState.update {
+            it.copy(
+              vaultState = sessionController.state.value,
+              isBusy = false,
+              error = VaultUiError.OperationFailed,
+            )
+          }
+          false
+        }
+      }
+      BiometricAuthResult.Cancelled -> {
+        _uiState.update {
+          it.copy(
+            vaultState = sessionController.state.value,
+            isBusy = false,
+            error = null,
+          )
+        }
+        false
+      }
+      is BiometricAuthResult.HardwareLockout -> {
+        sessionController.reportHardwareBiometricLockout(authResult.permanent)
+        _uiState.update {
+          it.copy(
+            vaultState = sessionController.state.value,
+            isBusy = false,
+            error = VaultUiError.HardwareBiometricLockout(authResult.permanent),
+          )
+        }
+        false
+      }
+      BiometricAuthResult.KeyInvalidated -> {
+        _uiState.update {
+          it.copy(
+            vaultState = sessionController.state.value,
+            isBusy = false,
+            error = VaultUiError.KeystoreInvalidated,
+          )
+        }
+        false
+      }
+      is BiometricAuthResult.Unavailable,
+      is BiometricAuthResult.Error,
+      -> {
+        _uiState.update {
+          it.copy(
+            vaultState = sessionController.state.value,
+            isBusy = false,
+            error = VaultUiError.OperationFailed,
+          )
+        }
+        false
+      }
+    }
+  }
+
+  /**
+   * Attempts Keystore-backed biometric/device-credential unlock while enforcing persisted lockout:
+   * - Never launches [biometricGateway] during an active lockout cooldown.
+   * - Never increments lockout counters on user cancellation or negative-button dismissal.
+   * - Routes hardware lockout through [VaultSessionController.reportHardwareBiometricLockout].
+   * - Surfaces permanent Keystore invalidation honestly without altering recovery state.
+   *
+   * @return the [VaultUnlockOutcome] when an unlock or lockout outcome was produced, or `null`
+   *   when the prompt was cancelled or biometric capability was unavailable without attempting unwrap.
+   */
+  suspend fun unlockWithBiometric(
+    biometricGateway: BiometricAuthGateway,
+  ): VaultUnlockOutcome? {
+    val latest = withContext(ioDispatcher) { sessionController.refreshState() }
+    when (latest) {
+      VaultState.Uninitialized -> {
+        applyBiometricUnlockOutcome(VaultUnlockOutcome.VaultNotInitialized)
+        return VaultUnlockOutcome.VaultNotInitialized
+      }
+      is VaultState.Unlocked -> {
+        onSessionUnlocked(latest)
+        return VaultUnlockOutcome.Success(latest.authMethod)
+      }
+      is VaultState.RecoveryRequired -> {
+        val outcome = VaultUnlockOutcome.KeyPermanentlyInvalidated(canRecoverWithPassphrase = false)
+        applyBiometricUnlockOutcome(outcome)
+        return outcome
+      }
+      is VaultState.Locked -> {
+        if (latest.lockoutStatus.isLockedOut) {
+          val outcome = VaultUnlockOutcome.LockedOut(latest.lockoutStatus)
+          applyBiometricUnlockOutcome(outcome)
+          return outcome
+        }
+        if (!latest.hasKeystoreWrap) {
+          _uiState.update {
+            it.copy(
+              vaultState = latest,
+              items = emptyList(),
+              decryptedPreview = null,
+              isBusy = false,
+              error = VaultUiError.OperationFailed,
+            )
+          }
+          return null
+        }
+      }
+    }
+
+    if (biometricGateway.checkCapability() != BiometricCapability.AVAILABLE) {
+      _uiState.update {
+        it.copy(
+          vaultState = latest,
+          items = emptyList(),
+          decryptedPreview = null,
+          isBusy = false,
+          error = VaultUiError.OperationFailed,
+        )
+      }
+      return null
+    }
+
+    _uiState.update { it.copy(isBusy = true, error = null) }
+    val decryptCipher = try {
+      withContext(ioDispatcher) {
+        sessionController.prepareKeystoreUnlockCipher()
+      }
+    } catch (_: Throwable) {
+      _uiState.update {
+        it.copy(
+          vaultState = sessionController.state.value,
+          items = emptyList(),
+          decryptedPreview = null,
+          isBusy = false,
+          error = VaultUiError.OperationFailed,
+        )
+      }
+      return null
+    }
+
+    if (decryptCipher == null) {
+      val postState = sessionController.state.value
+      val canRecover = postState !is VaultState.RecoveryRequired && latest.hasPassphraseWrap
+      val outcome = VaultUnlockOutcome.KeyPermanentlyInvalidated(
+        canRecoverWithPassphrase = canRecover,
+      )
+      applyBiometricUnlockOutcome(outcome)
+      return outcome
+    }
+
+    val authResult = try {
+      biometricGateway.authenticate(
+        BiometricAuthRequest(
+          purpose = BiometricAuthPurpose.UNLOCK_VAULT,
+          cipher = decryptCipher,
+        ),
+      )
+    } catch (_: Throwable) {
+      _uiState.update {
+        it.copy(
+          vaultState = sessionController.state.value,
+          items = emptyList(),
+          decryptedPreview = null,
+          isBusy = false,
+          error = VaultUiError.OperationFailed,
+        )
+      }
+      return null
+    }
+
+    return when (authResult) {
+      is BiometricAuthResult.Success -> {
+        val outcome = try {
+          withContext(ioDispatcher) {
+            sessionController.unlockWithAuthenticatedKeystoreCipher(authResult.authenticatedCipher)
+          }
+        } catch (_: Throwable) {
+          _uiState.update {
+            it.copy(
+              vaultState = sessionController.state.value,
+              items = emptyList(),
+              decryptedPreview = null,
+              isBusy = false,
+              error = VaultUiError.OperationFailed,
+            )
+          }
+          return null
+        }
+        applyBiometricUnlockOutcome(outcome)
+        outcome
+      }
+      BiometricAuthResult.Cancelled -> {
+        _uiState.update {
+          it.copy(
+            vaultState = sessionController.state.value,
+            items = emptyList(),
+            decryptedPreview = null,
+            isBusy = false,
+            error = null,
+          )
+        }
+        null
+      }
+      is BiometricAuthResult.HardwareLockout -> {
+        val outcome = sessionController.reportHardwareBiometricLockout(authResult.permanent)
+        applyBiometricUnlockOutcome(outcome)
+        outcome
+      }
+      BiometricAuthResult.KeyInvalidated -> {
+        val outcome = VaultUnlockOutcome.KeyPermanentlyInvalidated(
+          canRecoverWithPassphrase = latest.hasPassphraseWrap,
+        )
+        applyBiometricUnlockOutcome(outcome)
+        outcome
+      }
+      is BiometricAuthResult.Unavailable,
+      is BiometricAuthResult.Error,
+      -> {
+        _uiState.update {
+          it.copy(
+            vaultState = sessionController.state.value,
+            items = emptyList(),
+            decryptedPreview = null,
+            isBusy = false,
+            error = VaultUiError.OperationFailed,
+          )
+        }
+        null
+      }
+    }
+  }
+
+  private suspend fun applyBiometricUnlockOutcome(outcome: VaultUnlockOutcome) {
+    when (outcome) {
+      is VaultUnlockOutcome.Success -> {
+        onSessionUnlocked(sessionController.state.value)
+      }
+      is VaultUnlockOutcome.InvalidCredentials -> {
+        stopObservingItems()
+        _uiState.update {
+          it.copy(
+            vaultState = sessionController.state.value,
+            items = emptyList(),
+            decryptedPreview = null,
+            isBusy = false,
+            error = VaultUiError.InvalidPassphrase(outcome.lockoutStatus.failedAttempts),
+          )
+        }
+      }
+      is VaultUnlockOutcome.LockedOut -> {
+        stopObservingItems()
+        _uiState.update {
+          it.copy(
+            vaultState = sessionController.state.value,
+            items = emptyList(),
+            decryptedPreview = null,
+            isBusy = false,
+            error = VaultUiError.LockedOut(
+              failedAttempts = outcome.lockoutStatus.failedAttempts,
+              remainingLockoutMs = outcome.lockoutStatus.remainingLockoutMs,
+            ),
+          )
+        }
+      }
+      is VaultUnlockOutcome.KeyPermanentlyInvalidated -> {
+        stopObservingItems()
+        _uiState.update {
+          it.copy(
+            vaultState = sessionController.state.value,
+            items = emptyList(),
+            decryptedPreview = null,
+            isBusy = false,
+            error = VaultUiError.KeystoreInvalidated,
+          )
+        }
+      }
+      is VaultUnlockOutcome.HardwareLockout -> {
+        stopObservingItems()
+        _uiState.update {
+          it.copy(
+            vaultState = sessionController.state.value,
+            items = emptyList(),
+            decryptedPreview = null,
+            isBusy = false,
+            error = VaultUiError.HardwareBiometricLockout(outcome.permanent),
+          )
+        }
+      }
+      VaultUnlockOutcome.VaultNotInitialized -> {
+        stopObservingItems()
+        _uiState.update {
+          it.copy(
+            vaultState = sessionController.state.value,
+            items = emptyList(),
+            decryptedPreview = null,
+            isBusy = false,
+            error = null,
+          )
+        }
+      }
     }
   }
 

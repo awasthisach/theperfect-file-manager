@@ -51,4 +51,9 @@
     <string name="vault_error_tamper_detected">Encrypted blob failed integrity verification. Decryption was blocked.</string>
     <string name="vault_error_blob_not_found">Encrypted blob file was not found on disk.</string>
     <string name="vault_error_operation_failed">Vault operation could not be completed.</string>
+    <string name="vault_biometric_enroll_title">Enable Vault Unlock</string>
+    <string name="vault_biometric_enroll_subtitle">Confirm with biometrics or device lock to protect your vault key on this device.</string>
+    <string name="vault_biometric_unlock_title">Unlock Vault</string>
+    <string name="vault_biometric_unlock_subtitle">Verify with biometrics or device lock to decrypt your vault.</string>
+    <string name="vault_biometric_negative_use_passphrase">Use recovery passphrase</string>
 </resources>

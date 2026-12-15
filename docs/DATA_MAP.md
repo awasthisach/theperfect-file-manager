@@ -6,6 +6,7 @@
 
 ### 1. Third-Party / Jetpack SDKs Included in Runtime APK
 - AndroidX Core, Lifecycle, Activity Compose, Jetpack Compose UI / Material 3 (`:app`).
+- AndroidX Biometric (`androidx.biometric:biometric:1.1.0`, Apache-2.0, `:app`) — strictly on-device `BiometricPrompt` / `BiometricManager` bridge for auth-bound Android Keystore vault unlock (`OD-05`). Merges normal install-time permissions `android.permission.USE_BIOMETRIC` (API 28+) and `android.permission.USE_FINGERPRINT` (API 26–27 compatibility) into the merged APK manifest; never reads raw biometric templates and never transmits authentication data off-device.
 - AndroidX Room (`2.7.0`) + AndroidX SQLite (`2.5.0`) + Kotlinx Coroutines (`1.10.2`) (`:core-data`, `:core-model`).
 - SQLCipher for Android (`net.zetetic:sqlcipher-android:4.6.1`) (`:core-data`) — strictly local native AES-256 SQLite library.
 - **Zero** analytics SDKs.
@@ -14,10 +15,11 @@
 - **Zero** cloud/Firebase/HTTP networking SDKs.
 
 ### 2. Network Endpoints Contacted
-- **None.** The app declares **zero permissions** (no `INTERNET` permission) and initiates zero network connections in Phase 1.
+- **None.** The app declares zero network permissions (no `INTERNET` permission) and initiates zero network connections.
 
 ### 3. Data Stored Locally on Device
 - **Phase 1 Schema (`the_perfect_vault.db`, Room v2 + SQLCipher):** `folders`, `vault_items` (including `is_trashed`, `trashed_at_epoch_ms`), `tags`, and `item_tag_cross_ref`. Database is configured to open **only** via `EncryptedDatabaseFactory` with non-empty `DatabaseKeyMaterial` (`min 32 bytes`), WAL mode, and `PRAGMA foreign_keys = ON`. No legacy plaintext database fallback exists.
+- **Vault Security Envelopes & Lockout State (`noBackupFilesDir/vault_security/`):** Auth-bound Keystore wrapped DEK (`ks.*`), PBKDF2-HMAC-SHA256 (`600,000` iterations) recovery passphrase wrapped DEK (`pw.*`), and monotonic lockout counter (`lockout_state.properties`). Raw biometric templates are managed solely by the Android OS / TEE and never enter app storage.
 - **Android Auto Backup / Device-to-Device Transfer:** Explicitly disabled (`android:allowBackup="false"`, plus `<exclude domain="..." path="." />` across all domains in `backup_rules.xml` and `data_extraction_rules.xml`).
 
 ### 4. Data Leaving the Device

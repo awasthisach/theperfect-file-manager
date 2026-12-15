@@ -7,6 +7,8 @@ Every Android permission declared in `AndroidManifest.xml` must be listed here w
 | Permission | Protection Level | Declared In Manifest? | Justification | Status |
 |---|---|---|---|---|
 | *(None)* | N/A | No | Phase 0 skeleton declares zero permissions. | REAL (`ManifestSecurityPolicyTest`, `docs/PHASE_0_EVIDENCE.md`) |
+| `android.permission.USE_BIOMETRIC` | Normal (install-time, API 28+) | Merged via `androidx.biometric:biometric:1.1.0` (`:app`) | Required for hardware-backed `BiometricPrompt` vault unlock (`OD-05`, Item U2). Strictly on-device; zero network calls. | REAL (Unit-tested via fakes; hardware runtime `NOT VERIFIED on device`) |
+| `android.permission.USE_FINGERPRINT` | Normal (install-time, API 26–27 compat) | Merged via `androidx.biometric:biometric:1.1.0` (`:app`) | Backward-compatibility biometric permission for API 26–27 under `minSdk = 26` (`OD-16`, `OD-05`). Strictly on-device. | REAL (Unit-tested via fakes; hardware runtime `NOT VERIFIED on device`) |
 
 ---
 
