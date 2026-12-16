@@ -75,7 +75,9 @@ import com.theperfect.feature.search.SearchUiViewModel
 import com.theperfect.feature.settings.PrivacyScreen
 import com.theperfect.feature.settings.SettingsScreen
 import com.theperfect.feature.settings.SettingsUiViewModel
+import com.theperfect.feature.vault.BiometricAuthGateway
 import com.theperfect.feature.vault.VaultUiViewModel
+import androidx.fragment.app.FragmentActivity
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.launch
@@ -159,6 +161,9 @@ fun ThePerfectAppShell(
   val context = LocalContext.current
   val lifecycleOwner = LocalLifecycleOwner.current
   val vaultViewModelState by vaultViewModel.uiState.collectAsState()
+  val biometricGateway: BiometricAuthGateway? = remember(context) {
+    (context.findActivity() as? FragmentActivity)?.let { AndroidBiometricAuthGateway(it) }
+  }
   val isVaultRouteActive = currentDestination?.route == AppShellRoutes.VAULT
 
   // FLAG_SECURE is app-wide while vault content can be shown: the Vault tab (locked or unlocked)
@@ -289,7 +294,10 @@ fun ThePerfectAppShell(
         }
 
         composable(route = AppShellRoutes.VAULT) {
-          VaultDestination(vaultViewModel = vaultViewModel)
+          VaultDestination(
+            vaultViewModel = vaultViewModel,
+            biometricGateway = biometricGateway,
+          )
         }
 
         composable(route = AppShellRoutes.SETTINGS) {
@@ -395,6 +403,7 @@ private fun BrowserDestination(
 @Composable
 private fun VaultDestination(
   vaultViewModel: VaultUiViewModel<*>,
+  biometricGateway: BiometricAuthGateway?,
 ) {
   val scope = rememberCoroutineScope()
   val vaultState by vaultViewModel.uiState.collectAsState()
@@ -433,6 +442,16 @@ private fun VaultDestination(
     },
     onDeleteItem = { item ->
       scope.launch { vaultViewModel.deleteItem(item) }
+    },
+    onUnlockWithBiometric = {
+      biometricGateway?.let { gateway ->
+        scope.launch { vaultViewModel.unlockWithBiometric(gateway) }
+      }
+    },
+    onEnableBiometric = {
+      biometricGateway?.let { gateway ->
+        scope.launch { vaultViewModel.enableBiometricForUnlockedVault(gateway) }
+      }
     },
     onClosePreview = vaultViewModel::closeItemPreview,
     onClearError = vaultViewModel::clearError,
