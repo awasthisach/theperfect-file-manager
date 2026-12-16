@@ -146,8 +146,20 @@ class VaultUiViewModel<S : Closeable>(
    * Refreshes vault lock/lockout/idle-timeout state off the caller thread.
    */
   suspend fun refreshState() {
-    val latest = withContext(ioDispatcher) {
-      sessionController.refreshState()
+    val latest = try {
+      withContext(ioDispatcher) {
+        sessionController.refreshState()
+      }
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      // Unreadable vault metadata must not crash the app on every resume. Drop decrypted
+      // content from the UI; the session's own lock rules still decide the vault state.
+      stopObservingItems()
+      _uiState.update { current ->
+        current.copy(items = emptyList(), decryptedPreview = null)
+      }
+      return
     }
     if (latest !is VaultState.Unlocked) {
       stopObservingItems()

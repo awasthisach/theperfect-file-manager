@@ -156,6 +156,52 @@ fun ThePerfectAppShell(
   val settingsViewModel = activeIndexViewModels?.settings
     ?: remember(appGraph) { appGraph.createSettingsViewModel(session = null) }
 
+  val context = LocalContext.current
+  val lifecycleOwner = LocalLifecycleOwner.current
+  val vaultViewModelState by vaultViewModel.uiState.collectAsState()
+  val isVaultRouteActive = currentDestination?.route == AppShellRoutes.VAULT
+
+  // FLAG_SECURE is app-wide while vault content can be shown: the Vault tab (locked or unlocked)
+  // and any unlocked state, because the Browser tab also lists unlocked vault items.
+  val shouldSecureWindow = isVaultUnlocked || isVaultRouteActive
+  DisposableEffect(context, shouldSecureWindow) {
+    val window = context.findActivity()?.window
+    if (shouldSecureWindow) {
+      window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+    } else {
+      window?.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+    }
+    onDispose {
+      window?.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+    }
+  }
+
+  // Runs regardless of the active tab, so the Browser never keeps stale unlocked vault items
+  // after the vault is locked from another tab.
+  LaunchedEffect(vaultViewModelState.vaultState, vaultViewModelState.items) {
+    val isUnlocked = vaultViewModelState.vaultState is VaultState.Unlocked
+    browserViewModel.updateVaultVisibility(
+      isUnlocked = isUnlocked,
+      items = if (isUnlocked) vaultViewModelState.items else emptyList(),
+    )
+  }
+
+  // Idle auto-lock is enforced on resume from background, not only when the Vault tab is shown.
+  DisposableEffect(lifecycleOwner, vaultViewModel) {
+    val observer = LifecycleEventObserver { _, event ->
+      when (event) {
+        Lifecycle.Event.ON_RESUME -> scope.launch { vaultViewModel.refreshState() }
+        // Do not leave a decrypted preview visible in the background or in Recents.
+        Lifecycle.Event.ON_STOP -> vaultViewModel.closeItemPreview()
+        else -> Unit
+      }
+    }
+    lifecycleOwner.lifecycle.addObserver(observer)
+    onDispose {
+      lifecycleOwner.lifecycle.removeObserver(observer)
+    }
+  }
+
   Scaffold(
     modifier = modifier.fillMaxSize(),
     contentWindowInsets = WindowInsets.safeDrawing,
@@ -239,7 +285,6 @@ fun ThePerfectAppShell(
         composable(route = AppShellRoutes.BROWSER) {
           BrowserDestination(
             browserViewModel = browserViewModel,
-            vaultViewModel = vaultViewModel,
           )
         }
 
@@ -284,13 +329,11 @@ private data class ActiveIndexViewModels(
 @Composable
 private fun BrowserDestination(
   browserViewModel: BrowserUiViewModel,
-  vaultViewModel: VaultUiViewModel<*>,
 ) {
   val context = LocalContext.current
   val lifecycleOwner = LocalLifecycleOwner.current
   val scope = rememberCoroutineScope()
   val browserState by browserViewModel.uiState.collectAsState()
-  val vaultUiState by vaultViewModel.uiState.collectAsState()
 
   val safTreePickerLauncher = rememberLauncherForActivityResult(
     contract = ActivityResultContracts.OpenDocumentTree(),
@@ -310,14 +353,6 @@ private fun BrowserDestination(
 
   LaunchedEffect(browserViewModel) {
     browserViewModel.refreshAccessStatus()
-  }
-
-  LaunchedEffect(vaultUiState.vaultState, vaultUiState.items) {
-    val isUnlocked = vaultUiState.vaultState is VaultState.Unlocked
-    browserViewModel.updateVaultVisibility(
-      isUnlocked = isUnlocked,
-      items = if (isUnlocked) vaultUiState.items else emptyList(),
-    )
   }
 
   DisposableEffect(lifecycleOwner, browserViewModel) {
@@ -361,18 +396,14 @@ private fun BrowserDestination(
 private fun VaultDestination(
   vaultViewModel: VaultUiViewModel<*>,
 ) {
-  val context = LocalContext.current
   val scope = rememberCoroutineScope()
   val vaultState by vaultViewModel.uiState.collectAsState()
 
-  DisposableEffect(context) {
-    // Enable FLAG_SECURE only while the Vault destination is active, and clear it
-    // plus any open decrypted preview when navigating away.
-    val window = context.findActivity()?.window
-    window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+  // FLAG_SECURE is owned by ThePerfectAppShell so it also covers the Browser's vault section.
+  // Here we only clear any open decrypted preview when leaving the Vault tab.
+  DisposableEffect(vaultViewModel) {
     onDispose {
       vaultViewModel.closeItemPreview()
-      window?.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
     }
   }
 

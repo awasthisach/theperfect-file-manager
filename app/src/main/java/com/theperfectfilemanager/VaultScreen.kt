@@ -54,6 +54,8 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.SecureFlagPolicy
 import com.theperfect.core.model.VaultItemRecord
 import com.theperfect.core.model.security.VaultLockoutStatus
 import com.theperfect.core.model.security.VaultRecoveryReason
@@ -584,6 +586,7 @@ private fun VaultUnlockedContent(
   if (decryptedPreview != null) {
     AlertDialog(
       onDismissRequest = onClosePreview,
+      properties = DialogProperties(securePolicy = SecureFlagPolicy.SecureOn),
       title = { Text(text = decryptedPreview.displayName) },
       text = {
         Text(
@@ -682,6 +685,7 @@ private fun AddEncryptedNoteDialog(
       content = ""
       onDismiss()
     },
+    properties = DialogProperties(securePolicy = SecureFlagPolicy.SecureOn),
     title = { Text(text = stringResource(R.string.vault_add_note_dialog_title)) },
     text = {
       Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
