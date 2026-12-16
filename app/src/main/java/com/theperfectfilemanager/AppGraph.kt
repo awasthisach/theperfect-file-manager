@@ -12,6 +12,7 @@ import com.theperfect.core.model.search.FileInventoryEnumerator
 import com.theperfect.core.model.search.FileInventoryStore
 import com.theperfect.core.model.search.IndexControlStore
 import com.theperfect.core.model.search.IndexScanPolicy
+import com.theperfect.core.model.search.IndexedFileMetadata
 import com.theperfect.core.model.search.OcrTextStore
 import com.theperfect.core.model.search.StorageVolumeProvider
 import com.theperfect.core.search.LocalFileSearchCoordinator
@@ -19,6 +20,9 @@ import com.theperfect.core.search.ResumableIndexController
 import com.theperfect.core.model.browser.DirectDirectoryBrowser
 import com.theperfect.core.model.browser.SafTreeBrowser
 import com.theperfect.core.model.browser.SafTreeGrantStore
+import com.theperfect.core.ocr.AndroidOcrPageDecoder
+import com.theperfect.core.ocr.MlKitBundledTextRecognizer
+import com.theperfect.core.ocr.OnDeviceOcrProcessor
 import com.theperfect.core.security.AndroidKeystoreKekProvider
 import com.theperfect.core.security.FileLockoutStateStore
 import com.theperfect.core.security.FileVaultKeyEnvelopeStore
@@ -148,6 +152,30 @@ class AppGraph(
     LocalFileInventoryEnumerator(volumeProvider = storageVolumeProvider)
   }
 
+  private val ocrLatinRecognizer: MlKitBundledTextRecognizer by lazy {
+    MlKitBundledTextRecognizer.latin()
+  }
+
+  private val ocrDevanagariRecognizer: MlKitBundledTextRecognizer by lazy {
+    MlKitBundledTextRecognizer.devanagari()
+  }
+
+  private val ocrPageDecoder: AndroidOcrPageDecoder by lazy { AndroidOcrPageDecoder() }
+
+  /**
+   * Builds the OCR hook for one vault session. Recognizers are app-lifetime and shared,
+   * so the processor is never closed here.
+   */
+  private fun ocrIndexHook(ocrTextStore: OcrTextStore): suspend (IndexedFileMetadata) -> Unit {
+    val processor = OnDeviceOcrProcessor(
+      latinRecognizer = ocrLatinRecognizer,
+      devanagariRecognizer = ocrDevanagariRecognizer,
+      pageDecoder = ocrPageDecoder,
+      ocrTextStore = ocrTextStore,
+    )
+    return { file -> processor.processFile(file, basePolicyProvider(), clockEpochMs()) }
+  }
+
   fun openEncryptedVaultSession(keyMaterial: DatabaseKeyMaterial): EncryptedVaultSession =
     encryptedDatabaseFactory.openSession(appContext, keyMaterial)
 
@@ -202,6 +230,7 @@ class AppGraph(
       basePolicyProvider = basePolicyProvider,
       clockEpochMs = clockEpochMs,
       allFilesAccessGate = allFilesAccessGate,
+      onFileIndexed = stores?.let { ocrIndexHook(it.ocrTextStore) } ?: NoOpIndexHook,
     )
 
   fun createSettingsViewModel(
@@ -227,9 +256,12 @@ class AppGraph(
     enumerator = fileInventoryEnumerator,
     deviceHealthProvider = deviceHealthProvider,
     clockEpochMs = clockEpochMs,
+    onFileIndexed = stores?.let { ocrIndexHook(it.ocrTextStore) } ?: NoOpIndexHook,
     onIndexMutated = onIndexMutated,
   )
 }
+
+internal val NoOpIndexHook: suspend (IndexedFileMetadata) -> Unit = {}
 
 internal fun defaultSearchScanPolicy(appContext: Context): IndexScanPolicy = IndexScanPolicy(
   vaultRootPaths = buildSet {
@@ -254,6 +286,7 @@ internal fun createSearchViewModel(
   basePolicyProvider: () -> IndexScanPolicy,
   clockEpochMs: () -> Long = System::currentTimeMillis,
   allFilesAccessGate: AllFilesAccessGate = AllFilesAccessGate { AllFilesAccessStatus.GRANTED },
+  onFileIndexed: suspend (IndexedFileMetadata) -> Unit = NoOpIndexHook,
 ): SearchUiViewModel {
   if (
     fileInventoryStore == null ||
@@ -276,6 +309,7 @@ internal fun createSearchViewModel(
     embeddingIndexStore = embeddingIndexStore,
     indexControlStore = indexControlStore,
     deviceHealthProvider = deviceHealthProvider,
+    onFileIndexed = onFileIndexed,
   )
   return SearchUiViewModel(
     searchCoordinator = coordinator,
@@ -298,6 +332,7 @@ internal fun createSettingsViewModel(
   enumerator: FileInventoryEnumerator,
   deviceHealthProvider: DeviceHealthProvider,
   clockEpochMs: () -> Long = System::currentTimeMillis,
+  onFileIndexed: suspend (IndexedFileMetadata) -> Unit = NoOpIndexHook,
   onIndexMutated: suspend () -> Unit = {},
 ): SettingsUiViewModel {
   val allStoresPresent =
@@ -314,6 +349,7 @@ internal fun createSettingsViewModel(
       embeddingIndexStore = embeddingIndexStore,
       indexControlStore = indexControlStore,
       deviceHealthProvider = deviceHealthProvider,
+      onFileIndexed = onFileIndexed,
     )
   } else {
     null
