@@ -22,6 +22,10 @@ class AppGraphBrowserWiringPolicyTest {
     val root = repoRoot()
     val appGraph = File(root, "app/src/main/java/com/theperfectfilemanager/AppGraph.kt").readText()
     val mainActivity = File(root, "app/src/main/java/com/theperfectfilemanager/MainActivity.kt").readText()
+    val retainedOwner = File(
+      root,
+      "app/src/main/java/com/theperfectfilemanager/MainActivityViewModel.kt",
+    ).readText()
 
     assertTrue("AppGraph must expose the BrowserUiViewModel factory",
       appGraph.contains("fun createBrowserViewModel(): BrowserUiViewModel"))
@@ -33,9 +37,17 @@ class AppGraphBrowserWiringPolicyTest {
       appGraph.contains("add(vaultBlobsDir.canonicalPath)"))
     assertTrue("Browser factory must exclude the Vault security directory",
       appGraph.contains("add(securityDir.canonicalPath)"))
-    assertTrue("MainActivity must create the browser ViewModel from AppGraph",
-      mainActivity.contains("appGraph.createBrowserViewModel()"))
-    assertTrue("MainActivity must pass the browser ViewModel to AppShell",
-      mainActivity.contains("browserViewModel = browserViewModel"))
+    assertTrue(
+      "Browser factory must exclude the Vault database directory",
+      Regex(
+        """appContext\.getDatabasePath\("the_perfect_vault\.db"\)\s*\.parentFile\s*\?\.canonicalPath\s*\?\.let\(::add\)""",
+      ).containsMatchIn(appGraph),
+    )
+    assertTrue("Retained owner must store the Browser ViewModel created by AppGraph",
+      retainedOwner.contains(
+        "val browserViewModel: BrowserUiViewModel = appGraph.createBrowserViewModel()",
+      ))
+    assertTrue("MainActivity must pass the retained browser ViewModel to AppShell",
+      mainActivity.contains("browserViewModel = retainedState.browserViewModel"))
   }
 }
