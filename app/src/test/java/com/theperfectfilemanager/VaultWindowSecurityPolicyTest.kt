@@ -89,12 +89,10 @@ class VaultWindowSecurityPolicyTest {
       shell.contains("Lifecycle.Event.ON_STOP") && shell.contains("vaultViewModel.closeItemPreview()"),
     )
 
-    val vaultScreen = File(
-      listOf(
-        File("src/main/java/com/theperfectfilemanager/VaultScreen.kt"),
-        File("app/src/main/java/com/theperfectfilemanager/VaultScreen.kt"),
-      ).firstOrNull { it.exists() } ?: error("VaultScreen.kt not found"),
-    ).readText()
+    val vaultScreen = listOf(
+      File("src/main/java/com/theperfectfilemanager/VaultScreen.kt"),
+      File("app/src/main/java/com/theperfectfilemanager/VaultScreen.kt"),
+    ).firstOrNull { it.exists() }?.readText() ?: error("VaultScreen.kt not found")
     val secureDialogs = vaultScreen.split("SecureFlagPolicy.SecureOn").size - 1
     assertTrue(
       "Both Vault AlertDialogs must set SecureFlagPolicy.SecureOn (found $secureDialogs)",
