@@ -206,6 +206,8 @@ class VaultUiViewModel<S : Closeable>(
           )
         }
         return false
+      } catch (e: CancellationException) {
+        throw e
       } catch (_: Throwable) {
         _uiState.update {
           it.copy(
@@ -239,6 +241,8 @@ class VaultUiViewModel<S : Closeable>(
         withContext(ioDispatcher) {
           sessionController.unlockWithPassphrase(passphraseCopy)
         }
+      } catch (e: CancellationException) {
+        throw e
       } catch (_: Throwable) {
         _uiState.update {
           it.copy(
@@ -383,6 +387,8 @@ class VaultUiViewModel<S : Closeable>(
         withContext(ioDispatcher) {
           sessionController.prepareKeystoreEnrollmentCipher()
         }
+      } catch (e: CancellationException) {
+        throw e
       } catch (_: Throwable) {
         _uiState.update {
           it.copy(
@@ -401,6 +407,8 @@ class VaultUiViewModel<S : Closeable>(
             cipher = encryptCipher,
           ),
         )
+      } catch (e: CancellationException) {
+        throw e
       } catch (_: Throwable) {
         _uiState.update {
           it.copy(
@@ -431,6 +439,8 @@ class VaultUiViewModel<S : Closeable>(
               )
             }
             return false
+          } catch (e: CancellationException) {
+            throw e
           } catch (_: Throwable) {
             _uiState.update {
               it.copy(
@@ -519,6 +529,8 @@ class VaultUiViewModel<S : Closeable>(
       withContext(ioDispatcher) {
         sessionController.prepareKeystoreEnrollmentCipher()
       }
+    } catch (e: CancellationException) {
+      throw e
     } catch (_: Throwable) {
       _uiState.update {
         it.copy(
@@ -537,6 +549,8 @@ class VaultUiViewModel<S : Closeable>(
           cipher = encryptCipher,
         ),
       )
+    } catch (e: CancellationException) {
+      throw e
     } catch (_: Throwable) {
       _uiState.update {
         it.copy(
@@ -565,6 +579,8 @@ class VaultUiViewModel<S : Closeable>(
         } catch (_: VaultLockedException) {
           handleSessionLockedError()
           false
+        } catch (e: CancellationException) {
+          throw e
         } catch (_: Throwable) {
           _uiState.update {
             it.copy(
@@ -689,6 +705,8 @@ class VaultUiViewModel<S : Closeable>(
       withContext(ioDispatcher) {
         sessionController.prepareKeystoreUnlockCipher()
       }
+    } catch (e: CancellationException) {
+      throw e
     } catch (_: Throwable) {
       _uiState.update {
         it.copy(
@@ -719,6 +737,8 @@ class VaultUiViewModel<S : Closeable>(
           cipher = decryptCipher,
         ),
       )
+    } catch (e: CancellationException) {
+      throw e
     } catch (_: Throwable) {
       _uiState.update {
         it.copy(
@@ -738,6 +758,8 @@ class VaultUiViewModel<S : Closeable>(
           withContext(ioDispatcher) {
             sessionController.unlockWithAuthenticatedKeystoreCipher(authResult.authenticatedCipher)
           }
+        } catch (e: CancellationException) {
+          throw e
         } catch (_: Throwable) {
           _uiState.update {
             it.copy(
@@ -939,6 +961,8 @@ class VaultUiViewModel<S : Closeable>(
     } catch (_: VaultLockedException) {
       handleSessionLockedError()
       return null
+    } catch (e: CancellationException) {
+      throw e
     } catch (_: Throwable) {
       _uiState.update {
         it.copy(
@@ -1015,6 +1039,8 @@ class VaultUiViewModel<S : Closeable>(
         )
       }
       return null
+    } catch (e: CancellationException) {
+      throw e
     } catch (_: Throwable) {
       _uiState.update {
         it.copy(
@@ -1061,6 +1087,8 @@ class VaultUiViewModel<S : Closeable>(
     } catch (_: VaultLockedException) {
       handleSessionLockedError()
       return false
+    } catch (e: CancellationException) {
+      throw e
     } catch (_: Throwable) {
       _uiState.update {
         it.copy(
@@ -1131,6 +1159,8 @@ class VaultUiViewModel<S : Closeable>(
       startObservingItems(repo)
     } catch (_: VaultLockedException) {
       handleSessionLockedError()
+    } catch (e: CancellationException) {
+      throw e
     } catch (_: Throwable) {
       _uiState.update {
         it.copy(
@@ -1172,6 +1202,8 @@ class VaultUiViewModel<S : Closeable>(
         }
       } catch (cancelled: CancellationException) {
         throw cancelled
+      } catch (e: CancellationException) {
+        throw e
       } catch (_: Throwable) {
         if (sessionController.state.value !is VaultState.Unlocked) {
           _uiState.update { it.copy(items = emptyList(), decryptedPreview = null) }
