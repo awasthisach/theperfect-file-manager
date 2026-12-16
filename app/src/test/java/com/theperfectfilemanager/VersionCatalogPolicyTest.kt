@@ -149,8 +149,8 @@ class VersionCatalogPolicyTest {
     assertTrue(".github/workflows/ci.yml must exist", ciWorkflow.exists())
     val yaml = ciWorkflow.readText()
     assertTrue(
-      ".github/workflows/ci.yml must use actions/setup-java@v5",
-      yaml.contains("uses: actions/setup-java@v5"),
+      ".github/workflows/ci.yml must pin actions/setup-java to a v5 commit SHA",
+      Regex("""uses: actions/setup-java@[0-9a-f]{40} # v5""").containsMatchIn(yaml),
     )
     assertFalse(
       ".github/workflows/ci.yml must not use deprecated actions/setup-java@v4",
