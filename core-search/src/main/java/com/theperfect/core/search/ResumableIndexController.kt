@@ -95,7 +95,7 @@ class ResumableIndexController(
     }
   }
 
-  suspend fun removeExcludedFolder(folderPath: String) {
+  suspend fun removeExcludedFolder(folderPath: String): Unit = withContext(Dispatchers.IO) {
     val canonical = canonicalPathOrNull(File(folderPath)) ?: folderPath.trim()
     indexControlStore.removeExcludedFolder(canonical)
   }
