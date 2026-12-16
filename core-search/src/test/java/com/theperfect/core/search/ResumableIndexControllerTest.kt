@@ -676,4 +676,48 @@ class ResumableIndexControllerTest {
       callerDispatcher.close()
     }
   }
+
+  @Test
+  fun removeExcludedFolder_runsStoreAndCanonicalizationOffCallerThread() {
+    val callerThreadName = "test-caller-main-thread"
+    val callerDispatcher = Executors.newSingleThreadExecutor { runnable ->
+      Thread(runnable, callerThreadName)
+    }.asCoroutineDispatcher()
+
+    try {
+      val control = FakeControlStore()
+      val storeThread = AtomicReference<Thread?>(null)
+      val spyControl = object : IndexControlStore by control {
+        override suspend fun removeExcludedFolder(canonicalPath: String) {
+          storeThread.set(Thread.currentThread())
+          control.removeExcludedFolder(canonicalPath)
+        }
+      }
+      val controller = ResumableIndexController(
+        enumerator = FileInventoryEnumerator { _, _ ->
+          InventoryEnumerationResult(emptyList(), emptyList(), setOf("primary"))
+        },
+        fileInventoryStore = FakeInventoryStore(),
+        ocrTextStore = FakeOcrStore(),
+        embeddingIndexStore = FakeEmbeddingStore(),
+        indexControlStore = spyControl,
+      )
+
+      runBlocking(callerDispatcher) {
+        assertTrue(
+          "Test must start on the named caller dispatcher thread",
+          Thread.currentThread().name.startsWith(callerThreadName),
+        )
+        controller.removeExcludedFolder("/storage/primary/PrivateFolder")
+      }
+
+      assertNotNull("Store must have been called", storeThread.get())
+      assertFalse(
+        "removeExcludedFolder must not run store or canonicalization on caller thread: ${storeThread.get()?.name}",
+        storeThread.get()!!.name.startsWith(callerThreadName),
+      )
+    } finally {
+      callerDispatcher.close()
+    }
+  }
 }
