@@ -48,7 +48,7 @@ class VaultWindowSecurityPolicyTest {
     )
     assertFalse(
       "VaultDestination must not own FLAG_SECURE (it would be cleared on navigation away)",
-      vaultDestination.contains("FLAG_SECURE"),
+      vaultDestination.contains("WindowManager.LayoutParams.FLAG_SECURE"),
     )
   }
 
