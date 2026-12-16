@@ -85,6 +85,9 @@ jobs:
           KEYSTORE_PATH="$KS" STORE_PASSWORD="$PW" KEY_PASSWORD="$PW" \
             ./gradlew :app:assembleRelease --stacktrace --console=plain
 
+      - name: Generate SBOM (CycloneDX, app runtime dependencies)
+        run: ./gradlew :app:cyclonedxBom --console=plain
+
       - name: Upload Lint & Test Reports
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -95,3 +98,5 @@ jobs:
             **/build/reports/lint-results-*.xml
             **/build/reports/tests/testDebugUnitTest/**
             **/build/test-results/testDebugUnitTest/*.xml
+            **/build/reports/*bom*.json
+            **/build/reports/*bom*.xml
