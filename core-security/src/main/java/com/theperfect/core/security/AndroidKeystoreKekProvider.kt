@@ -106,6 +106,7 @@ class AndroidKeystoreKekProvider(
         KeyProperties.AUTH_BIOMETRIC_STRONG or KeyProperties.AUTH_DEVICE_CREDENTIAL,
       )
     } else {
+      // API 26-29 only: setUserAuthenticationParameters requires API 30+, so the deprecated call is intentional.
       @Suppress("DEPRECATION")
       builder.setUserAuthenticationValidityDurationSeconds(-1)
     }

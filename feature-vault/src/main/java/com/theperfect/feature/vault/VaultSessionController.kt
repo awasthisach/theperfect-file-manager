@@ -378,11 +378,13 @@ class VaultSessionController<S : Closeable>(
     }
   }
 
+  // Kotlin does not expose Object.wait on Any; java.lang.Object cast is the required monitor call.
   @Suppress("PLATFORM_CLASS_MAPPED_TO_KOTLIN")
   private fun waitForSessionOperationLocked() {
     (stateLock as java.lang.Object).wait()
   }
 
+  // Pairs with waitForSessionOperationLocked: Object.notifyAll on the same monitor.
   @Suppress("PLATFORM_CLASS_MAPPED_TO_KOTLIN")
   private fun notifySessionWaitersLocked() {
     (stateLock as java.lang.Object).notifyAll()
