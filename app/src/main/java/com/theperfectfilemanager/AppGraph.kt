@@ -182,7 +182,14 @@ class AppGraph(
   )
 
   fun createSearchViewModel(session: EncryptedVaultSession? = null): SearchUiViewModel =
-    createSearchViewModel(session?.toSearchIndexStores())
+    createSearchViewModel(session?.let(::sessionBoundIndexStores))
+
+  private fun sessionBoundIndexStores(session: EncryptedVaultSession): SearchIndexStores =
+    sessionBoundIndexStores(
+      controller = vaultSessionController,
+      expectedSession = session,
+      storesForSession = EncryptedVaultSession::toSearchIndexStores,
+    )
 
   fun createSearchViewModel(stores: SearchIndexStores?): SearchUiViewModel =
     createSearchViewModel(
@@ -201,7 +208,7 @@ class AppGraph(
     session: EncryptedVaultSession? = null,
     onIndexMutated: suspend () -> Unit = {},
   ): SettingsUiViewModel = createSettingsViewModel(
-    stores = session?.toSearchIndexStores(),
+    stores = session?.let(::sessionBoundIndexStores),
     onIndexMutated = onIndexMutated,
   )
 

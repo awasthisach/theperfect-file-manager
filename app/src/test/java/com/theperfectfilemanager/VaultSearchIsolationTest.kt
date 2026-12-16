@@ -21,6 +21,9 @@ import com.theperfect.core.model.search.OcrTextStore
 import com.theperfect.core.model.search.StorageVolumeDescriptor
 import com.theperfect.core.model.search.StorageVolumeKind
 import com.theperfect.core.model.search.StorageVolumeProvider
+import com.theperfect.core.model.security.VaultLockedException
+import com.theperfect.core.model.security.VaultState
+import com.theperfect.core.model.security.VaultUnlockOutcome
 import com.theperfect.core.security.AndroidKeystoreKekProvider
 import com.theperfect.core.security.FileLockoutStateStore
 import com.theperfect.core.security.FileVaultKeyEnvelopeStore
@@ -41,14 +44,20 @@ import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.fail
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -61,9 +70,13 @@ class VaultSearchIsolationTest {
 
   private class InMemoryFileInventoryStore : FileInventoryStore {
     val map = linkedMapOf<String, IndexedFileMetadata>()
+    var getAllCalls: Int = 0
     private val flow = MutableStateFlow<List<IndexedFileMetadata>>(emptyList())
     override fun observeIndexedFiles(): Flow<List<IndexedFileMetadata>> = flow
-    override suspend fun getAllIndexedFiles(): List<IndexedFileMetadata> = map.values.toList()
+    override suspend fun getAllIndexedFiles(): List<IndexedFileMetadata> {
+      getAllCalls += 1
+      return map.values.toList()
+    }
     override suspend fun upsertFile(record: IndexedFileMetadata) {
       map[record.canonicalPath] = record
       flow.value = map.values.toList()
@@ -182,7 +195,19 @@ class VaultSearchIsolationTest {
     val keyMaterial: DatabaseKeyMaterial,
     val catalog: VaultCatalogRepository,
   ) : Closeable {
-    override fun close() = Unit
+    val inventoryStore = InMemoryFileInventoryStore()
+    val indexStores = SearchIndexStores(
+      fileInventoryStore = inventoryStore,
+      ocrTextStore = InMemoryOcrTextStore(),
+      embeddingIndexStore = InMemoryEmbeddingIndexStore(),
+      indexControlStore = InMemoryIndexControlStore(),
+    )
+    var closed: Boolean = false
+      private set
+
+    override fun close() {
+      closed = true
+    }
   }
 
   private class FakeKeystoreKekProvider : KeystoreKekProvider {
@@ -331,9 +356,87 @@ class VaultSearchIsolationTest {
     }
   }
 
+  @Test
+  fun sessionBoundStores_rejectStaleReferencesAfterLockAndUnlock() = runBlocking {
+    val securityDir = tempFolder.newFolder("session_bound_security")
+    val keyManager = VaultKeyManager(
+      keystoreKekProvider = FakeKeystoreKekProvider(),
+      passphraseKeyWrapper = PassphraseKeyWrapper(iterations = 10_000),
+      envelopeStore = FileVaultKeyEnvelopeStore(File(securityDir, "key_envelopes.properties")),
+      lockoutController = PersistedVaultLockoutController(
+        store = FileLockoutStateStore(File(securityDir, "lockout_state.properties")),
+      ),
+    )
+    val sessions = mutableListOf<FakeVaultSession>()
+    val sessionController = VaultSessionController(
+      keyManager = keyManager,
+      sessionOpener = { keyMaterial ->
+        FakeVaultSession(keyMaterial, InMemoryVaultCatalogRepository()).also(sessions::add)
+      },
+      monotonicClock = { 10_000L },
+    )
+    val passphrase = "session-bound-test-passphrase".toCharArray()
+
+    try {
+      sessionController.initializeWithPassphraseOnly(passphrase.copyOf(), nowElapsedMs = 10_000L)
+      val firstSession = sessions.single()
+      val staleStores = sessionBoundIndexStores(sessionController, firstSession) { it.indexStores }
+
+      assertTrue(staleStores.fileInventoryStore.getAllIndexedFiles().isEmpty())
+      assertEquals(1, firstSession.inventoryStore.getAllCalls)
+
+      sessionController.lock(nowElapsedMs = 10_001L)
+      assertTrue(firstSession.closed)
+      assertVaultLocked { staleStores.fileInventoryStore.getAllIndexedFiles() }
+      assertVaultLocked { staleStores.ocrTextStore.getAllOcrRecords() }
+      assertVaultLocked { staleStores.embeddingIndexStore.getAllEmbeddings() }
+      assertVaultLocked { staleStores.indexControlStore.getCheckpoint() }
+      assertEquals(1, firstSession.inventoryStore.getAllCalls)
+
+      val unlockOutcome = sessionController.unlockWithPassphrase(passphrase.copyOf(), nowElapsedMs = 10_000L)
+      assertTrue(
+        "Expected test Vault unlock to succeed: $unlockOutcome",
+        unlockOutcome is VaultUnlockOutcome.Success,
+      )
+      assertVaultLocked { staleStores.fileInventoryStore.getAllIndexedFiles() }
+      assertVaultLocked { staleStores.ocrTextStore.getAllOcrRecords() }
+      assertVaultLocked { staleStores.embeddingIndexStore.getAllEmbeddings() }
+      assertVaultLocked { staleStores.indexControlStore.getCheckpoint() }
+      assertEquals(1, firstSession.inventoryStore.getAllCalls)
+
+      assertEquals(2, sessions.size)
+      val replacementSession = sessions.last()
+      val activeStores = sessionBoundIndexStores(sessionController, replacementSession) { it.indexStores }
+      assertTrue(activeStores.fileInventoryStore.getAllIndexedFiles().isEmpty())
+      assertEquals(1, replacementSession.inventoryStore.getAllCalls)
+
+      val observationStarted = CompletableDeferred<Unit>()
+      val observation = launch(Dispatchers.IO) {
+        activeStores.fileInventoryStore.observeIndexedFiles().collect {
+          observationStarted.complete(Unit)
+        }
+      }
+      observationStarted.await()
+      val lock = async(Dispatchers.Default) { sessionController.lock(nowElapsedMs = 10_003L) }
+      assertTrue(withTimeout(5_000L) { lock.await() } is VaultState.Locked)
+      observation.join()
+    } finally {
+      sessionController.close()
+      passphrase.fill('\u0000')
+    }
+  }
+
   private fun repoRoot(): File {
     val cwd = File(System.getProperty("user.dir") ?: ".")
     return if (File(cwd, "settings.gradle.kts").exists()) cwd else cwd.parentFile
+  }
+
+  private suspend fun assertVaultLocked(operation: suspend () -> Unit) {
+    try {
+      operation()
+      fail("A stale index store must reject access.")
+    } catch (_: VaultLockedException) {
+    }
   }
 
   @Test

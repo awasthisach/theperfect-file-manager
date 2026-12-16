@@ -6,16 +6,11 @@ import androidx.activity.enableEdgeToEdge
 import androidx.fragment.app.FragmentActivity
 import com.theperfect.core.data.db.EncryptedVaultSession
 import com.theperfect.feature.browser.BrowserUiViewModel
-import com.theperfect.feature.search.SearchUiViewModel
-import com.theperfect.feature.settings.SettingsUiViewModel
 import com.theperfect.feature.vault.VaultUiViewModel
 import com.theperfectfilemanager.ui.theme.ThePerfectTheme
 
 class MainActivity : FragmentActivity() {
   private val appGraph: AppGraph by lazy { AppGraph(applicationContext) }
-  private val searchViewModel: SearchUiViewModel by lazy {
-    appGraph.createSearchViewModel(session = null)
-  }
   private val browserViewModel: BrowserUiViewModel by lazy {
     appGraph.createBrowserViewModel()
   }
@@ -24,12 +19,6 @@ class MainActivity : FragmentActivity() {
     vaultViewModelInitialized = true
     appGraph.createVaultViewModel()
   }
-  private val settingsViewModel: SettingsUiViewModel by lazy {
-    appGraph.createSettingsViewModel(
-      session = null,
-      onIndexMutated = { searchViewModel.refreshStatus() },
-    )
-  }
 
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
@@ -37,10 +26,9 @@ class MainActivity : FragmentActivity() {
     setContent {
       ThePerfectTheme {
         ThePerfectAppShell(
-          searchViewModel = searchViewModel,
+          appGraph = appGraph,
           browserViewModel = browserViewModel,
           vaultViewModel = vaultViewModel,
-          settingsViewModel = settingsViewModel,
         )
       }
     }

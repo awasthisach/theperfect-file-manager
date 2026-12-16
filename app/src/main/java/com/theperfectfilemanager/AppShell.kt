@@ -33,6 +33,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -63,6 +64,7 @@ import com.theperfect.core.model.search.IndexedFileMetadata
 import com.theperfect.core.model.search.InventoryEnumerationResult
 import com.theperfect.core.model.search.OcrTextRecord
 import com.theperfect.core.model.search.OcrTextStore
+import com.theperfect.core.model.security.VaultLockedException
 import com.theperfect.core.model.security.VaultState
 import com.theperfect.core.search.LocalFileSearchCoordinator
 import com.theperfect.core.search.ResumableIndexController
@@ -116,16 +118,43 @@ enum class AppDestination(
 
 @Composable
 fun ThePerfectAppShell(
-  searchViewModel: SearchUiViewModel,
+  appGraph: AppGraph,
   browserViewModel: BrowserUiViewModel,
   vaultViewModel: VaultUiViewModel<*>,
-  settingsViewModel: SettingsUiViewModel,
   modifier: Modifier = Modifier,
 ) {
   val navController = rememberNavController()
   val navBackStackEntry by navController.currentBackStackEntryAsState()
   val currentDestination = navBackStackEntry?.destination
   val scope = rememberCoroutineScope()
+  val vaultState by appGraph.vaultSessionController.state.collectAsState()
+  val vaultSessionGeneration by appGraph.vaultSessionController.sessionGeneration.collectAsState()
+  val isVaultUnlocked = vaultState is VaultState.Unlocked
+  val activeIndexViewModels = remember(appGraph, vaultSessionGeneration, isVaultUnlocked) {
+    if (!isVaultUnlocked) {
+      null
+    } else {
+      try {
+        appGraph.vaultSessionController.withUnlockedSession { session ->
+          val activeSearchViewModel = appGraph.createSearchViewModel(session = session)
+          val activeSettingsViewModel = appGraph.createSettingsViewModel(
+            session = session,
+            onIndexMutated = { activeSearchViewModel.refreshStatus() },
+          )
+          ActiveIndexViewModels(
+            search = activeSearchViewModel,
+            settings = activeSettingsViewModel,
+          )
+        }
+      } catch (_: VaultLockedException) {
+        null
+      }
+    }
+  }
+  val searchViewModel = activeIndexViewModels?.search
+    ?: remember(appGraph) { createUnwiredSearchViewModel() }
+  val settingsViewModel = activeIndexViewModels?.settings
+    ?: remember(appGraph) { appGraph.createSettingsViewModel(session = null) }
 
   Scaffold(
     modifier = modifier.fillMaxSize(),
@@ -175,6 +204,10 @@ fun ThePerfectAppShell(
           val context = LocalContext.current
           val lifecycleOwner = LocalLifecycleOwner.current
           val searchState by searchViewModel.uiState.collectAsState()
+
+          LaunchedEffect(searchViewModel) {
+            searchViewModel.refreshStatus()
+          }
 
           DisposableEffect(lifecycleOwner, searchViewModel) {
             val observer = LifecycleEventObserver { _, event ->
@@ -242,6 +275,11 @@ fun ThePerfectAppShell(
     }
   }
 }
+
+private data class ActiveIndexViewModels(
+  val search: SearchUiViewModel,
+  val settings: SettingsUiViewModel,
+)
 
 @Composable
 private fun BrowserDestination(

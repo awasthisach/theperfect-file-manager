@@ -23,6 +23,11 @@ import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.yield
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -106,10 +111,12 @@ class VaultSessionControllerTest {
     )
 
     assertEquals(VaultState.Uninitialized, controller.state.value)
+    assertEquals(0L, controller.sessionGeneration.value)
 
     // Initialize with passphrase -> automatically unlocked and session opened.
     val unlockedState = controller.initializeWithPassphraseOnly("my-strong-vault-passphrase-99".toCharArray(), now)
     assertTrue(unlockedState is VaultState.Unlocked)
+    assertEquals(1L, controller.sessionGeneration.value)
     unlockedState as VaultState.Unlocked
     assertEquals(now, unlockedState.unlockedAtElapsedMs)
     assertEquals(now, unlockedState.lastActivityElapsedMs)
@@ -127,6 +134,7 @@ class VaultSessionControllerTest {
     // Explicit lock closes DB session and wipes DatabaseKeyMaterial.
     val lockedState = controller.lock(now + 15_000L)
     assertTrue(lockedState is VaultState.Locked)
+    assertEquals(2L, controller.sessionGeneration.value)
     assertTrue("Locking vault must close active DB session", openedSessions[0].closed)
     assertTrue("Locking vault must wipe DatabaseKeyMaterial", openedSessions[0].openedKeyMaterial.isWiped())
 
@@ -137,11 +145,13 @@ class VaultSessionControllerTest {
     } catch (e: VaultLockedException) {
       lockedError = e
     }
+
     assertNotNull("Locked vault must block session access in domain layer", lockedError)
 
     // Unlock again, then advance clock past idle timeout -> automatic lock & wipe!
     val unlockOutcome = controller.unlockWithPassphrase("my-strong-vault-passphrase-99".toCharArray(), now + 20_000L)
     assertEquals(VaultUnlockOutcome.Success(VaultAuthMethod.PASSPHRASE_KDF), unlockOutcome)
+    assertEquals(3L, controller.sessionGeneration.value)
     assertEquals(2, openedSessions.size)
     assertFalse(openedSessions[1].closed)
 
@@ -154,8 +164,59 @@ class VaultSessionControllerTest {
     }
     assertNotNull("Idle timeout must auto-lock vault and reject access", idleError)
     assertTrue(controller.state.value is VaultState.Locked)
+    assertEquals(4L, controller.sessionGeneration.value)
     assertTrue("Auto-lock must close DB session", openedSessions[1].closed)
     assertTrue("Auto-lock must wipe DatabaseKeyMaterial", openedSessions[1].openedKeyMaterial.isWiped())
+  }
+
+  @Test
+  fun lock_waitsForSuspendingSessionOperationsBeforeClosingDatabase() = runBlocking {
+    val dir = tempFolder.newFolder("vault_suspending_session")
+    val controller = VaultSessionController(
+      keyManager = VaultKeyManager(
+        keystoreKekProvider = InMemoryFakeKeystore(),
+        passphraseKeyWrapper = PassphraseKeyWrapper(iterations = 10_000),
+        envelopeStore = FileVaultKeyEnvelopeStore(File(dir, "env.properties")),
+        lockoutController = PersistedVaultLockoutController(
+          FileLockoutStateStore(File(dir, "lockout.properties")),
+        ),
+      ),
+      sessionOpener = { keyMaterial -> FakeSession(keyMaterial) },
+      monotonicClock = { 100_000L },
+    )
+    controller.initializeWithPassphraseOnly(
+      "suspending-session-test-passphrase".toCharArray(),
+      nowElapsedMs = 100_000L,
+    )
+
+    val operationStarted = CompletableDeferred<Unit>()
+    val finishOperation = CompletableDeferred<Unit>()
+    val operation = async(Dispatchers.IO) {
+      controller.withUnlockedSessionSuspending(nowElapsedMs = 100_001L) { session ->
+        operationStarted.complete(Unit)
+        finishOperation.await()
+        session
+      }
+    }
+
+    try {
+      operationStarted.await()
+      val lockStarted = CompletableDeferred<Unit>()
+      val lock = async(Dispatchers.Default) {
+        lockStarted.complete(Unit)
+        controller.lock(nowElapsedMs = 100_002L)
+      }
+      lockStarted.await()
+      yield()
+      assertFalse("Lock must wait for active database operations", lock.isCompleted)
+
+      finishOperation.complete(Unit)
+      operation.await()
+      assertTrue(lock.await() is VaultState.Locked)
+    } finally {
+      finishOperation.complete(Unit)
+      controller.close()
+    }
   }
 
   @Test

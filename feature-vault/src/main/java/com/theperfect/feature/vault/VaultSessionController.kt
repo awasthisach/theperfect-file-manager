@@ -13,9 +13,11 @@ import com.theperfect.core.security.VaultKeyManager
 import java.io.Closeable
 import java.util.Arrays
 import javax.crypto.Cipher
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.withContext
 
 /**
  * Callback that opens an encrypted database session from derived [DatabaseKeyMaterial].
@@ -31,7 +33,8 @@ fun interface VaultDatabaseSessionOpener<S : Closeable> {
  * - Manages Locked / Unlocked / Uninitialized / RecoveryRequired transitions via [state].
  * - Enforces inactivity auto-lock via monotonic elapsed-realtime clock ([monotonicClock]) and
  *   treats any backward monotonic jump (reboot) as expired.
- * - Immediately closes the active database session and wipes in-memory key handles on lock().
+ * - Closes the active database session after in-flight operations finish and wipes in-memory keys
+ *   on lock().
  */
 class VaultSessionController<S : Closeable>(
   private val keyManager: VaultKeyManager,
@@ -50,9 +53,13 @@ class VaultSessionController<S : Closeable>(
   private var activeDatabaseKeyMaterial: DatabaseKeyMaterial? = null
   private var activeSession: S? = null
   private var lastActivityElapsedMs: Long? = null
+  private var activeSessionOperations: Int = 0
+  private var isSessionClosing: Boolean = false
 
   private val _state = MutableStateFlow(computeLockedOrUninitializedState(monotonicClock()))
   val state: StateFlow<VaultState> = _state.asStateFlow()
+  private val _sessionGeneration = MutableStateFlow(0L)
+  val sessionGeneration: StateFlow<Long> = _sessionGeneration.asStateFlow()
 
   fun refreshState(nowElapsedMs: Long = monotonicClock()): VaultState = synchronized(stateLock) {
     if (activeKeyHandle != null) {
@@ -149,6 +156,34 @@ class VaultSessionController<S : Closeable>(
     val session = activeSession ?: throw VaultLockedException("Vault session is not open.")
     touchActivityLocked(nowElapsedMs)
     block(session)
+  }
+
+  /**
+   * Executes a suspending operation against the active session and prevents it from being closed
+   * until the operation completes.
+   */
+  suspend fun <R> withUnlockedSessionSuspending(
+    nowElapsedMs: Long = monotonicClock(),
+    block: suspend (session: S) -> R,
+  ): R {
+    val session = synchronized(stateLock) {
+      requireActiveKeyHandleLocked(nowElapsedMs)
+      val active = activeSession ?: throw VaultLockedException("Vault session is not open.")
+      touchActivityLocked(nowElapsedMs)
+      activeSessionOperations += 1
+      active
+    }
+
+    try {
+      return withContext(Dispatchers.IO) { block(session) }
+    } finally {
+      synchronized(stateLock) {
+        activeSessionOperations -= 1
+        if (activeSessionOperations == 0) {
+          notifySessionWaitersLocked()
+        }
+      }
+    }
   }
 
   /**
@@ -264,6 +299,7 @@ class VaultSessionController<S : Closeable>(
     activeDatabaseKeyMaterial = dbKeyMaterial
     activeSession = openedSession
     lastActivityElapsedMs = nowElapsedMs
+    _sessionGeneration.value += 1L
 
     val unlocked = VaultState.Unlocked(
       authMethod = authMethod,
@@ -275,6 +311,11 @@ class VaultSessionController<S : Closeable>(
   }
 
   private fun lockInternal(nowElapsedMs: Long) {
+    isSessionClosing = true
+    if (activeSession != null) {
+      _sessionGeneration.value += 1L
+    }
+    waitForActiveSessionOperationsLocked()
     val session = activeSession
     activeSession = null
     try {
@@ -285,11 +326,15 @@ class VaultSessionController<S : Closeable>(
       activeKeyHandle?.wipe()
       activeKeyHandle = null
       lastActivityElapsedMs = null
+      isSessionClosing = false
       _state.value = computeLockedOrUninitializedState(nowElapsedMs)
     }
   }
 
   private fun requireActiveKeyHandleLocked(nowElapsedMs: Long): VaultKeyHandle {
+    if (isSessionClosing) {
+      throw VaultLockedException("Vault session is closing.")
+    }
     val handle = activeKeyHandle ?: throw VaultLockedException("Vault is locked.")
     if (isIdleTimedOut(nowElapsedMs)) {
       lockInternal(nowElapsedMs)
@@ -317,6 +362,30 @@ class VaultSessionController<S : Closeable>(
     if (current is VaultState.Unlocked) {
       _state.value = current.copy(lastActivityElapsedMs = nowElapsedMs)
     }
+  }
+
+  private fun waitForActiveSessionOperationsLocked() {
+    var interrupted = false
+    while (activeSessionOperations > 0) {
+      try {
+        waitForSessionOperationLocked()
+      } catch (_: InterruptedException) {
+        interrupted = true
+      }
+    }
+    if (interrupted) {
+      Thread.currentThread().interrupt()
+    }
+  }
+
+  @Suppress("PLATFORM_CLASS_MAPPED_TO_KOTLIN")
+  private fun waitForSessionOperationLocked() {
+    (stateLock as java.lang.Object).wait()
+  }
+
+  @Suppress("PLATFORM_CLASS_MAPPED_TO_KOTLIN")
+  private fun notifySessionWaitersLocked() {
+    (stateLock as java.lang.Object).notifyAll()
   }
 
   private fun computeLockedOrUninitializedState(nowElapsedMs: Long): VaultState {
