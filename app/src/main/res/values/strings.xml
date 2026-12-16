@@ -56,4 +56,6 @@
     <string name="vault_biometric_unlock_title">Unlock Vault</string>
     <string name="vault_biometric_unlock_subtitle">Verify with biometrics or device lock to decrypt your vault.</string>
     <string name="vault_biometric_negative_use_passphrase">Use recovery passphrase</string>
+    <string name="vault_unlock_biometric_action">Unlock with biometrics</string>
+    <string name="vault_enable_biometric_action">Enable biometric unlock</string>
 </resources>

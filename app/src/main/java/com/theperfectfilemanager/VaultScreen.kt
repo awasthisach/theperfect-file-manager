@@ -77,6 +77,8 @@ fun VaultScreen(
   onDeleteItem: (VaultItemRecord) -> Unit,
   onClosePreview: () -> Unit,
   onClearError: () -> Unit,
+  onUnlockWithBiometric: () -> Unit = {},
+  onEnableBiometric: () -> Unit = {},
   modifier: Modifier = Modifier,
 ) {
   Box(
@@ -102,6 +104,8 @@ fun VaultScreen(
           onUnlockWithPassphrase = onUnlockWithPassphrase,
           onRefreshLockoutStatus = onRefreshLockoutStatus,
           onClearError = onClearError,
+          hasKeystoreWrap = vaultState.hasKeystoreWrap,
+          onUnlockWithBiometric = onUnlockWithBiometric,
         )
       }
       is VaultState.Unlocked -> {
@@ -116,6 +120,7 @@ fun VaultScreen(
           onDeleteItem = onDeleteItem,
           onClosePreview = onClosePreview,
           onClearError = onClearError,
+          onEnableBiometric = onEnableBiometric,
         )
       }
       is VaultState.RecoveryRequired -> {
@@ -270,6 +275,8 @@ private fun VaultLockedContent(
   onUnlockWithPassphrase: (CharArray) -> Unit,
   onRefreshLockoutStatus: () -> Unit,
   onClearError: () -> Unit,
+  hasKeystoreWrap: Boolean,
+  onUnlockWithBiometric: () -> Unit,
 ) {
   var passphrase by remember { mutableStateOf("") }
 
@@ -358,6 +365,19 @@ private fun VaultLockedContent(
         Spacer(modifier = Modifier.width(8.dp))
       }
       Text(text = stringResource(R.string.vault_unlock_action))
+    }
+
+    if (hasKeystoreWrap) {
+      OutlinedButton(
+        onClick = onUnlockWithBiometric,
+        enabled = !isBusy && !lockoutStatus.isLockedOut,
+        modifier = Modifier
+          .fillMaxWidth()
+          .minimumInteractiveComponentSize()
+          .testTag("vault_unlock_biometric_button"),
+      ) {
+        Text(text = stringResource(R.string.vault_unlock_biometric_action))
+      }
     }
   }
 }
@@ -454,6 +474,7 @@ private fun VaultUnlockedContent(
   onDeleteItem: (VaultItemRecord) -> Unit,
   onClosePreview: () -> Unit,
   onClearError: () -> Unit,
+  onEnableBiometric: () -> Unit,
 ) {
   var showAddNoteDialog by remember { mutableStateOf(false) }
 
@@ -521,6 +542,17 @@ private fun VaultUnlockedContent(
           }
         }
       }
+    }
+
+    OutlinedButton(
+      onClick = onEnableBiometric,
+      enabled = !isBusy,
+      modifier = Modifier
+        .fillMaxWidth()
+        .minimumInteractiveComponentSize()
+        .testTag("vault_enable_biometric_button"),
+    ) {
+      Text(text = stringResource(R.string.vault_enable_biometric_action))
     }
 
     if (error != null) {
