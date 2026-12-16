@@ -6,7 +6,7 @@ plugins {
 
 android {
   namespace = "com.theperfectfilemanager"
-  compileSdk { version = release(36) { minorApiLevel = 1 } }
+  compileSdk { version = release(37) }
 
   defaultConfig {
     // Owner decision OD-03 (final): package & namespace com.theperfectfilemanager
