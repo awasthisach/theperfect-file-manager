@@ -79,4 +79,26 @@ class VaultWindowSecurityPolicyTest {
         shell.contains("vaultViewModel.refreshState()"),
     )
   }
+
+  @Test
+  fun decryptedPreviewIsClosedOnStopAndDialogsAreSecure() {
+    val source = appShellSource()
+    val shell = functionBody(source, "fun ThePerfectAppShell(")
+    assertTrue(
+      "ThePerfectAppShell must close the decrypted preview on ON_STOP",
+      shell.contains("Lifecycle.Event.ON_STOP") && shell.contains("vaultViewModel.closeItemPreview()"),
+    )
+
+    val vaultScreen = File(
+      listOf(
+        File("src/main/java/com/theperfectfilemanager/VaultScreen.kt"),
+        File("app/src/main/java/com/theperfectfilemanager/VaultScreen.kt"),
+      ).firstOrNull { it.exists() } ?: error("VaultScreen.kt not found"),
+    ).readText()
+    val secureDialogs = vaultScreen.split("SecureFlagPolicy.SecureOn").size - 1
+    assertTrue(
+      "Both Vault AlertDialogs must set SecureFlagPolicy.SecureOn (found $secureDialogs)",
+      secureDialogs >= 2,
+    )
+  }
 }

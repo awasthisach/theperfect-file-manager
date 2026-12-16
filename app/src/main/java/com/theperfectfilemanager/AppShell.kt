@@ -189,8 +189,11 @@ fun ThePerfectAppShell(
   // Idle auto-lock is enforced on resume from background, not only when the Vault tab is shown.
   DisposableEffect(lifecycleOwner, vaultViewModel) {
     val observer = LifecycleEventObserver { _, event ->
-      if (event == Lifecycle.Event.ON_RESUME) {
-        scope.launch { vaultViewModel.refreshState() }
+      when (event) {
+        Lifecycle.Event.ON_RESUME -> scope.launch { vaultViewModel.refreshState() }
+        // Do not leave a decrypted preview visible in the background or in Recents.
+        Lifecycle.Event.ON_STOP -> vaultViewModel.closeItemPreview()
+        else -> Unit
       }
     }
     lifecycleOwner.lifecycle.addObserver(observer)
