@@ -1,10 +1,13 @@
 package com.theperfect.feature.settings
 
 import com.theperfect.core.search.ResumableIndexController
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.withContext
 
 /**
  * Pure Kotlin ViewModel/controller for Item B4 Settings & Privacy.
@@ -22,15 +25,26 @@ class SettingsUiViewModel(
 ) {
   private val _uiState = MutableStateFlow(
     SettingsUiState(
-      selectedAutoLockTimeout = preferenceStore.readAutoLockTimeout(),
+      selectedAutoLockTimeout = VaultAutoLockTimeout.DEFAULT,
       isIndexStoreWired = isIndexStoreWired && indexController != null,
     )
   )
   val uiState: StateFlow<SettingsUiState> = _uiState.asStateFlow()
 
-  fun selectAutoLockTimeout(timeout: VaultAutoLockTimeout) {
+  suspend fun loadAutoLockTimeout() {
+    val saved = try {
+      withContext(Dispatchers.IO) { preferenceStore.readAutoLockTimeout() }
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      return
+    }
+    _uiState.update { it.copy(selectedAutoLockTimeout = saved) }
+  }
+
+  suspend fun selectAutoLockTimeout(timeout: VaultAutoLockTimeout) {
     try {
-      preferenceStore.writeAutoLockTimeout(timeout)
+      withContext(Dispatchers.IO) { preferenceStore.writeAutoLockTimeout(timeout) }
       val lockedImmediately = onApplyVaultIdleTimeoutMs(timeout.toMillis())
       _uiState.update {
         it.copy(
@@ -42,6 +56,8 @@ class SettingsUiViewModel(
           errorMessage = null,
         )
       }
+    } catch (e: CancellationException) {
+      throw e
     } catch (e: Exception) {
       _uiState.update {
         it.copy(

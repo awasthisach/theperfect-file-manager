@@ -310,11 +310,12 @@ fun ThePerfectAppShell(
         composable(route = AppShellRoutes.SETTINGS) {
           val settingsState by settingsViewModel.uiState.collectAsState()
           LaunchedEffect(settingsViewModel) {
+            settingsViewModel.loadAutoLockTimeout()
             settingsViewModel.refreshExcludedFolders()
           }
           SettingsScreen(
             state = settingsState,
-            onSelectAutoLockTimeout = settingsViewModel::selectAutoLockTimeout,
+            onSelectAutoLockTimeout = { timeout -> scope.launch { settingsViewModel.selectAutoLockTimeout(timeout) } },
             onDeleteEntireIndex = { scope.launch { settingsViewModel.deleteEntireIndex() } },
             onAddExcludedFolder = { path -> scope.launch { settingsViewModel.addExcludedFolder(path) } },
             onRemoveExcludedFolder = { path -> scope.launch { settingsViewModel.removeExcludedFolder(path) } },
