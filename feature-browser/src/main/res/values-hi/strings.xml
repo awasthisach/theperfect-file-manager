@@ -1,0 +1,31 @@
+<resources>
+    <string name="browser_screen_title">फ़ाइलें</string>
+    <string name="browser_navigate_up_cd">ऊपर जाएँ</string>
+    <string name="browser_refresh_cd">स्टोरेज एक्सेस ताज़ा करें</string>
+    <string name="browser_manage_gate_title">सभी-फ़ाइलों की एक्सेस ज़रूरी है (Android 11+)</string>
+    <string name="browser_manage_gate_body">Android 11 और उससे ऊपर (API 30+) पर डिवाइस स्टोरेज ब्राउज़ करने के लिए सभी-फ़ाइलों की एक्सेस लगती है (निजी उपयोग वाला build, S-2)। कोई फ़ाइल डिवाइस से बाहर नहीं जाती, और लॉक रहते Vault की फ़ाइलें छिपी रहती हैं।</string>
+    <string name="browser_manage_gate_open_settings">सभी-फ़ाइलों की एक्सेस सेटिंग्स खोलें</string>
+    <string name="browser_manage_gate_recheck">अनुमति की स्थिति जाँचें</string>
+    <string name="browser_saf_title">SAF से फ़ोल्डर एक्सेस (Android 8–10)</string>
+    <string name="browser_saf_subtitle">API 26–29 पर सभी-फ़ाइलों की एक्सेस समर्थित नहीं है, और पुरानी स्टोरेज अनुमतियाँ इस्तेमाल नहीं होतीं। नीचे Android Storage Access Framework (SAF) पिकर से फ़ोल्डर चुनें।</string>
+    <string name="browser_saf_pick_button">फ़ोल्डर चुनें (SAF)</string>
+    <string name="browser_saf_empty_grants">अभी कोई SAF फ़ोल्डर नहीं जोड़ा गया। ब्राउज़ करने के लिए \"फ़ोल्डर चुनें (SAF)\" दबाएँ।</string>
+    <string name="browser_saf_grant_subtitle">SAF डॉक्यूमेंट ट्री से दी गई एक्सेस</string>
+    <string name="browser_saf_remove_cd">दी गई फ़ोल्डर एक्सेस हटाएँ %1$s</string>
+    <string name="browser_manage_volumes_title">डिवाइस स्टोरेज वॉल्यूम</string>
+    <string name="browser_manage_volumes_subtitle">सभी-फ़ाइलों की एक्सेस (API 30+) से ब्राउज़ हो रहा है। ऐप के निजी Vault फ़ोल्डर सामान्य स्टोरेज ब्राउज़िंग से हमेशा बाहर रहते हैं।</string>
+    <string name="browser_manage_no_volumes">कोई माउंटेड स्टोरेज वॉल्यूम नहीं मिला।</string>
+    <string name="browser_volume_internal">इंटरनल स्टोरेज</string>
+    <string name="browser_volume_sd">हटाने योग्य SD कार्ड</string>
+    <string name="browser_open_volume_cd">स्टोरेज वॉल्यूम खोलें %1$s</string>
+    <string name="browser_empty_folder">यह फ़ोल्डर खाली है।</string>
+    <string name="browser_entry_folder_label">फ़ोल्डर</string>
+    <string name="browser_size_unknown">आकार अज्ञात</string>
+    <string name="browser_open_folder_cd">फ़ोल्डर खोलें %1$s</string>
+    <string name="browser_sort_name">नाम</string>
+    <string name="browser_sort_date">बदलाव की तारीख</string>
+    <string name="browser_sort_size">आकार</string>
+    <string name="browser_unlocked_vault_title">खुला Vault</string>
+    <string name="browser_unlocked_vault_subtitle">सिर्फ़ Vault खुला रहने पर दिखता है। Vault लॉक करते ही ये आइटम तुरंत छिप जाते हैं।</string>
+    <string name="browser_unlocked_vault_empty">Vault खुला है, पर अभी कोई आइटम सेव नहीं है।</string>
+</resources>
