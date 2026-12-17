@@ -59,8 +59,8 @@ class VaultWindowSecurityPolicyTest {
     val browserDestination = functionBody(source, "private fun BrowserDestination(")
 
     assertTrue(
-      "updateVaultVisibility must run from ThePerfectAppShell so it fires for every tab",
-      shell.contains("browserViewModel.updateVaultVisibility("),
+      "syncBrowserVaultVisibility must run from ThePerfectAppShell so it fires for every tab",
+      shell.contains("syncBrowserVaultVisibility("),
     )
     assertFalse(
       "BrowserDestination is unmounted off-tab, so it must not own the vault visibility sync",
