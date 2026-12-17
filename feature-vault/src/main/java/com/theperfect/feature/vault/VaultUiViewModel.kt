@@ -12,10 +12,6 @@ import com.theperfect.core.security.PassphrasePolicy
 import com.theperfect.core.security.VaultBlobCipher
 import java.io.Closeable
 import java.io.File
-import java.nio.file.AtomicMoveNotSupportedException
-import java.nio.file.Files
-import java.nio.file.StandardCopyOption
-import java.security.MessageDigest
 import java.util.Arrays
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
@@ -114,6 +110,7 @@ class VaultUiViewModel<S : Closeable>(
 ) : Closeable {
 
   private val scope = CoroutineScope(SupervisorJob() + ioDispatcher)
+  private val blobFiles = VaultBlobFiles(vaultBlobsDir)
   private var itemsObserverJob: Job? = null
 
   private val _uiState = MutableStateFlow(
@@ -915,10 +912,10 @@ class VaultUiViewModel<S : Closeable>(
 
         val itemId = idGenerator()
         val relativePath = "$itemId$BLOB_EXTENSION"
-        val targetFile = resolveBlobFileOrNull(relativePath)
+        val targetFile = blobFiles.resolveBlobFileOrNull(relativePath)
           ?: throw IllegalStateException("Invalid vault blob relative path.")
 
-        val contentSha256 = sha256Hex(plaintextBytes)
+        val contentSha256 = blobFiles.sha256Hex(plaintextBytes)
         val encryptedBytes = sessionController.withUnlockedFileBlobKey { blobKey ->
           blobCipher.encryptBytes(
             blobKey = blobKey,
@@ -927,7 +924,7 @@ class VaultUiViewModel<S : Closeable>(
           )
         }
 
-        writeBytesAtomically(targetFile, encryptedBytes)
+        blobFiles.writeBytesAtomically(targetFile, encryptedBytes)
 
         val record = VaultItemRecord(
           id = itemId,
@@ -984,7 +981,7 @@ class VaultUiViewModel<S : Closeable>(
     _uiState.update { it.copy(isBusy = true, error = null) }
     try {
       val preview = withContext(ioDispatcher) {
-        val blobFile = resolveBlobFileOrNull(item.storageRelativePath)
+        val blobFile = blobFiles.resolveBlobFileOrNull(item.storageRelativePath)
         if (blobFile == null || !blobFile.isFile) {
           return@withContext null
         }
@@ -1073,7 +1070,7 @@ class VaultUiViewModel<S : Closeable>(
       withContext(ioDispatcher) {
         val repo = sessionController.withUnlockedSession { catalogExtractor(it) }
         repo.deleteItem(item.id)
-        val blobFile = resolveBlobFileOrNull(item.storageRelativePath)
+        val blobFile = blobFiles.resolveBlobFileOrNull(item.storageRelativePath)
         if (blobFile != null && blobFile.exists()) {
           blobFile.delete()
         }
@@ -1248,59 +1245,6 @@ class VaultUiViewModel<S : Closeable>(
     )
   }
 
-  private fun resolveBlobFileOrNull(storageRelativePath: String): File? {
-    if (storageRelativePath.isBlank() || storageRelativePath.contains("..") || File(storageRelativePath).isAbsolute) {
-      return null
-    }
-    if (!vaultBlobsDir.exists()) {
-      vaultBlobsDir.mkdirs()
-    }
-    val canonicalRoot = vaultBlobsDir.canonicalFile
-    val candidate = File(canonicalRoot, storageRelativePath).canonicalFile
-    val rootPrefix = canonicalRoot.path + File.separator
-    return if (candidate.path.startsWith(rootPrefix)) candidate else null
-  }
-
-  private fun writeBytesAtomically(
-    targetFile: File,
-    bytes: ByteArray,
-  ) {
-    val parent = targetFile.parentFile ?: error("Vault blob file must have a parent directory.")
-    parent.mkdirs()
-    val tmpFile = File(parent, ".${targetFile.name}.tmp")
-    try {
-      tmpFile.writeBytes(bytes)
-      try {
-        Files.move(
-          tmpFile.toPath(),
-          targetFile.toPath(),
-          StandardCopyOption.REPLACE_EXISTING,
-          StandardCopyOption.ATOMIC_MOVE,
-        )
-      } catch (_: AtomicMoveNotSupportedException) {
-        Files.move(
-          tmpFile.toPath(),
-          targetFile.toPath(),
-          StandardCopyOption.REPLACE_EXISTING,
-        )
-      }
-    } catch (e: Exception) {
-      tmpFile.delete()
-      throw e
-    }
-  }
-
-  private fun sha256Hex(bytes: ByteArray): String {
-    val digest = MessageDigest.getInstance("SHA-256").digest(bytes)
-    val hex = StringBuilder(digest.size * 2)
-    for (b in digest) {
-      val v = b.toInt() and 0xFF
-      hex.append(HEX_CHARS[v ushr 4])
-      hex.append(HEX_CHARS[v and 0x0F])
-    }
-    return hex.toString()
-  }
-
   companion object {
     const val DEFAULT_FOLDER_ID: String = "vault-root"
     const val DEFAULT_FOLDER_NAME: String = "Vault"
@@ -1308,6 +1252,5 @@ class VaultUiViewModel<S : Closeable>(
     // In-memory text preview cap: larger blobs are not decrypted into the heap (A3, OOM guard).
     const val MAX_PREVIEW_BLOB_BYTES: Long = 2L * 1024L * 1024L
     const val MIME_TYPE_PLAIN_TEXT: String = "text/plain"
-    private val HEX_CHARS: CharArray = "0123456789abcdef".toCharArray()
   }
 }
