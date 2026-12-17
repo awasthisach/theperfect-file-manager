@@ -112,6 +112,7 @@ class VaultUiViewModel<S : Closeable>(
   private val scope = CoroutineScope(SupervisorJob() + ioDispatcher)
   private val blobFiles = VaultBlobFiles(vaultBlobsDir)
   private val previewReader = VaultItemPreviewReader(sessionController, blobCipher, blobFiles, ioDispatcher)
+  private val blobWriter = VaultBlobWriter(sessionController, blobCipher, blobFiles)
   private var itemsObserverJob: Job? = null
 
   private val _uiState = MutableStateFlow(
@@ -913,19 +914,9 @@ class VaultUiViewModel<S : Closeable>(
 
         val itemId = idGenerator()
         val relativePath = "$itemId$BLOB_EXTENSION"
-        val targetFile = blobFiles.resolveBlobFileOrNull(relativePath)
-          ?: throw IllegalStateException("Invalid vault blob relative path.")
-
-        val contentSha256 = blobFiles.sha256Hex(plaintextBytes)
-        val encryptedBytes = sessionController.withUnlockedFileBlobKey { blobKey ->
-          blobCipher.encryptBytes(
-            blobKey = blobKey,
-            blobId = itemId,
-            plaintext = plaintextBytes,
-          )
-        }
-
-        blobFiles.writeBytesAtomically(targetFile, encryptedBytes)
+        val written = blobWriter.writeEncryptedNote(itemId, relativePath, plaintextBytes)
+        val targetFile = written.file
+        val contentSha256 = written.contentSha256
 
         val record = VaultItemRecord(
           id = itemId,
