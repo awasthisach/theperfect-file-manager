@@ -1,0 +1,61 @@
+<resources>
+    <string name="search_screen_title">स्थानीय फ़ाइल खोज</string>
+    <string name="search_screen_subtitle">सिर्फ़ डिवाइस पर बना इंडेक्स। Vault फ़ोल्डर बाहर रखे जाते हैं।</string>
+    <string name="search_input_label">फ़ाइल का नाम या इंडेक्स किया गया टेक्स्ट खोजें</string>
+    <string name="search_input_placeholder">फ़ाइल का नाम या OCR शब्द लिखें</string>
+    <string name="search_action_submit">खोजें</string>
+    <string name="search_action_clear_cd">खोज क्वेरी साफ़ करें</string>
+    <string name="search_semantic_button_label">वेक्टर मैच मोड</string>
+    <string name="search_semantic_active_note">सत्यापित स्थानीय मॉडल से वेक्टर समानता मोड सक्रिय है।</string>
+    <string name="search_semantic_disabled_license_stop">वेक्टर खोज बंद (LICENSE_UNVERIFIED_STOP): अभी कोई लाइसेंस-स्वीकृत ऑन-डिवाइस एम्बेडिंग मॉडल इंस्टॉल नहीं है।</string>
+    <string name="search_semantic_disabled_model_missing">वेक्टर खोज बंद (MODEL_ASSET_MISSING): इस डिवाइस पर स्थानीय मॉडल फ़ाइल नहीं है।</string>
+    <string name="search_semantic_disabled_failed">वेक्टर खोज बंद (FAILED): ऑन-डिवाइस मॉडल शुरू नहीं हो सका।</string>
+    <string name="search_semantic_disabled_not_supported">वेक्टर खोज बंद (NOT_SUPPORTED): यहाँ ऑन-डिवाइस एम्बेडिंग मॉडल समर्थित नहीं है।</string>
+    <plurals name="search_readiness_indexing">
+        <item quantity="one">इंडेक्सिंग (%1$d / %2$d फ़ाइल)</item>
+        <item quantity="other">इंडेक्सिंग (%1$d / %2$d फ़ाइलें)</item>
+    </plurals>
+    <plurals name="search_readiness_ready">
+        <item quantity="one">तैयार (%1$d फ़ाइल इंडेक्स हुई)</item>
+        <item quantity="other">तैयार (%1$d फ़ाइलें इंडेक्स हुईं)</item>
+    </plurals>
+    <plurals name="search_readiness_partially_ready">
+        <item quantity="one">आंशिक रूप से तैयार (%1$d इंडेक्स, %2$d छोड़ी या लंबित फ़ाइल)</item>
+        <item quantity="other">आंशिक रूप से तैयार (%1$d इंडेक्स, %2$d छोड़ी या लंबित फ़ाइलें)</item>
+    </plurals>
+    <string name="search_readiness_not_supported">वेक्टर खोज के लिए समर्थित नहीं</string>
+    <string name="search_pause_low_battery">रुका हुआ: बैटरी कम है</string>
+    <string name="search_pause_thermal">रुका हुआ: डिवाइस गर्म हो रहा है</string>
+    <string name="search_pause_user">उपयोगकर्ता ने रोका</string>
+    <string name="search_controls_title">इंडेक्स नियंत्रण</string>
+    <string name="search_indexing_unavailable_notice">इस build में इंडेक्सिंग अभी उपलब्ध नहीं है।</string>
+    <string name="search_action_start_resume">शुरू करें / फिर शुरू करें</string>
+    <string name="search_action_pause">रोकें</string>
+    <string name="search_action_delete_index">इंडेक्स हटाएँ</string>
+    <string name="search_delete_dialog_title">पूरा स्थानीय इंडेक्स हटाएँ?</string>
+    <string name="search_delete_dialog_body">इससे इंडेक्स की गई फ़ाइल जानकारी, OCR एंट्री, सेव किए गए एम्बेडिंग और इंडेक्सिंग की प्रगति हट जाएगी। आपकी मूल फ़ाइलें नहीं हटेंगी।</string>
+    <string name="search_delete_dialog_confirm">सब हटाएँ</string>
+    <string name="search_delete_dialog_cancel">रद्द करें</string>
+    <string name="search_excluded_folders_title">बाहर रखे गए फ़ोल्डर</string>
+    <string name="search_excluded_folder_input_label">बाहर रखने वाला फ़ोल्डर पथ</string>
+    <string name="search_excluded_folder_add">बाहर रखें</string>
+    <string name="search_excluded_folder_remove_cd">बाहर रखा फ़ोल्डर हटाएँ</string>
+    <string name="search_excluded_folders_empty">अभी कोई अतिरिक्त फ़ोल्डर बाहर नहीं रखा गया। Vault फ़ोल्डर अपने-आप हमेशा बाहर रहते हैं।</string>
+    <string name="search_match_type_filename">फ़ाइल नाम से मेल</string>
+    <string name="search_match_type_ocr">इंडेक्स किए OCR टेक्स्ट से मेल</string>
+    <string name="search_match_type_text_vector">टेक्स्ट वेक्टर मेल</string>
+    <string name="search_match_type_image_vector">इमेज वेक्टर मेल</string>
+    <string name="search_empty_results_title">कोई मेल खाती फ़ाइल नहीं मिली</string>
+    <string name="search_empty_results_subtitle">कोई और फ़ाइल नाम आज़माएँ, या माउंटेड फ़ोल्डरों पर स्थानीय इंडेक्सिंग चलाएँ।</string>
+    <string name="search_initial_prompt">ऊपर क्वेरी लिखें, ताकि इंडेक्स की गई फ़ाइल नाम और उपलब्ध OCR टेक्स्ट में खोज हो सके।</string>
+    <string name="search_status_icon_cd">खोज की तैयारी की स्थिति</string>
+    <string name="search_error_icon_cd">त्रुटि संकेतक</string>
+    <string name="all_files_access_title">सभी-फ़ाइलों की एक्सेस ज़रूरी है</string>
+    <string name="all_files_access_reason">स्थानीय इंडेक्सिंग इस डिवाइस की इंटरनल स्टोरेज और माउंटेड SD कार्ड की फ़ाइलें स्कैन करती है, ताकि आप फ़ाइल नाम और निकाला गया टेक्स्ट बिना इंटरनेट खोज सकें। Vault फ़ोल्डर हमेशा बाहर रहते हैं, और कोई डेटा इस डिवाइस से बाहर नहीं जाता।</string>
+    <string name="all_files_access_personal_use_note">निजी उपयोग वाला build (S-2 / OD-20): सिस्टम सेटिंग्स में सभी-फ़ाइलों की एक्सेस मिलने तक इंडेक्सिंग शुरू नहीं होगी।</string>
+    <string name="all_files_access_grant_button">सभी-फ़ाइलों की एक्सेस सेटिंग्स खोलें</string>
+    <string name="all_files_access_recheck_button">अनुमति की स्थिति जाँचें</string>
+    <string name="all_files_access_not_supported_title">सभी-फ़ाइलों की एक्सेस समर्थित नहीं है</string>
+    <string name="all_files_access_not_supported_body">Android 8–10 (API 26–29) पर समर्थित नहीं है। पुरानी स्टोरेज अनुमतियाँ विकल्प के रूप में इस्तेमाल नहीं होतीं। इसके बजाय Storage Access Framework (SAF) से फ़ोल्डर एक्सेस करें।</string>
+    <string name="all_files_access_icon_cd">स्टोरेज एक्सेस की स्थिति</string>
+</resources>
