@@ -299,7 +299,7 @@ class SettingsUiViewModelTest {
   }
 
   @Test
-  fun selectAutoLockTimeout_persistsValueAndAppliesToVaultCallback() {
+  fun selectAutoLockTimeout_persistsValueAndAppliesToVaultCallback() = runTest {
     val prefsFile = File(tempFolder.newFolder("prefs_timeout"), "app_settings.properties")
     var appliedTimeoutMs: Long? = null
     val vm = SettingsUiViewModel(
