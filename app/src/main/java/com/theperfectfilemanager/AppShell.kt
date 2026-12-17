@@ -190,11 +190,11 @@ fun ThePerfectAppShell(
 
   // Runs regardless of the active tab, so the Browser never keeps stale unlocked vault items
   // after the vault is locked from another tab.
-  LaunchedEffect(vaultViewModelState.vaultState, vaultViewModelState.items) {
-    val isUnlocked = vaultViewModelState.vaultState is VaultState.Unlocked
-    browserViewModel.updateVaultVisibility(
-      isUnlocked = isUnlocked,
-      items = if (isUnlocked) vaultViewModelState.items else emptyList(),
+  LaunchedEffect(vaultState, vaultViewModelState.vaultState, vaultViewModelState.items) {
+    syncBrowserVaultVisibility(
+      browserViewModel = browserViewModel,
+      controllerState = vaultState,
+      vaultUiState = vaultViewModelState,
     )
   }
 
