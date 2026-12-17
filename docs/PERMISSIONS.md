@@ -20,7 +20,7 @@ Every Android permission declared in `AndroidManifest.xml` must be listed here w
 | `android.permission.INTERNET` | Phase 6 (`core-drive`) | Normal (install-time) | Required **only** if owner enables optional Google Drive backup/sync. Not declared in Phases 0–5 so the app remains strictly offline-only until Drive is implemented. | `OD-08` |
 | `android.permission.ACCESS_NETWORK_STATE` | Phase 6 (`core-drive`) | Normal (install-time) | Check connectivity before starting/resuming Google Drive uploads. Only declared if Drive is enabled. | `OD-08` |
 | `android.permission.POST_NOTIFICATIONS` | Phase 4/5/6 (optional) | Dangerous (runtime, API 33+) | Optional progress notification for long-running backup/OCR/Drive jobs; only declared if foreground work notifications are implemented. | — |
-| `android.permission.MANAGE_EXTERNAL_STORAGE` | Phase 3 (`core-storage`) | Special App Access | **NOT DECLARED BY DEFAULT.** Default design uses zero-permission SAF + Photo Picker. Only considered if owner explicitly chooses Option B in `OD-06` and accepts Google Play All-Files-Access review requirements. | `OD-06` |
+| `android.permission.MANAGE_EXTERNAL_STORAGE` | Phase 3 (`core-storage`) | Special App Access | **CURRENTLY DECLARED** in `app/src/main/AndroidManifest.xml` (personal-use build). Default design is zero-permission SAF + Photo Picker. Keeping or removing it before any Google Play upload is an open owner decision (`OD-06`); Play All-Files-Access review applies if kept. | `OD-06` |
 
 ## Explicitly Prohibited Permissions
 - `READ_EXTERNAL_STORAGE`, `WRITE_EXTERNAL_STORAGE`, `READ_MEDIA_IMAGES`, `READ_MEDIA_VIDEO`, `READ_MEDIA_AUDIO` (use Photo Picker / SAF instead).
