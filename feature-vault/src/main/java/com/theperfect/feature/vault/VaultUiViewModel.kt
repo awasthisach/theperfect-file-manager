@@ -111,6 +111,7 @@ class VaultUiViewModel<S : Closeable>(
 
   private val scope = CoroutineScope(SupervisorJob() + ioDispatcher)
   private val blobFiles = VaultBlobFiles(vaultBlobsDir)
+  private val previewReader = VaultItemPreviewReader(sessionController, blobCipher, blobFiles, ioDispatcher)
   private var itemsObserverJob: Job? = null
 
   private val _uiState = MutableStateFlow(
@@ -980,32 +981,7 @@ class VaultUiViewModel<S : Closeable>(
   suspend fun openItemPreview(item: VaultItemRecord): VaultDecryptedItemPreview? {
     _uiState.update { it.copy(isBusy = true, error = null) }
     try {
-      val preview = withContext(ioDispatcher) {
-        val blobFile = blobFiles.resolveBlobFileOrNull(item.storageRelativePath)
-        if (blobFile == null || !blobFile.isFile) {
-          return@withContext null
-        }
-        if (blobFile.length() > MAX_PREVIEW_BLOB_BYTES) {
-          return@withContext null
-        }
-        val encryptedBytes = blobFile.readBytes()
-        val decryptedBytes = sessionController.withUnlockedFileBlobKey { blobKey ->
-          blobCipher.decryptBytes(
-            blobKey = blobKey,
-            blobId = item.id,
-            encryptedPayload = encryptedBytes,
-          )
-        }
-        try {
-          VaultDecryptedItemPreview(
-            itemId = item.id,
-            displayName = item.displayName,
-            contentText = decryptedBytes.toString(Charsets.UTF_8),
-          )
-        } finally {
-          Arrays.fill(decryptedBytes, 0.toByte())
-        }
-      }
+      val preview = previewReader.readOrNull(item)
 
       if (preview == null) {
         _uiState.update {
@@ -1250,7 +1226,7 @@ class VaultUiViewModel<S : Closeable>(
     const val DEFAULT_FOLDER_NAME: String = "Vault"
     const val BLOB_EXTENSION: String = ".tpvb"
     // In-memory text preview cap: larger blobs are not decrypted into the heap (A3, OOM guard).
-    const val MAX_PREVIEW_BLOB_BYTES: Long = 2L * 1024L * 1024L
+    const val MAX_PREVIEW_BLOB_BYTES: Long = VaultItemPreviewReader.MAX_PREVIEW_BLOB_BYTES
     const val MIME_TYPE_PLAIN_TEXT: String = "text/plain"
   }
 }
