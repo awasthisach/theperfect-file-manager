@@ -168,7 +168,14 @@ fun ThePerfectAppShell(
 
   // FLAG_SECURE is app-wide while vault content can be shown: the Vault tab (locked or unlocked)
   // and any unlocked state, because the Browser tab also lists unlocked vault items.
-  val shouldSecureWindow = isVaultUnlocked || isVaultRouteActive
+  // Policy from VaultWindowSecurity.kt covers the Vault route and the unlocked Browser;
+  // the unlocked check above keeps FLAG_SECURE on every route while the vault is open.
+  val shouldSecureWindow = isVaultUnlocked || isVaultRouteActive ||
+    shouldApplyWindowFlagSecure(
+      currentRoute = currentDestination?.route,
+      isVaultUnlocked = isVaultUnlocked,
+      hasBrowserUnlockedVaultItems = false,
+    )
   DisposableEffect(context, shouldSecureWindow) {
     val window = context.findActivity()?.window
     if (shouldSecureWindow) {
