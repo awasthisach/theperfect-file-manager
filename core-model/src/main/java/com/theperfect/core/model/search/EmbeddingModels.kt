@@ -139,6 +139,17 @@ interface EmbeddingIndexStore {
 
   suspend fun getAllEmbeddings(): List<EmbeddingVectorRecord>
 
+  /**
+   * Visits stored vectors for [modality] one at a time. Implementations may page through
+   * storage so the whole table is never held in memory at once.
+   */
+  suspend fun forEachEmbeddingByModality(
+    modality: EmbeddingModality,
+    visit: (EmbeddingVectorRecord) -> Unit,
+  ) {
+    getEmbeddingsByModality(modality).forEach(visit)
+  }
+
   suspend fun countEmbeddedFiles(): Int =
     getAllEmbeddings().asSequence().map { it.canonicalPath }.distinct().count()
 

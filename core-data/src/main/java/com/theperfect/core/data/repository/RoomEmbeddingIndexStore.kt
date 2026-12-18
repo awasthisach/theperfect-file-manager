@@ -22,6 +22,29 @@ class RoomEmbeddingIndexStore(
   override suspend fun getAllEmbeddings(): List<EmbeddingVectorRecord> =
     embeddingVectorDao.getAll().map { it.toDomain() }
 
+  override suspend fun forEachEmbeddingByModality(
+    modality: EmbeddingModality,
+    visit: (EmbeddingVectorRecord) -> Unit,
+  ) {
+    var afterPath = ""
+    var afterChunk = -1
+    while (true) {
+      val page = embeddingVectorDao.getByModalityPage(
+        modality = modality.name,
+        afterPath = afterPath,
+        afterChunk = afterChunk,
+        limit = PAGE_SIZE,
+      )
+      for (entity in page) {
+        visit(entity.toDomain())
+      }
+      if (page.size < PAGE_SIZE) break
+      val last = page.last()
+      afterPath = last.canonicalPath
+      afterChunk = last.chunkIndex
+    }
+  }
+
   override suspend fun countEmbeddedFiles(): Int = embeddingVectorDao.countDistinctFiles()
 
   override suspend fun replaceEmbeddingsForFile(
@@ -81,6 +104,9 @@ class RoomEmbeddingIndexStore(
      * [EmbeddingModality.TEXT] avoids misclassifying an unrecognized vector as an image embedding.
      */
     val DEFAULT_MODALITY: EmbeddingModality = EmbeddingModality.TEXT
+
+    /** Rows read per page when streaming embeddings, which keeps memory bounded. */
+    const val PAGE_SIZE: Int = 256
 
     fun parseModalityOrDefault(raw: String): EmbeddingModality =
       decodeEnumOrDefault(raw = raw, default = DEFAULT_MODALITY, field = "modality")

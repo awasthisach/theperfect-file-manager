@@ -50,7 +50,6 @@ class LocalSemanticSearchEngine(
       )
     }
 
-    val stored = embeddingIndexStore.getEmbeddingsByModality(EmbeddingModality.TEXT)
     val normalizedQuery = query.trim()
       .takeIf { it.isNotEmpty() }
       ?.let { textProvider.embedText(it) }
@@ -63,7 +62,6 @@ class LocalSemanticSearchEngine(
       modality = EmbeddingModality.TEXT,
       modelReadiness = textProvider.readiness,
       indexedFiles = indexedFiles,
-      storedVectors = stored,
       policy = policy,
       maxResults = boundedLimit,
       minCosineScore = minCosineScore,
@@ -92,7 +90,6 @@ class LocalSemanticSearchEngine(
       )
     }
 
-    val stored = embeddingIndexStore.getEmbeddingsByModality(EmbeddingModality.IMAGE)
     val normalizedQuery = query.trim()
       .takeIf { it.isNotEmpty() }
       ?.let { imageProvider.embedImageQueryText(it) }
@@ -105,7 +102,6 @@ class LocalSemanticSearchEngine(
       modality = EmbeddingModality.IMAGE,
       modelReadiness = imageProvider.readiness,
       indexedFiles = indexedImages,
-      storedVectors = stored,
       policy = policy,
       maxResults = boundedLimit,
       minCosineScore = minCosineScore,
@@ -135,7 +131,6 @@ class LocalSemanticSearchEngine(
       )
     }
 
-    val stored = embeddingIndexStore.getEmbeddingsByModality(EmbeddingModality.IMAGE)
     val normalizedQuery = imageBytes
       .takeIf { it.isNotEmpty() }
       ?.let { imageProvider.embedImageBytes(it, mimeType) }
@@ -148,7 +143,6 @@ class LocalSemanticSearchEngine(
       modality = EmbeddingModality.IMAGE,
       modelReadiness = imageProvider.readiness,
       indexedFiles = indexedImages,
-      storedVectors = stored,
       policy = policy,
       maxResults = boundedLimit,
       minCosineScore = minCosineScore,
@@ -156,14 +150,13 @@ class LocalSemanticSearchEngine(
     )
   }
 
-  private fun rankVectors(
+  private suspend fun rankVectors(
     queryVector: FloatArray?,
     expectedModelId: String,
     expectedDimension: Int,
     modality: EmbeddingModality,
     modelReadiness: EmbeddingModelReadiness,
     indexedFiles: List<IndexedFileMetadata>,
-    storedVectors: List<EmbeddingVectorRecord>,
     policy: IndexScanPolicy,
     maxResults: Int,
     minCosineScore: Float,
@@ -181,38 +174,26 @@ class LocalSemanticSearchEngine(
       }
       .associateBy { it.canonicalPath }
 
-    val matchingVectors = storedVectors.filter { record ->
-      record.modality == modality &&
-        record.modelId == expectedModelId &&
-        record.vectorDimension == expectedDimension &&
-        record.canonicalPath in safeFilesByPath
-    }
-
-    val embeddedFileCount = matchingVectors.map { it.canonicalPath }.distinct().size
-    val totalSafeFileCount = safeFilesByPath.size
-    val readiness = computeHonestReadiness(
-      totalFileCount = totalSafeFileCount,
-      embeddedFileCount = embeddedFileCount,
-      isIndexingInProgress = isIndexingInProgress,
-    )
-
-    if (queryVector == null || queryVector.size != expectedDimension || matchingVectors.isEmpty()) {
-      return SemanticQueryResult(
-        readiness = readiness,
-        modelReadiness = modelReadiness,
-        hits = emptyList(),
-        indexedFileCount = totalSafeFileCount,
-        embeddedFileCount = embeddedFileCount,
-      )
-    }
-
-    // Aggregate per file by keeping the highest-scoring chunk.
+    val activeQuery = queryVector?.takeIf { it.size == expectedDimension }
+    val embeddedPaths = HashSet<String>()
     val bestHitByFile = HashMap<String, SemanticSearchHit>()
-    for (record in matchingVectors) {
-      val file = safeFilesByPath[record.canonicalPath] ?: continue
-      val score = VectorMath.cosineSimilarity(queryVector, record.vector)
-      if (score < minCosineScore) continue
 
+    // Stream stored vectors page by page; never hold the whole modality table in memory.
+    embeddingIndexStore.forEachEmbeddingByModality(modality) { record ->
+      if (record.modality != modality ||
+        record.modelId != expectedModelId ||
+        record.vectorDimension != expectedDimension
+      ) {
+        return@forEachEmbeddingByModality
+      }
+      val file = safeFilesByPath[record.canonicalPath] ?: return@forEachEmbeddingByModality
+      embeddedPaths.add(record.canonicalPath)
+
+      val query = activeQuery ?: return@forEachEmbeddingByModality
+      val score = VectorMath.cosineSimilarity(query, record.vector)
+      if (score < minCosineScore) return@forEachEmbeddingByModality
+
+      // Aggregate per file by keeping the highest-scoring chunk.
       val existing = bestHitByFile[record.canonicalPath]
       if (existing == null ||
         score > existing.cosineScore ||
@@ -227,6 +208,24 @@ class LocalSemanticSearchEngine(
           cosineScore = score,
         )
       }
+    }
+
+    val embeddedFileCount = embeddedPaths.size
+    val totalSafeFileCount = safeFilesByPath.size
+    val readiness = computeHonestReadiness(
+      totalFileCount = totalSafeFileCount,
+      embeddedFileCount = embeddedFileCount,
+      isIndexingInProgress = isIndexingInProgress,
+    )
+
+    if (activeQuery == null || embeddedPaths.isEmpty()) {
+      return SemanticQueryResult(
+        readiness = readiness,
+        modelReadiness = modelReadiness,
+        hits = emptyList(),
+        indexedFileCount = totalSafeFileCount,
+        embeddedFileCount = embeddedFileCount,
+      )
     }
 
     val rankedHits = bestHitByFile.values
