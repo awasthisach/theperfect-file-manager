@@ -358,6 +358,19 @@ class RoomMapperSafeEnumParsingTest {
         .sortedWith(compareBy<EmbeddingVectorEntity>({ it.canonicalPath }, { it.chunkIndex }))
         .take(limit)
 
+    override suspend fun getByModalityPage(
+      modality: String,
+      afterPath: String,
+      afterChunk: Int,
+      limit: Int,
+    ): List<EmbeddingVectorEntity> =
+      rows.filter {
+        it.modality == modality &&
+          (it.canonicalPath > afterPath || (it.canonicalPath == afterPath && it.chunkIndex > afterChunk))
+      }
+        .sortedWith(compareBy<EmbeddingVectorEntity>({ it.canonicalPath }, { it.chunkIndex }))
+        .take(limit)
+
     override suspend fun getAll(): List<EmbeddingVectorEntity> {
       getAllCalls++
       return rows
