@@ -62,7 +62,6 @@ class SemanticEmbeddingIndexer(
       .toSet()
 
     val indexedFiles = fileInventoryStore.getAllIndexedFiles()
-    val ocrByPath = ocrTextStore.getAllOcrRecords().associateBy { it.canonicalPath }
 
     val effectiveMaxBytes = minOf(policy.maxFileSizeBytes, MAX_INDEXABLE_BYTES)
     var filesEmbedded = 0
@@ -107,7 +106,7 @@ class SemanticEmbeddingIndexer(
       var fileFailedAnyModality = false
 
       // 1. Text embedding path (plain text files + READY OCR outputs for images/PDFs).
-      val textPayload = resolveTextPayload(file = file, ocrText = ocrByPath[file.canonicalPath])
+      val textPayload = resolveTextPayload(file = file, ocrText = ocrTextStore.getOcrRecord(file.canonicalPath))
       if (textPayload != null) {
         if (textProvider.readiness == EmbeddingModelReadiness.READY) {
           val existingText = existingForFile.filter { it.modality == EmbeddingModality.TEXT }
