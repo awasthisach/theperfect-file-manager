@@ -17,6 +17,7 @@ import javax.crypto.spec.SecretKeySpec
  * - Minimum length is 12 non-blank characters with at least 4 distinct characters.
  * - No single character may exceed half of the total passphrase length.
  * - No run of 3 or more consecutive ascending or descending characters is allowed.
+ * - The passphrase must not be the same block of characters repeated (for example abcabcabcabc).
  */
 object PassphrasePolicy {
   const val MIN_PASSPHRASE_LENGTH: Int = 12
@@ -29,6 +30,7 @@ object PassphrasePolicy {
   const val REASON_LOW_VARIETY: String = "PASSPHRASE_LOW_VARIETY"
   const val REASON_EXCESSIVE_REPETITION: String = "PASSPHRASE_EXCESSIVE_REPETITION"
   const val REASON_SEQUENTIAL_CHARS: String = "PASSPHRASE_SEQUENTIAL_CHARS"
+  const val REASON_REPEATED_BLOCK: String = "PASSPHRASE_REPEATED_BLOCK"
 
   fun validate(passphrase: CharArray) {
     if (passphrase.isEmpty() || passphrase.all { it.isWhitespace() }) {
@@ -70,12 +72,34 @@ object PassphrasePolicy {
         message = "No single character may make up more than half of the vault passphrase.",
       )
     }
+    if (hasRepeatedBlock(passphrase)) {
+      throw WeakPassphraseException(
+        reasonCode = REASON_REPEATED_BLOCK,
+        message = "Vault passphrase must not be the same short block repeated.",
+      )
+    }
     if (hasSequentialRun(passphrase)) {
       throw WeakPassphraseException(
         reasonCode = REASON_SEQUENTIAL_CHARS,
         message = "Vault passphrase must not contain $MIN_SEQUENTIAL_RUN_LENGTH or more consecutive ascending or descending characters.",
       )
     }
+  }
+
+  private fun hasRepeatedBlock(passphrase: CharArray): Boolean {
+    val length = passphrase.size
+    for (period in 1..length / 2) {
+      if (length % period != 0) continue
+      var repeats = true
+      for (i in period until length) {
+        if (passphrase[i] != passphrase[i - period]) {
+          repeats = false
+          break
+        }
+      }
+      if (repeats) return true
+    }
+    return false
   }
 
   private fun hasSequentialRun(passphrase: CharArray): Boolean {
