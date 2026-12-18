@@ -56,6 +56,14 @@ internal class VaultBlobFiles(private val vaultBlobsDir: File) {
     }
   }
 
+  /** Deletes the blob at [storageRelativePath] if it resolves inside the vault blobs dir. */
+  fun deleteBlobFileIfExists(storageRelativePath: String) {
+    val blobFile = resolveBlobFileOrNull(storageRelativePath)
+    if (blobFile != null && blobFile.exists()) {
+      blobFile.delete()
+    }
+  }
+
   fun sha256Hex(bytes: ByteArray): String {
     val digest = MessageDigest.getInstance("SHA-256").digest(bytes)
     val hex = StringBuilder(digest.size * 2)

@@ -1037,10 +1037,7 @@ class VaultUiViewModel<S : Closeable>(
       withContext(ioDispatcher) {
         val repo = sessionController.withUnlockedSession { catalogExtractor(it) }
         repo.deleteItem(item.id)
-        val blobFile = blobFiles.resolveBlobFileOrNull(item.storageRelativePath)
-        if (blobFile != null && blobFile.exists()) {
-          blobFile.delete()
-        }
+        blobFiles.deleteBlobFileIfExists(item.storageRelativePath)
       }
       _uiState.update { current ->
         current.copy(
