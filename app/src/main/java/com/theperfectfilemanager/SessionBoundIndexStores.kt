@@ -135,6 +135,15 @@ private class SessionBoundEmbeddingIndexStore<S : Closeable>(
   override suspend fun getAllEmbeddings(): List<EmbeddingVectorRecord> =
     access.runSuspending { it.embeddingIndexStore.getAllEmbeddings() }
 
+  override suspend fun forEachEmbeddingByModality(
+    modality: EmbeddingModality,
+    visit: (EmbeddingVectorRecord) -> Unit,
+  ) {
+    access.runSuspending {
+      it.embeddingIndexStore.forEachEmbeddingByModality(modality, visit)
+    }
+  }
+
   override suspend fun replaceEmbeddingsForFile(
     canonicalPath: String,
     modality: EmbeddingModality,

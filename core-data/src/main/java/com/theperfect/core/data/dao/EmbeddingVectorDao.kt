@@ -34,6 +34,22 @@ interface EmbeddingVectorDao {
   )
   suspend fun getByModality(modality: String): List<EmbeddingVectorEntity>
 
+  @Query(
+    """
+    SELECT * FROM embedding_vectors
+    WHERE modality = :modality
+      AND (canonical_path > :afterPath OR (canonical_path = :afterPath AND chunk_index > :afterChunk))
+    ORDER BY canonical_path ASC, chunk_index ASC
+    LIMIT :limit
+    """
+  )
+  suspend fun getByModalityPage(
+    modality: String,
+    afterPath: String,
+    afterChunk: Int,
+    limit: Int,
+  ): List<EmbeddingVectorEntity>
+
   @Query("SELECT * FROM embedding_vectors ORDER BY canonical_path ASC, modality ASC, chunk_index ASC")
   suspend fun getAll(): List<EmbeddingVectorEntity>
 
