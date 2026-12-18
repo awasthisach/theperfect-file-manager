@@ -85,13 +85,15 @@ class AndroidBiometricAuthGateway(
         continuation.invokeOnCancellation {
           if (completed.compareAndSet(false, true)) {
             activity.runOnUiThread {
-              runCatching { prompt.cancelAuthentication() }
+              try { prompt.cancelAuthentication() } catch (_: Exception) {
+                  // Prompt already dismissed; nothing to cancel.
+                }
             }
           }
         }
         try {
           prompt.authenticate(promptInfo, BiometricPrompt.CryptoObject(request.cipher))
-        } catch (_: Throwable) {
+        } catch (_: Exception) {
           finish(BiometricAuthResult.Error(ERROR_PROMPT_LAUNCH_FAILED))
         }
       }
