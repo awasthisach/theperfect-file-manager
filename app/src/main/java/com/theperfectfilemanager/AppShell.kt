@@ -203,8 +203,11 @@ fun ThePerfectAppShell(
     val observer = LifecycleEventObserver { _, event ->
       when (event) {
         Lifecycle.Event.ON_RESUME -> scope.launch { vaultViewModel.refreshState() }
-        // Do not leave a decrypted preview visible in the background or in Recents.
-        Lifecycle.Event.ON_STOP -> vaultViewModel.closeItemPreview()
+        // Lock when the app leaves the foreground, and drop any decrypted preview (AUD-02 default).
+        Lifecycle.Event.ON_STOP -> {
+          vaultViewModel.closeItemPreview()
+          scope.launch { vaultViewModel.lock() }
+        }
         else -> Unit
       }
     }
