@@ -407,6 +407,13 @@ class VaultKeyManager(
   fun reportHardwareBiometricLockout(permanent: Boolean): VaultUnlockOutcome =
     VaultUnlockOutcome.HardwareLockout(permanent = permanent)
 
+  /**
+   * Removes the keystore key, the passphrase envelope and the lockout state.
+   *
+   * This does NOT delete the encrypted catalog database or the encrypted blob files.
+   * They keep referencing the previous Vault key and become unreadable after a reset.
+   * A full wipe must be done by the caller; no production caller exists yet (M-1).
+   */
   fun resetVaultKeys() {
     keystoreKekProvider.deleteKey()
     envelopeStore.clear()
