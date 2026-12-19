@@ -16,7 +16,7 @@ androidxExifinterface = "1.0.0"
 androidxBiometric = "1.1.0"
 androidxTestRunner = "1.6.2"
 junit = "4.13.2"
-cyclonedx = "3.4.0"
+cyclonedx = "3.6.1"
 
 [libraries]
 androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "coreKtx" }
