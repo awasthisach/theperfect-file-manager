@@ -144,13 +144,13 @@ class VersionCatalogPolicyTest {
   }
 
   @Test
-  fun staticCheck_ciWorkflow_usesSetupJavaV5AndNotV4() {
+  fun staticCheck_ciWorkflow_usesSetupJavaV6AndNotV4() {
     val ciWorkflow = File(repoRoot(), ".github/workflows/ci.yml")
     assertTrue(".github/workflows/ci.yml must exist", ciWorkflow.exists())
     val yaml = ciWorkflow.readText()
     assertTrue(
-      ".github/workflows/ci.yml must pin actions/setup-java to a v5 commit SHA",
-      Regex("""uses: actions/setup-java@[0-9a-f]{40} # v5""").containsMatchIn(yaml),
+      ".github/workflows/ci.yml must pin actions/setup-java to a v6 commit SHA",
+      Regex("""uses: actions/setup-java@[0-9a-f]{40} # v6""").containsMatchIn(yaml),
     )
     assertFalse(
       ".github/workflows/ci.yml must not use deprecated actions/setup-java@v4",
