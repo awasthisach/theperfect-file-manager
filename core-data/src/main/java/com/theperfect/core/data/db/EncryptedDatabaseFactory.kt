@@ -116,7 +116,7 @@ class EncryptedVaultSession internal constructor(
     require(!target.exists()) { "Snapshot target already exists." }
     val keyLiteral = "x'" + keyBytes.joinToString("") { "%02x".format(it) } + "'"
     val db = database.openHelper.writableDatabase
-    db.execSQL("ATTACH DATABASE ? AS snapshot KEY \"" + keyLiteral + "\"", arrayOf(target.absolutePath))
+    db.execSQL("ATTACH DATABASE ? AS snapshot KEY " + keyLiteral, arrayOf(target.absolutePath))
     try {
       db.query("SELECT sqlcipher_export('snapshot')").use { it.moveToFirst() }
     } finally {
