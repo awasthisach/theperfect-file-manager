@@ -148,6 +148,18 @@ class VaultSessionController<S : Closeable>(
    * Executes [block] with the active encrypted DB session if and only if the vault is unlocked
    * and within its idle timeout window.
    */
+  /** Runs [block] with a temporary copy of the active DB key; the copy is wiped afterwards. */
+  fun <R> withDatabaseKeyCopy(block: (ByteArray) -> R): R = synchronized(stateLock) {
+    requireActiveKeyHandleLocked(monotonicClock())
+    val material = activeDatabaseKeyMaterial ?: throw VaultLockedException("Vault session is not open.")
+    val copy = material.copyBytes()
+    try {
+      block(copy)
+    } finally {
+      Arrays.fill(copy, 0.toByte())
+    }
+  }
+
   fun <R> withUnlockedSession(
     nowElapsedMs: Long = monotonicClock(),
     block: (session: S) -> R,

@@ -108,6 +108,22 @@ class EncryptedVaultSession internal constructor(
     indexControlDao = database.indexControlDao(),
   )
 
+  /**
+   * Writes an encrypted, WAL-consistent snapshot of this database to [target] (must not exist).
+   * [keyBytes] is the raw SQLCipher key; the caller owns it and must wipe it.
+   */
+  fun exportEncryptedSnapshot(target: java.io.File, keyBytes: ByteArray) {
+    require(!target.exists()) { "Snapshot target already exists." }
+    val keyLiteral = "x'" + keyBytes.joinToString("") { "%02x".format(it) } + "'"
+    val db = database.openHelper.writableDatabase
+    db.execSQL("ATTACH DATABASE ? AS snapshot KEY \"" + keyLiteral + "\"", arrayOf(target.absolutePath))
+    try {
+      db.query("SELECT sqlcipher_export('snapshot')").use { it.moveToFirst() }
+    } finally {
+      db.execSQL("DETACH DATABASE snapshot")
+    }
+  }
+
   override fun close() {
     database.close()
   }
