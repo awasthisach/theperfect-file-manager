@@ -24,6 +24,7 @@ dependencies {
   implementation(project(":core-model"))
   implementation(project(":core-security"))
   implementation(project(":core-data"))
+  implementation(project(":core-backup"))
   implementation(libs.kotlinx.coroutines.core)
 
   testImplementation(project(":core-testing"))
