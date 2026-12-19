@@ -10,7 +10,7 @@ import org.junit.Test
 class VaultBackupServiceTest {
   @Test
   fun exportTo_refusesWithoutPassphraseEnvelope_andNeverWritesSnapshot() {
-    val root = createTempDir()
+    val root = kotlin.io.path.createTempDirectory("vault-backup-test").toFile()
     try {
       val emptyStore = object : VaultKeyEnvelopeStore {
         override fun read(): VaultKeyEnvelopes? = null
