@@ -51,20 +51,4 @@
     <string name="settings_backup_button">Create backup</string>
     <string name="settings_backup_success">Backup saved</string>
     <string name="settings_backup_failed">Backup could not be created. Make sure the vault is unlocked and a passphrase is set.</string>
-    <string name="settings_restore_backup_button">Restore backup</string>
-    <string name="settings_restore_passphrase_title">Verify backup</string>
-    <string name="settings_restore_passphrase_body">Enter the passphrase for this backup file. Your existing vault will not be changed until you confirm.</string>
-    <string name="settings_restore_passphrase_label">Backup passphrase</string>
-    <string name="settings_restore_verify_action">Verify</string>
-    <string name="settings_restore_confirm_title">Replace existing vault?</string>
-    <string name="settings_restore_confirm_body">The existing vault will be replaced with this backup (%1$d encrypted file(s)). Re-enter the backup passphrase to confirm.</string>
-    <string name="settings_restore_reenter_label">Re-enter passphrase</string>
-    <string name="settings_restore_confirm_action">Replace vault</string>
-    <string name="settings_restore_success">Backup restored (%1$d file(s)). Unlock the vault with your backup passphrase.</string>
-    <string name="settings_restore_wrong_passphrase">Incorrect passphrase. Attempt %1$d recorded.</string>
-    <string name="settings_restore_locked_out">Restore blocked while locked out. Try again in %1$d second(s).</string>
-    <string name="settings_restore_corrupted">Backup file is invalid or corrupted. Your existing vault was not changed.</string>
-    <string name="settings_restore_failed_rolled_back">Restore failed and changes were rolled back. Your existing vault was kept.</string>
-    <string name="settings_restore_working">Checking backup…</string>
-    <string name="settings_restore_file_unreadable">Could not read the selected backup file.</string>
 </resources>

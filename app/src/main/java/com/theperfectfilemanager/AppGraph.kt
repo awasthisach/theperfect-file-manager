@@ -4,8 +4,6 @@ import android.content.Context
 import com.theperfect.core.data.db.DatabaseKeyMaterial
 import com.theperfect.core.data.db.EncryptedDatabaseFactory
 import com.theperfect.core.data.db.EncryptedVaultSession
-import com.theperfect.core.data.db.SqlCipherSnapshotProbe
-import com.theperfect.core.data.db.ThePerfectDatabase
 import com.theperfect.core.model.search.AllFilesAccessGate
 import com.theperfect.core.model.search.AllFilesAccessStatus
 import com.theperfect.core.model.search.DeviceHealthProvider
@@ -45,7 +43,6 @@ import com.theperfect.feature.settings.FileSettingsPreferenceStore
 import com.theperfect.feature.settings.SettingsPreferenceStore
 import com.theperfect.feature.settings.SettingsUiViewModel
 import com.theperfect.feature.vault.VaultDatabaseSessionOpener
-import com.theperfect.feature.vault.VaultRestoreService
 import com.theperfect.feature.vault.VaultSessionController
 import com.theperfect.feature.vault.VaultUiViewModel
 import java.io.File
@@ -144,31 +141,14 @@ class AppGraph(
   }
   val vaultBlobCipher: VaultBlobCipher by lazy { VaultBlobCipher() }
 
-  private val vaultLockoutController: PersistedVaultLockoutController by lazy {
-    PersistedVaultLockoutController(
-      store = FileLockoutStateStore(File(securityDir, "lockout_state.properties")),
-    )
-  }
-
-  val vaultRestoreService: VaultRestoreService by lazy {
-    VaultRestoreService(
-      liveDbFile = appContext.getDatabasePath(ThePerfectDatabase.DATABASE_NAME),
-      vaultBlobsDir = vaultBlobsDir,
-      envelopeFile = File(securityDir, "key_envelopes.properties"),
-      stagingDir = File(appContext.cacheDir, "vault_restore_staging"),
-      lockoutController = vaultLockoutController,
-      snapshotPasses = { file, key -> SqlCipherSnapshotProbe.passes(appContext, file, key) },
-      closeVaultSession = { vaultSessionController.lock() },
-      onRestoreStateChanged = { vaultSessionController.refreshState() },
-    )
-  }
-
   val vaultKeyManager: VaultKeyManager by lazy {
     VaultKeyManager(
       keystoreKekProvider = AndroidKeystoreKekProvider(),
       passphraseKeyWrapper = PassphraseKeyWrapper(),
       envelopeStore = FileVaultKeyEnvelopeStore(File(securityDir, "key_envelopes.properties")),
-      lockoutController = vaultLockoutController,
+      lockoutController = PersistedVaultLockoutController(
+        store = FileLockoutStateStore(File(securityDir, "lockout_state.properties")),
+      ),
     )
   }
 
