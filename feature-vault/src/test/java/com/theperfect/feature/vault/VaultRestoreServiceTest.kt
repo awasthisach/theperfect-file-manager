@@ -1,0 +1,150 @@
+package com.theperfect.feature.vault
+
+import com.theperfect.core.backup.BackupEntry
+import com.theperfect.core.backup.VaultBackupArchive
+import com.theperfect.core.security.FileVaultKeyEnvelopeStore
+import com.theperfect.core.security.LockoutStateStore
+import com.theperfect.core.security.PassphraseKeyWrapper
+import com.theperfect.core.security.PersistedLockoutRecord
+import com.theperfect.core.security.PersistedVaultLockoutController
+import com.theperfect.core.security.VaultKeyEnvelopes
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+import java.io.File
+import kotlin.io.path.createTempDirectory
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+
+class VaultRestoreServiceTest {
+  private val passphrase = "backup-pass-2026"
+  private lateinit var root: File
+  private lateinit var liveDb: File
+  private lateinit var liveBlobs: File
+  private lateinit var liveEnv: File
+  private lateinit var staging: File
+  private var sessionClosed = 0
+
+  @Before
+  fun setUp() {
+    root = createTempDirectory("restore-svc").toFile()
+    liveDb = File(root, "the_perfect_vault.db").apply { writeText("LIVE-DB") }
+    liveBlobs = File(root, "blobs").apply {
+      mkdirs()
+      File(this, "live.bin").writeText("live")
+    }
+    liveEnv = File(root, "key_envelopes.properties").apply { writeText("LIVE-ENV") }
+    staging = File(root, "staging")
+  }
+
+  private class InMemoryLockoutStore : LockoutStateStore {
+    private var record = PersistedLockoutRecord()
+    override fun read(): PersistedLockoutRecord = record
+    override fun write(record: PersistedLockoutRecord) {
+      this.record = record
+    }
+  }
+
+  /** पहला snapshot-check (staging) सफल होता है; उसके बाद का (post-swap) [postSwapPasses] देता है। */
+  private fun service(postSwapPasses: Boolean = true): VaultRestoreService {
+    var calls = 0
+    return VaultRestoreService(
+      liveDbFile = liveDb,
+      liveBlobsDir = liveBlobs,
+      liveEnvelopeFile = liveEnv,
+      stagingDir = staging,
+      lockoutController = PersistedVaultLockoutController(InMemoryLockoutStore(), { 0L }, { 0L }),
+      snapshotPasses = { _, _ -> calls++ == 0 || postSwapPasses },
+      closeVaultSession = { sessionClosed++ },
+    )
+  }
+
+  private fun backupBytes(snapshotText: String = "BACKUP-DB"): ByteArray {
+    val dir = createTempDirectory("backup-src").toFile()
+    val snap = File(dir, "snap.db").apply { writeText(snapshotText) }
+    val wrapped = PassphraseKeyWrapper().wrapDek(passphrase.toCharArray(), ByteArray(32) { (it + 1).toByte() })
+    val env = File(dir, "env.properties")
+    FileVaultKeyEnvelopeStore(env).write(VaultKeyEnvelopes(passphraseWrappedDek = wrapped))
+    val blob = File(dir, "blob.bin").apply { writeText("BACKUP-BLOB") }
+    val entries = listOf(
+      BackupEntry("db/vault_snapshot.db", snap),
+      BackupEntry("keys/key_envelopes.properties", env),
+      BackupEntry("blobs/a.bin", blob),
+    )
+    return ByteArrayOutputStream().also { VaultBackupArchive.write(it, entries) }.toByteArray()
+  }
+
+  @Test
+  fun stageThenConfirm_replacesLiveFiles_andKeepsOnlyPassphraseEnvelope() {
+    val svc = service()
+    val staged = svc.stage(ByteArrayInputStream(backupBytes()), passphrase.toCharArray())
+    assertTrue(staged is VaultRestoreStageResult.Verified)
+
+    val outcome = svc.confirmAndSwap(passphrase.toCharArray())
+
+    assertEquals(VaultRestoreOutcome.Success(1), outcome)
+    assertEquals("BACKUP-DB", liveDb.readText())
+    assertTrue(File(liveBlobs, "a.bin").isFile)
+    assertFalse(File(liveBlobs, "live.bin").exists())
+    assertEquals(1, sessionClosed)
+    assertNull(FileVaultKeyEnvelopeStore(liveEnv).read()?.keystoreWrappedDek)
+    assertFalse(File(root, "the_perfect_vault.db.restore-bak").exists())
+    assertFalse(File(root, "the_perfect_vault.db.restore-in").exists())
+  }
+
+  @Test
+  fun wrongPassphrase_atStage_leavesLiveVaultUntouched() {
+    val result = service().stage(ByteArrayInputStream(backupBytes()), "wrong-pass-2026".toCharArray())
+
+    assertTrue(result is VaultRestoreStageResult.InvalidPassphrase)
+    assertEquals("LIVE-DB", liveDb.readText())
+    assertEquals(0, sessionClosed)
+  }
+
+  @Test
+  fun wrongPassphrase_atConfirm_leavesLiveVaultUntouched() {
+    val svc = service()
+    svc.stage(ByteArrayInputStream(backupBytes()), passphrase.toCharArray())
+
+    val outcome = svc.confirmAndSwap("wrong-pass-2026".toCharArray())
+
+    assertTrue(outcome is VaultRestoreOutcome.InvalidPassphrase)
+    assertEquals("LIVE-DB", liveDb.readText())
+    assertEquals(0, sessionClosed)
+  }
+
+  @Test
+  fun corruptedArchive_atStage_isRejectedWithoutTouchingLive() {
+    val result = service().stage(ByteArrayInputStream("not-a-zip".toByteArray()), passphrase.toCharArray())
+
+    assertTrue(result is VaultRestoreStageResult.Invalid)
+    assertEquals("LIVE-DB", liveDb.readText())
+  }
+
+  @Test
+  fun confirmWithoutVerifiedStaging_failsWithoutTouchingLive() {
+    val outcome = service().confirmAndSwap(passphrase.toCharArray())
+
+    assertTrue(outcome is VaultRestoreOutcome.FailedRolledBack)
+    assertEquals("LIVE-DB", liveDb.readText())
+  }
+
+  @Test
+  fun postSwapProbeFailure_rollsBackEveryLiveFile() {
+    val svc = service(postSwapPasses = false)
+    svc.stage(ByteArrayInputStream(backupBytes()), passphrase.toCharArray())
+
+    val outcome = svc.confirmAndSwap(passphrase.toCharArray())
+
+    assertTrue(outcome is VaultRestoreOutcome.FailedRolledBack)
+    assertEquals("LIVE-DB", liveDb.readText())
+    assertEquals("LIVE-ENV", liveEnv.readText())
+    assertTrue(File(liveBlobs, "live.bin").isFile)
+    assertFalse(File(liveBlobs, "a.bin").exists())
+    assertFalse(File(root, "the_perfect_vault.db.restore-bak").exists())
+    assertFalse(File(root, "the_perfect_vault.db.restore-in").exists())
+  }
+}
