@@ -316,6 +316,8 @@ fun ThePerfectAppShell(
             settingsViewModel.loadAutoLockTimeout()
             settingsViewModel.refreshExcludedFolders()
           }
+          val backupSavedText = androidx.compose.ui.res.stringResource(com.theperfect.feature.settings.R.string.settings_backup_success)
+          val backupFailedText = androidx.compose.ui.res.stringResource(com.theperfect.feature.settings.R.string.settings_backup_failed)
           val backupLauncher = rememberLauncherForActivityResult(
             ActivityResultContracts.CreateDocument("application/octet-stream"),
           ) { uri ->
@@ -328,12 +330,7 @@ fun ThePerfectAppShell(
                     } ?: error("output unavailable")
                   }.isSuccess
                 }
-                val messageRes = if (ok) {
-                  com.theperfect.feature.settings.R.string.settings_backup_success
-                } else {
-                  com.theperfect.feature.settings.R.string.settings_backup_failed
-                }
-                android.widget.Toast.makeText(context, context.getString(messageRes), android.widget.Toast.LENGTH_LONG).show()
+                android.widget.Toast.makeText(context, if (ok) backupSavedText else backupFailedText, android.widget.Toast.LENGTH_LONG).show()
               }
             }
           }
