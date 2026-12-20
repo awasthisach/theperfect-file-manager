@@ -56,16 +56,16 @@ internal class VaultRestoreSwap {
     }
   }
 
-  private fun undo(placed: List<File>, backups: Map<File, File>) {
-    placed.forEach { it.deleteRecursively() }
-    backups.forEach { (target, bak) -> move(bak, target) }
-  }
-
-  private fun move(src: File, dst: File) {
-    if (!src.renameTo(dst)) throw IOException("Move failed: ${src.name} -> ${dst.name}")
-  }
-
   companion object {
     const val BAK_SUFFIX = ".restore-bak"
+
+    internal fun undo(placed: List<File>, backups: Map<File, File>) {
+      placed.forEach { it.deleteRecursively() }
+      backups.forEach { (target, bak) -> move(bak, target) }
+    }
+
+    internal fun move(src: File, dst: File) {
+      if (!src.renameTo(dst)) throw IOException("Move failed: ${src.name} -> ${dst.name}")
+    }
   }
 }
