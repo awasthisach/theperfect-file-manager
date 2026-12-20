@@ -46,4 +46,9 @@
     <string name="privacy_fact_no_trackers">No analytics, crash-reporting, or advertising SDKs are bundled in the app dependencies.</string>
     <string name="privacy_not_implemented_title">Not Implemented in This Build</string>
     <string name="privacy_not_implemented_body">Scheduled cloud backup, Google Drive sync controls, local SAF backup UI, Trash auto-purge scheduling, and Google Play all-files declaration (OD-21) are not active in this build.</string>
+    <string name="settings_backup_title">Vault backup</string>
+    <string name="settings_backup_body">Save an encrypted copy of your vault to a file you choose. A passphrase must be set first.</string>
+    <string name="settings_backup_button">Create backup</string>
+    <string name="settings_backup_success">Backup saved</string>
+    <string name="settings_backup_failed">Backup could not be created. Make sure the vault is unlocked and a passphrase is set.</string>
 </resources>
