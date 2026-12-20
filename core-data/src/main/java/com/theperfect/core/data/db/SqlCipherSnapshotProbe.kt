@@ -1,25 +1,32 @@
 package com.theperfect.core.data.db
 
+import android.content.Context
+import androidx.sqlite.db.SupportSQLiteDatabase
+import androidx.sqlite.db.SupportSQLiteOpenHelper
 import java.io.File
-import net.zetetic.database.sqlcipher.SQLiteDatabase
+import net.zetetic.database.sqlcipher.SupportOpenHelperFactory
 
-/** Backup snapshot को DB key से read-only खोलकर integrity_check चलाता है। live DB नहीं छूता। */
+/** Backup snapshot को app की उसी key-mode से read-only खोलकर integrity_check चलाता है। live DB नहीं छूता। */
 object SqlCipherSnapshotProbe {
-  fun passes(file: File, keyBytes: ByteArray): Boolean {
+  fun passes(context: Context, file: File, keyBytes: ByteArray): Boolean {
     SystemSqlCipherLibraryLoader.load()
-    val db = try {
-      SQLiteDatabase.openDatabase(file.absolutePath, keyBytes, null, SQLiteDatabase.OPEN_READONLY)
-    } catch (_: RuntimeException) {
-      return false
-    }
+    val config = SupportSQLiteOpenHelper.Configuration.builder(context)
+      .name(file.absolutePath)
+      .callback(object : SupportSQLiteOpenHelper.Callback(1) {
+        override fun onCreate(db: SupportSQLiteDatabase) = Unit
+        override fun onUpgrade(db: SupportSQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+      })
+      .noBackupDirectory(true)
+      .build()
+    val helper = SupportOpenHelperFactory(keyBytes.copyOf(), null, true).create(config)
     return try {
-      db.rawQuery("PRAGMA integrity_check", null).use { c ->
+      helper.readableDatabase.query("PRAGMA integrity_check").use { c ->
         c.moveToFirst() && c.getString(0) == "ok"
       }
     } catch (_: RuntimeException) {
       false
     } finally {
-      db.close()
+      helper.close()
     }
   }
 }
