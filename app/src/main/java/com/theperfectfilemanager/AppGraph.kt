@@ -125,6 +125,20 @@ class AppGraph(
     File(appContext.filesDir, "vault").apply { mkdirs() }
   }
 
+  val vaultBackupService: com.theperfect.feature.vault.VaultBackupService by lazy {
+    com.theperfect.feature.vault.VaultBackupService(
+      envelopeStore = FileVaultKeyEnvelopeStore(File(securityDir, "key_envelopes.properties")),
+      vaultBlobsDir = vaultBlobsDir,
+      stagingDir = File(appContext.cacheDir, "vault_backup_staging"),
+      writeSnapshot = { target ->
+        vaultSessionController.withUnlockedSession { session ->
+          vaultSessionController.withDatabaseKeyCopy { key ->
+            session.exportEncryptedSnapshot(target, key)
+          }
+        }
+      },
+    )
+  }
   val vaultBlobCipher: VaultBlobCipher by lazy { VaultBlobCipher() }
 
   val vaultKeyManager: VaultKeyManager by lazy {

@@ -316,12 +316,34 @@ fun ThePerfectAppShell(
             settingsViewModel.loadAutoLockTimeout()
             settingsViewModel.refreshExcludedFolders()
           }
+          val backupLauncher = rememberLauncherForActivityResult(
+            ActivityResultContracts.CreateDocument("application/octet-stream"),
+          ) { uri ->
+            if (uri != null) {
+              scope.launch {
+                val ok = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                  runCatching {
+                    context.contentResolver.openOutputStream(uri)?.use { out ->
+                      appGraph.vaultBackupService.exportTo(out)
+                    } ?: error("output unavailable")
+                  }.isSuccess
+                }
+                val messageRes = if (ok) {
+                  com.theperfect.feature.settings.R.string.settings_backup_success
+                } else {
+                  com.theperfect.feature.settings.R.string.settings_backup_failed
+                }
+                android.widget.Toast.makeText(context, context.getString(messageRes), android.widget.Toast.LENGTH_LONG).show()
+              }
+            }
+          }
           SettingsScreen(
             state = settingsState,
             onSelectAutoLockTimeout = { timeout -> scope.launch { settingsViewModel.selectAutoLockTimeout(timeout) } },
             onDeleteEntireIndex = { scope.launch { settingsViewModel.deleteEntireIndex() } },
             onAddExcludedFolder = { path -> scope.launch { settingsViewModel.addExcludedFolder(path) } },
             onRemoveExcludedFolder = { path -> scope.launch { settingsViewModel.removeExcludedFolder(path) } },
+            onCreateBackup = { backupLauncher.launch("the-perfect-backup.bin") },
             onOpenPrivacy = {
               navController.navigate(AppShellRoutes.PRIVACY) {
                 launchSingleTop = true

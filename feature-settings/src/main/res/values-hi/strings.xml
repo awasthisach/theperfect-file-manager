@@ -46,4 +46,9 @@
     <string name="privacy_fact_no_trackers">ऐप की निर्भरताओं में कोई एनालिटिक्स, क्रैश-रिपोर्टिंग या विज्ञापन SDK शामिल नहीं है।</string>
     <string name="privacy_not_implemented_title">इस build में लागू नहीं</string>
     <string name="privacy_not_implemented_body">निर्धारित क्लाउड बैकअप, Google Drive सिंक नियंत्रण, स्थानीय SAF बैकअप UI, ट्रैश ऑटो-पर्ज शेड्यूलिंग और Google Play सभी-फ़ाइलों की घोषणा (OD-21) इस build में सक्रिय नहीं हैं।</string>
+    <string name="settings_backup_title">Vault का backup</string>
+    <string name="settings_backup_body">Vault का encrypted backup आपके चुने हुए file में सहेजा जाता है। इसके लिए passphrase सेट होना ज़रूरी है।</string>
+    <string name="settings_backup_button">Backup बनाएँ</string>
+    <string name="settings_backup_success">Backup सहेजा गया</string>
+    <string name="settings_backup_failed">Backup नहीं बन सका। जाँचें कि vault unlock है और passphrase सेट है।</string>
 </resources>

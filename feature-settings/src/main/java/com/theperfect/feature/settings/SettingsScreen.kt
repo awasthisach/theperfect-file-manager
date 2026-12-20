@@ -63,6 +63,7 @@ fun SettingsScreen(
   onAddExcludedFolder: (String) -> Unit,
   onRemoveExcludedFolder: (String) -> Unit,
   onOpenPrivacy: () -> Unit,
+  onCreateBackup: () -> Unit = {},
   modifier: Modifier = Modifier,
 ) {
   var showDeleteConfirmation by rememberSaveable { mutableStateOf(false) }
@@ -114,6 +115,38 @@ fun SettingsScreen(
         }
       }
 
+      item(key = "vault_backup_card") {
+        ElevatedCard(
+          modifier = Modifier
+            .fillMaxWidth()
+            .widthIn(max = 600.dp)
+            .testTag("settings_backup_card"),
+        ) {
+          Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+          ) {
+            Text(
+              text = stringResource(R.string.settings_backup_title),
+              style = MaterialTheme.typography.titleMedium,
+              color = MaterialTheme.colorScheme.onSurface,
+            )
+            Text(
+              text = stringResource(R.string.settings_backup_body),
+              style = MaterialTheme.typography.bodyMedium,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            TextButton(
+              onClick = onCreateBackup,
+              modifier = Modifier
+                .minimumInteractiveComponentSize()
+                .testTag("settings_backup_button"),
+            ) {
+              Text(text = stringResource(R.string.settings_backup_button))
+            }
+          }
+        }
+      }
       item(key = "vault_auto_lock_card") {
         ElevatedCard(
           modifier = Modifier
