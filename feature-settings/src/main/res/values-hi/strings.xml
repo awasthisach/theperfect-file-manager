@@ -51,4 +51,20 @@
     <string name="settings_backup_button">Backup बनाएँ</string>
     <string name="settings_backup_success">Backup सहेजा गया</string>
     <string name="settings_backup_failed">Backup नहीं बन सका। जाँचें कि vault unlock है और passphrase सेट है।</string>
+    <string name="settings_restore_backup_button">Backup restore करें</string>
+    <string name="settings_restore_passphrase_title">Backup जाँचें</string>
+    <string name="settings_restore_passphrase_body">इस backup फ़ाइल का passphrase दर्ज करें। पुष्टि करने तक आपका मौजूदा vault नहीं बदलेगा।</string>
+    <string name="settings_restore_passphrase_label">Backup passphrase</string>
+    <string name="settings_restore_verify_action">जाँचें</string>
+    <string name="settings_restore_confirm_title">मौजूदा vault बदल जाएगा</string>
+    <string name="settings_restore_confirm_body">पुष्टि करने पर मौजूदा vault बदल जाएगा और इस backup (%1$d encrypted फ़ाइल) से प्रतिस्थापित हो जाएगा। पुष्टि के लिए passphrase दोबारा दर्ज करें।</string>
+    <string name="settings_restore_reenter_label">Passphrase दोबारा दर्ज करें</string>
+    <string name="settings_restore_confirm_action">Vault बदलें</string>
+    <string name="settings_restore_success">Backup restore हो गया (%1$d फ़ाइल)। अपने backup passphrase से vault खोलें।</string>
+    <string name="settings_restore_wrong_passphrase">गलत passphrase। प्रयास %1$d दर्ज हुआ।</string>
+    <string name="settings_restore_locked_out">Lockout के दौरान restore बंद है। %1$d सेकंड बाद फिर प्रयास करें।</string>
+    <string name="settings_restore_corrupted">Backup फ़ाइल अमान्य या खराब है। आपका मौजूदा vault नहीं बदला गया।</string>
+    <string name="settings_restore_failed_rolled_back">Restore विफल रहा और बदलाव वापस ले लिए गए। आपका मौजूदा vault सुरक्षित है।</string>
+    <string name="settings_restore_working">Backup जाँचा जा रहा है…</string>
+    <string name="settings_restore_file_unreadable">चुनी गई backup फ़ाइल पढ़ी नहीं जा सकी।</string>
 </resources>

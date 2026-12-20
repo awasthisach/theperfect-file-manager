@@ -334,6 +334,10 @@ fun ThePerfectAppShell(
               }
             }
           }
+          val onRestoreBackup = rememberVaultRestoreTrigger(
+            restoreService = appGraph.vaultRestoreService,
+            vaultViewModel = vaultViewModel,
+          )
           SettingsScreen(
             state = settingsState,
             onSelectAutoLockTimeout = { timeout -> scope.launch { settingsViewModel.selectAutoLockTimeout(timeout) } },
@@ -341,6 +345,7 @@ fun ThePerfectAppShell(
             onAddExcludedFolder = { path -> scope.launch { settingsViewModel.addExcludedFolder(path) } },
             onRemoveExcludedFolder = { path -> scope.launch { settingsViewModel.removeExcludedFolder(path) } },
             onCreateBackup = { backupLauncher.launch("the-perfect-backup.bin") },
+            onRestoreBackup = onRestoreBackup,
             onOpenPrivacy = {
               navController.navigate(AppShellRoutes.PRIVACY) {
                 launchSingleTop = true

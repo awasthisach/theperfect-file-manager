@@ -12,15 +12,15 @@ import java.util.Arrays
 
 sealed interface VaultRestoreStageResult {
   data class Verified(val blobCount: Int) : VaultRestoreStageResult
-  data class InvalidPassphrase(val lockout: VaultLockoutStatus) : VaultRestoreStageResult
-  data class LockedOut(val lockout: VaultLockoutStatus) : VaultRestoreStageResult
+  data class InvalidPassphrase(val lockoutStatus: VaultLockoutStatus) : VaultRestoreStageResult
+  data class LockedOut(val lockoutStatus: VaultLockoutStatus) : VaultRestoreStageResult
   data class Invalid(val message: String) : VaultRestoreStageResult
 }
 
 sealed interface VaultRestoreOutcome {
   data class Success(val blobCount: Int) : VaultRestoreOutcome
-  data class InvalidPassphrase(val lockout: VaultLockoutStatus) : VaultRestoreOutcome
-  data class LockedOut(val lockout: VaultLockoutStatus) : VaultRestoreOutcome
+  data class InvalidPassphrase(val lockoutStatus: VaultLockoutStatus) : VaultRestoreOutcome
+  data class LockedOut(val lockoutStatus: VaultLockoutStatus) : VaultRestoreOutcome
   data class FailedRolledBack(val message: String) : VaultRestoreOutcome
 }
 
@@ -32,7 +32,7 @@ sealed interface VaultRestoreOutcome {
  *
  * Passphrase और key bytes हर रास्ते पर मिटाए जाते हैं। Path या passphrase कभी log नहीं होते।
  */
-internal class VaultRestoreService(
+class VaultRestoreService(
   private val liveDbFile: File,
   private val liveBlobsDir: File,
   private val liveEnvelopeFile: File,
