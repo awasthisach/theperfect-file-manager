@@ -64,7 +64,6 @@ fun SettingsScreen(
   onRemoveExcludedFolder: (String) -> Unit,
   onOpenPrivacy: () -> Unit,
   onCreateBackup: () -> Unit = {},
-  onRestoreBackup: () -> Unit = {},
   modifier: Modifier = Modifier,
 ) {
   var showDeleteConfirmation by rememberSaveable { mutableStateOf(false) }
@@ -137,26 +136,13 @@ fun SettingsScreen(
               style = MaterialTheme.typography.bodyMedium,
               color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            FlowRow(
-              horizontalArrangement = Arrangement.spacedBy(8.dp),
-              verticalArrangement = Arrangement.spacedBy(8.dp),
+            TextButton(
+              onClick = onCreateBackup,
+              modifier = Modifier
+                .minimumInteractiveComponentSize()
+                .testTag("settings_backup_button"),
             ) {
-              TextButton(
-                onClick = onCreateBackup,
-                modifier = Modifier
-                  .minimumInteractiveComponentSize()
-                  .testTag("settings_backup_button"),
-              ) {
-                Text(text = stringResource(R.string.settings_backup_button))
-              }
-              OutlinedButton(
-                onClick = onRestoreBackup,
-                modifier = Modifier
-                  .minimumInteractiveComponentSize()
-                  .testTag("settings_restore_backup_button"),
-              ) {
-                Text(text = stringResource(R.string.settings_restore_backup_button))
-              }
+              Text(text = stringResource(R.string.settings_backup_button))
             }
           }
         }
