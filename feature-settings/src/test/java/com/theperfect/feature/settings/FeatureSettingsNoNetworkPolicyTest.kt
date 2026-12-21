@@ -88,4 +88,30 @@ class FeatureSettingsNoNetworkPolicyTest {
       stringsXml.contains("privacy_policy_url_placeholder"),
     )
   }
+
+  @Test
+  fun privacyDisclosure_manualSafBackupExplainsThirdPartyProviderUpload() {
+    val root = repoRoot()
+    val policy = File(root, "docs/PRIVACY_POLICY_DRAFT.md").readText()
+    val dataMap = File(root, "docs/DATA_MAP.md").readText()
+    val englishStrings = File(root, "feature-settings/src/main/res/values/strings.xml").readText()
+    val hindiStrings = File(root, "feature-settings/src/main/res/values-hi/strings.xml").readText()
+
+    assertTrue(
+      "Privacy policy must explain that a cloud-backed SAF provider may upload a user-selected backup",
+      policy.contains("cloud-backed document provider") && policy.contains("may upload or sync"),
+    )
+    assertTrue(
+      "Data Map must describe the same user-controlled SAF provider boundary",
+      dataMap.contains("cloud-backed document provider") && dataMap.contains("may upload or sync"),
+    )
+    assertTrue(
+      "In-app privacy screen must disclose the manual backup destination boundary in English",
+      englishStrings.contains("privacy_fact_manual_backup_destination"),
+    )
+    assertTrue(
+      "In-app privacy screen must disclose the manual backup destination boundary in Hindi",
+      hindiStrings.contains("privacy_fact_manual_backup_destination"),
+    )
+  }
 }
