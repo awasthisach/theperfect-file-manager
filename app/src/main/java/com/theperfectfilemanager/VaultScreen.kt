@@ -814,6 +814,8 @@ private fun VaultRecoveryContent(
             stringResource(R.string.vault_recovery_keystore_invalidated)
           VaultRecoveryReason.CORRUPTED_KEY_ENVELOPE ->
             stringResource(R.string.vault_recovery_corrupted_envelope)
+          VaultRecoveryReason.RESTORE_RECOVERY_REQUIRED ->
+            stringResource(R.string.vault_recovery_restore_required)
         }
         Text(
           text = detail,

@@ -35,6 +35,7 @@
     <string name="vault_recovery_title">Vault Recovery Required</string>
     <string name="vault_recovery_keystore_invalidated">The hardware Keystore key was permanently invalidated and no passphrase wrap is configured.</string>
     <string name="vault_recovery_corrupted_envelope">The persisted vault key envelope is corrupted and cannot be unlocked.</string>
+    <string name="vault_recovery_restore_required">An interrupted Vault restore could not be recovered safely. Unlocking is blocked to protect your data. Keep the recovery files intact and restart the app after resolving the storage problem.</string>
     <string name="vault_error_passphrase_mismatch">Passphrases do not match.</string>
     <string name="vault_error_weak_blank">Passphrase cannot be empty or blank.</string>
     <string name="vault_error_weak_digits_pin">Digits-only PINs are not allowed. Use a strong passphrase.</string>

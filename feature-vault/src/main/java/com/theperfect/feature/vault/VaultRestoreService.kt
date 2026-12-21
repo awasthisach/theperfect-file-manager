@@ -73,10 +73,13 @@ class VaultRestoreService(
 
   fun checkLockout(): VaultLockoutStatus = lockoutController.currentStatus()
 
-  fun recoverPendingRestoreIfNeeded(): VaultRestoreJournal.RecoveryResult = synchronized(lock) {
+  fun recoverPendingRestoreIfNeeded(
+    notifyStateChanged: Boolean = true,
+  ): VaultRestoreJournal.RecoveryResult = synchronized(lock) {
     val result = journal.recoverIfNeeded(swapMoveFn)
-    if (result is VaultRestoreJournal.RecoveryResult.RecoveredCommitted ||
-      result is VaultRestoreJournal.RecoveryResult.RecoveredRolledBack
+    if (notifyStateChanged &&
+      (result is VaultRestoreJournal.RecoveryResult.RecoveredCommitted ||
+        result is VaultRestoreJournal.RecoveryResult.RecoveredRolledBack)
     ) {
       onRestoreStateChanged()
     }

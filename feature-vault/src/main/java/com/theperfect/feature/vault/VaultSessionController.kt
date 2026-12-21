@@ -42,6 +42,7 @@ class VaultSessionController<S : Closeable>(
   private val sessionOpener: VaultDatabaseSessionOpener<S>,
   private val idleTimeoutMs: Long = DEFAULT_IDLE_TIMEOUT_MS,
   private val monotonicClock: () -> Long = { SystemClock.elapsedRealtime() },
+  private val startupRecoveryRequired: Boolean = false,
 ) : Closeable {
 
   init {
@@ -57,7 +58,13 @@ class VaultSessionController<S : Closeable>(
   private var activeSessionOperations: Int = 0
   private var isSessionClosing: Boolean = false
 
-  private val _state = MutableStateFlow(computeLockedOrUninitializedState(monotonicClock()))
+  private val _state = MutableStateFlow(
+    if (startupRecoveryRequired) {
+      VaultState.RecoveryRequired(VaultRecoveryReason.RESTORE_RECOVERY_REQUIRED)
+    } else {
+      computeLockedOrUninitializedState(monotonicClock())
+    },
+  )
   val state: StateFlow<VaultState> = _state.asStateFlow()
   private val _sessionGeneration = MutableStateFlow(0L)
   val sessionGeneration: StateFlow<Long> = _sessionGeneration.asStateFlow()
@@ -80,6 +87,7 @@ class VaultSessionController<S : Closeable>(
     optionalPassphrase: CharArray? = null,
     nowElapsedMs: Long = monotonicClock(),
   ): VaultState = synchronized(stateLock) {
+    check(!startupRecoveryRequired) { "Vault restore recovery is required before initialization." }
     lockInternal(nowElapsedMs)
     val handle = keyManager.initializeWithAuthenticatedKeystoreCipher(
       authenticatedEncryptCipher = authenticatedEncryptCipher,
@@ -92,6 +100,7 @@ class VaultSessionController<S : Closeable>(
     passphrase: CharArray,
     nowElapsedMs: Long = monotonicClock(),
   ): VaultState = synchronized(stateLock) {
+    check(!startupRecoveryRequired) { "Vault restore recovery is required before initialization." }
     lockInternal(nowElapsedMs)
     val handle = keyManager.initializeWithPassphraseOnly(passphrase)
     activateUnlockedSession(handle, VaultAuthMethod.PASSPHRASE_KDF, nowElapsedMs)
@@ -102,6 +111,7 @@ class VaultSessionController<S : Closeable>(
    * Returns null and updates state honestly if Keystore key was permanently invalidated.
    */
   fun prepareKeystoreUnlockCipher(nowElapsedMs: Long = monotonicClock()): Cipher? = synchronized(stateLock) {
+    if (startupRecoveryRequired) return@synchronized null
     val envelopes = try {
       keyManager.readEnvelopes()
     } catch (_: CorruptedKeyEnvelopeException) {
@@ -126,6 +136,7 @@ class VaultSessionController<S : Closeable>(
     authenticatedDecryptCipher: Cipher,
     nowElapsedMs: Long = monotonicClock(),
   ): VaultUnlockOutcome = synchronized(stateLock) {
+    if (startupRecoveryRequired) return@synchronized VaultUnlockOutcome.VaultNotInitialized
     val result = keyManager.unlockWithAuthenticatedKeystoreCipher(authenticatedDecryptCipher, nowElapsedMs)
     handleUnlockResult(result.outcome, result.keyHandle, nowElapsedMs)
   }
@@ -134,6 +145,7 @@ class VaultSessionController<S : Closeable>(
     passphrase: CharArray,
     nowElapsedMs: Long = monotonicClock(),
   ): VaultUnlockOutcome = synchronized(stateLock) {
+    if (startupRecoveryRequired) return@synchronized VaultUnlockOutcome.VaultNotInitialized
     val result = keyManager.unlockWithPassphrase(passphrase, nowElapsedMs)
     handleUnlockResult(result.outcome, result.keyHandle, nowElapsedMs)
   }
@@ -409,6 +421,9 @@ class VaultSessionController<S : Closeable>(
   }
 
   private fun computeLockedOrUninitializedState(nowElapsedMs: Long): VaultState {
+    if (startupRecoveryRequired) {
+      return VaultState.RecoveryRequired(VaultRecoveryReason.RESTORE_RECOVERY_REQUIRED)
+    }
     val envelopes = try {
       keyManager.readEnvelopes()
     } catch (_: CorruptedKeyEnvelopeException) {

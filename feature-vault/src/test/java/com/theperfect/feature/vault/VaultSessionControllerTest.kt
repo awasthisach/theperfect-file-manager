@@ -401,6 +401,38 @@ class VaultSessionControllerTest {
   }
 
   @Test
+  fun startupRestoreRecoveryRequired_blocksUnlockAndPreservesRecoveryState() {
+    val dir = tempFolder.newFolder("vault_startup_restore_recovery")
+    var openedSessions = 0
+    val controller = VaultSessionController(
+      keyManager = VaultKeyManager(
+        keystoreKekProvider = InMemoryFakeKeystore(),
+        passphraseKeyWrapper = PassphraseKeyWrapper(),
+        envelopeStore = FileVaultKeyEnvelopeStore(File(dir, "env.properties")),
+        lockoutController = PersistedVaultLockoutController(
+          FileLockoutStateStore(File(dir, "lockout.properties")),
+        ),
+      ),
+      sessionOpener = { keyMaterial ->
+        openedSessions += 1
+        FakeSession(keyMaterial)
+      },
+      monotonicClock = { 0L },
+      startupRecoveryRequired = true,
+    )
+
+    val expected = VaultState.RecoveryRequired(VaultRecoveryReason.RESTORE_RECOVERY_REQUIRED)
+    assertEquals(expected, controller.state.value)
+    assertNull(controller.prepareKeystoreUnlockCipher())
+    assertEquals(
+      VaultUnlockOutcome.VaultNotInitialized,
+      controller.unlockWithPassphrase("valid-vault-passphrase-2026".toCharArray()),
+    )
+    assertEquals(expected, controller.refreshState())
+    assertEquals(0, openedSessions)
+  }
+
+  @Test
   fun corruptedKeyEnvelope_entersRecoveryRequiredInsteadOfCrashing() {
     val dir = tempFolder.newFolder("vault_corrupt_env")
     val envFile = File(dir, "env.properties").apply {

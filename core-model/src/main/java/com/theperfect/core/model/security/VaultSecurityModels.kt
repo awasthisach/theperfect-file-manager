@@ -29,6 +29,7 @@ data class VaultLockoutStatus(
 enum class VaultRecoveryReason {
   KEYSTORE_KEY_PERMANENTLY_INVALIDATED_NO_PASSPHRASE,
   CORRUPTED_KEY_ENVELOPE,
+  RESTORE_RECOVERY_REQUIRED,
 }
 
 /**

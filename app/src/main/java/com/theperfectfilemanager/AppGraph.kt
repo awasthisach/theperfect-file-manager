@@ -175,14 +175,17 @@ class AppGraph(
   }
 
   val vaultSessionController: VaultSessionController<EncryptedVaultSession> by lazy {
-    // Recover any interrupted restore journal deterministically before reading envelopes or opening DB.
-    vaultRestoreService.recoverPendingRestoreIfNeeded()
+    // Fail closed if startup recovery cannot establish a complete old or new vault state.
+    val restoreRecoveryRequired =
+      vaultRestoreService.recoverPendingRestoreIfNeeded(notifyStateChanged = false) is
+        com.theperfect.feature.vault.VaultRestoreJournal.RecoveryResult.RecoveryRequired
     VaultSessionController(
       keyManager = vaultKeyManager,
       sessionOpener = VaultDatabaseSessionOpener { keyMaterial ->
         openEncryptedVaultSession(keyMaterial)
       },
       idleTimeoutMs = settingsPreferenceStore.readAutoLockTimeout().toMillis(),
+      startupRecoveryRequired = restoreRecoveryRequired,
     )
   }
 
