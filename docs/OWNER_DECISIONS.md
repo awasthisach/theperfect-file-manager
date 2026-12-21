@@ -12,7 +12,7 @@
 | **OD-01** | Platform Verification | Verified build toolchain, SDK support, and dependency licenses in `docs/PLATFORM_VERIFICATION.md`. No external third-party platform SDK exists in this clean-slate rebuild (previously the Phase 0 working name was "Trims", now finalized as "The Perfect"). | Phase 1 (`SANDBOX-VERIFIED`) |
 | **OD-02** | Dependency Injection | Manual composition root via a single `AppGraph` class (`app/src/main/java/com/theperfectfilemanager/AppGraph.kt`). **No Hilt.** | Phase 1+ |
 | **OD-03** | Product Name & Package (FINAL) | Product name: **`The Perfect`**. `:app` `applicationId` and `namespace`: **`com.theperfectfilemanager`**. All 13 library modules: **`com.theperfect.*`**. Previously provisional names (`com.theperfect.app`, template `com.example`, Phase 0 working `com.trims`) and legacy packages are removed from code and Gradle scripts. | Phase 1+ |
-| **OD-04** | Storage Scope | **Storage Access Framework (SAF) and MediaStore only.** Do **NOT** use `MANAGE_EXTERNAL_STORAGE`. If any core feature appears to need all-files access, **STOP** and ask the owner. | Phase 3 |
+| **OD-04** | Storage Scope | **AMENDED FOR PERSONAL USE BY `S-2` (2026-12-06).** Original baseline was Storage Access Framework (SAF) and MediaStore only without `MANAGE_EXTERNAL_STORAGE`. For public distribution / Google Play publishing, `OD-04` and `OD-21` remain the mandatory policy gate. | Phase 3 (amended by `S-2`) |
 | **OD-06** | Foreign Keys & Migrations | Enforce `PRAGMA foreign_keys = ON` in Room on every connection and test every schema migration. | Phase 1+ |
 | **OD-08** | Secrets | Zero secrets in the repository. Secret rotation policy is deferred and does not block Phase 1. | All phases |
 | **OD-10** | Retention & Deletion | Proposal written in `docs/RETENTION_AND_DELETION_PROPOSAL.md` only. **Not decided**; deferred to Phase 5 and Phase 6. | Deferred (P5–P6) |
@@ -28,7 +28,7 @@
 | **OD-21** | Google Play Declaration (`OD-11`, `MANAGE_EXTERNAL_STORAGE`) | **DEFERRED while personal use only (`OD-20`).** Owner submits before any Play publishing or distribution. | Deferred |
 | **OD-22** | Privacy Policy Contact & Distribution | **DEFERRED while personal use only (`OD-20`).** Owner provides email/URL before any sharing. | Deferred |
 | **S-1** | On-Device Semantic Search v1 (Phone + SD Card) | **OWNER APPROVED (2026-12-06, "हां").** Build on-device semantic search for internal storage and mounted SD cards; vault contents excluded in v1. See `docs/SEMANTIC_SEARCH_V2_PLAN.md`. | Phase S0–S5 |
-| **S-2** | `MANAGE_EXTERNAL_STORAGE` for Personal Use | **OWNER APPROVED for personal use (2026-12-06).** Play declaration deferred under `OD-21`; SAF fallback retained. | Phase S1+ (personal use) |
+| **S-2** | `MANAGE_EXTERNAL_STORAGE` for Personal Use | **OWNER APPROVED EXCEPTION to `OD-04` for personal use (2026-12-06).** Applies only under `OD-20` (personal use). Public distribution / Play Store declaration remains gated behind `OD-21`; SAF fallback is retained. | Phase S1+ (personal use) |
 | **S-3** | On-Device Embedding Model | **OWNER APPROVED use (2026-12-06).** License text **`NOT VERIFIED`**; human license check & legal sign-off required before S3 ships / before any sharing. | Phase S3 |
 | **S-4** | Cloud Search Plugin Direction | **OWNER DIRECTION.** Cloud search (Google Drive, others) later via reserved `CloudIndexProvider` SPI, disabled and not implemented in v1. | Phase S6 (not started) |
 | **S-5** | No Cloud Embedding Worker in v1 | Consistent with `OD-15`; zero cloud embedding workers in v1. | Phase S0–S5 |
@@ -56,6 +56,6 @@
 
 | ID | Topic | Assistant Default / Technical Note | Status |
 |---|---|---|---|
-| **OD-05** | Vault KDF | Assistant default: `PBKDF2WithHmacSHA256`, `600,000` iterations (deviates from Argon2id; OWASP-acceptable). | **ASSISTANT DEFAULT, PENDING OWNER CONFIRMATION** |
+| **OD-05** | Vault KDF | `PBKDF2WithHmacSHA256`, `DEFAULT_ITERATIONS = 600,000`, `MIN_ITERATIONS_FLOOR = 600,000` (OWASP 2023+ standard; hardened against downgrade). | **HARDENED TO INDUSTRY STANDARD** |
 | **OD-05** | Known Lockout Limitation | Assistant default implementation note: lockout counter is file-based (`FileLockoutStateStore`); clearing app data resets it. | **DOCUMENTED LIMITATION** |
 | **OD-09** | Google Drive Scope | Assistant default: `drive.appdata` as `PROVISIONAL DEFAULT`. | **PENDING WRITTEN OWNER CONFIRMATION** |

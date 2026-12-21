@@ -161,7 +161,7 @@ class VaultUiViewModelTest {
 
     val keyManager = VaultKeyManager(
       keystoreKekProvider = FakeKeystoreKekProvider(),
-      passphraseKeyWrapper = PassphraseKeyWrapper(iterations = 10_000),
+      passphraseKeyWrapper = PassphraseKeyWrapper(),
       envelopeStore = FileVaultKeyEnvelopeStore(File(securityDir, "key_envelopes.properties")),
       lockoutController = PersistedVaultLockoutController(
         store = FileLockoutStateStore(File(securityDir, "lockout_state.properties")),
@@ -258,7 +258,7 @@ class VaultUiViewModelTest {
     fun buildViewModel(): VaultUiViewModel<FakeVaultSession> {
       val keyManager = VaultKeyManager(
         keystoreKekProvider = FakeKeystoreKekProvider(),
-        passphraseKeyWrapper = PassphraseKeyWrapper(iterations = 10_000),
+        passphraseKeyWrapper = PassphraseKeyWrapper(),
         envelopeStore = FileVaultKeyEnvelopeStore(envelopeFile),
         lockoutController = PersistedVaultLockoutController(
           store = FileLockoutStateStore(lockoutFile),
@@ -347,7 +347,7 @@ class VaultUiViewModelTest {
     val catalogRepo = InMemoryVaultCatalogRepository()
     val keyManager = VaultKeyManager(
       keystoreKekProvider = FakeKeystoreKekProvider(),
-      passphraseKeyWrapper = PassphraseKeyWrapper(iterations = 10_000),
+      passphraseKeyWrapper = PassphraseKeyWrapper(),
       envelopeStore = FileVaultKeyEnvelopeStore(File(dir, "env.properties")),
       lockoutController = PersistedVaultLockoutController(
         store = FileLockoutStateStore(File(dir, "lockout.properties")),

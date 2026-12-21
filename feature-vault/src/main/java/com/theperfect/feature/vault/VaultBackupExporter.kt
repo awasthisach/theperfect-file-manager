@@ -8,6 +8,8 @@ import com.theperfect.core.security.VaultKeyEnvelopes
 import java.io.File
 import java.io.OutputStream
 
+import java.nio.file.Files
+
 /**
  * Vault का encrypted backup archive बनाता है। इसमें जाते हैं: SQLCipher snapshot, vault blobs
  * (अधूरी .tmp फ़ाइलें छोड़ी जाती हैं), और सिर्फ़ passphrase-wrapped envelope।
@@ -23,10 +25,12 @@ internal class VaultBackupExporter(
     writeSnapshot: (target: File) -> Unit,
   ) {
     require(stagingDir.isDirectory) { "Staging directory missing." }
-    val dbSnapshot = File(stagingDir, "vault_snapshot.db")
-    val envelopeFile = File(stagingDir, "key_envelopes.properties")
+    // Clean up any orphaned files left behind by an interrupted prior export (NEW-001).
+    stagingDir.listFiles()?.forEach { it.deleteRecursively() }
+    val runDir = Files.createTempDirectory(stagingDir.toPath(), "export-").toFile()
+    val dbSnapshot = File(runDir, "vault_snapshot.db")
+    val envelopeFile = File(runDir, "key_envelopes.properties")
     try {
-      require(!dbSnapshot.exists() && !envelopeFile.exists()) { "Staging files already exist." }
       writeSnapshot(dbSnapshot)
       FileVaultKeyEnvelopeStore(envelopeFile).write(
         VaultKeyEnvelopes(passphraseWrappedDek = passphraseWrappedDek),
@@ -38,8 +42,7 @@ internal class VaultBackupExporter(
       entries += blobEntries()
       VaultBackupArchive.write(output, entries)
     } finally {
-      dbSnapshot.delete()
-      envelopeFile.delete()
+      runDir.deleteRecursively()
     }
   }
 

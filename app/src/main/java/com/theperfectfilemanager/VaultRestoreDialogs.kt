@@ -41,7 +41,9 @@ import com.theperfect.feature.vault.VaultRestoreOutcome
 import com.theperfect.feature.vault.VaultRestoreService
 import com.theperfect.feature.vault.VaultRestoreStageResult
 import com.theperfect.feature.vault.VaultUiViewModel
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -75,6 +77,7 @@ internal fun rememberVaultRestoreTrigger(
   val lockedOutTemplate = stringResource(SettingsR.string.settings_restore_locked_out)
   val successTemplate = stringResource(SettingsR.string.settings_restore_success)
   val failedRolledBackText = stringResource(SettingsR.string.settings_restore_failed_rolled_back)
+  val recoveryRequiredText = stringResource(SettingsR.string.settings_restore_recovery_required)
 
   var dialogState by remember { mutableStateOf<VaultRestoreDialogState>(VaultRestoreDialogState.Idle) }
   var passphraseInput by remember { mutableStateOf("") }
@@ -107,7 +110,9 @@ internal fun rememberVaultRestoreTrigger(
     onDispose {
       lifecycleOwner.lifecycle.removeObserver(observer)
       passphraseInput = ""
-      restoreService.cancelPendingRestore()
+      CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+        restoreService.cancelPendingRestore()
+      }
     }
   }
 
@@ -239,6 +244,11 @@ internal fun rememberVaultRestoreTrigger(
                 dialogState = VaultRestoreDialogState.Idle
                 vaultViewModel.refreshState()
                 Toast.makeText(context, failedRolledBackText, Toast.LENGTH_LONG).show()
+              }
+              is VaultRestoreOutcome.RecoveryRequired -> {
+                dialogState = VaultRestoreDialogState.Idle
+                vaultViewModel.refreshState()
+                Toast.makeText(context, recoveryRequiredText, Toast.LENGTH_LONG).show()
               }
             }
           }

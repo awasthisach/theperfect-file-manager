@@ -97,7 +97,7 @@ class VaultSessionControllerTest {
     val keystore = InMemoryFakeKeystore()
     val keyManager = VaultKeyManager(
       keystoreKekProvider = keystore,
-      passphraseKeyWrapper = PassphraseKeyWrapper(iterations = 20_000),
+      passphraseKeyWrapper = PassphraseKeyWrapper(),
       envelopeStore = FileVaultKeyEnvelopeStore(File(dir, "env.properties")),
       lockoutController = PersistedVaultLockoutController(FileLockoutStateStore(File(dir, "lockout.properties"))),
     )
@@ -175,7 +175,7 @@ class VaultSessionControllerTest {
     val controller = VaultSessionController(
       keyManager = VaultKeyManager(
         keystoreKekProvider = InMemoryFakeKeystore(),
-        passphraseKeyWrapper = PassphraseKeyWrapper(iterations = 10_000),
+        passphraseKeyWrapper = PassphraseKeyWrapper(),
         envelopeStore = FileVaultKeyEnvelopeStore(File(dir, "env.properties")),
         lockoutController = PersistedVaultLockoutController(
           FileLockoutStateStore(File(dir, "lockout.properties")),
@@ -225,7 +225,7 @@ class VaultSessionControllerTest {
     val keystore = InMemoryFakeKeystore()
     val keyManager = VaultKeyManager(
       keystoreKekProvider = keystore,
-      passphraseKeyWrapper = PassphraseKeyWrapper(iterations = 20_000),
+      passphraseKeyWrapper = PassphraseKeyWrapper(),
       envelopeStore = FileVaultKeyEnvelopeStore(File(dir, "env.properties")),
       lockoutController = PersistedVaultLockoutController(FileLockoutStateStore(File(dir, "lockout.properties"))),
     )
@@ -256,7 +256,7 @@ class VaultSessionControllerTest {
     var wallClockNow = 1_700_000_000_000L
     val keyManager = VaultKeyManager(
       keystoreKekProvider = InMemoryFakeKeystore(),
-      passphraseKeyWrapper = PassphraseKeyWrapper(iterations = 20_000),
+      passphraseKeyWrapper = PassphraseKeyWrapper(),
       envelopeStore = FileVaultKeyEnvelopeStore(File(dir, "env.properties")),
       lockoutController = PersistedVaultLockoutController(
         store = FileLockoutStateStore(File(dir, "lockout.properties")),
@@ -299,7 +299,7 @@ class VaultSessionControllerTest {
     var monotonicNow = 500_000L
     val keyManager = VaultKeyManager(
       keystoreKekProvider = InMemoryFakeKeystore(),
-      passphraseKeyWrapper = PassphraseKeyWrapper(iterations = 20_000),
+      passphraseKeyWrapper = PassphraseKeyWrapper(),
       envelopeStore = FileVaultKeyEnvelopeStore(File(dir, "env.properties")),
       lockoutController = PersistedVaultLockoutController(
         store = FileLockoutStateStore(File(dir, "lockout.properties")),
@@ -331,7 +331,7 @@ class VaultSessionControllerTest {
     var monotonicNow = 100_000L
     val keyManager = VaultKeyManager(
       keystoreKekProvider = InMemoryFakeKeystore(),
-      passphraseKeyWrapper = PassphraseKeyWrapper(iterations = 20_000),
+      passphraseKeyWrapper = PassphraseKeyWrapper(),
       envelopeStore = FileVaultKeyEnvelopeStore(File(dir, "env.properties")),
       lockoutController = PersistedVaultLockoutController(
         store = FileLockoutStateStore(File(dir, "lockout.properties")),
@@ -370,7 +370,7 @@ class VaultSessionControllerTest {
     var monotonicNow = 200_000L
     val keyManager = VaultKeyManager(
       keystoreKekProvider = InMemoryFakeKeystore(),
-      passphraseKeyWrapper = PassphraseKeyWrapper(iterations = 20_000),
+      passphraseKeyWrapper = PassphraseKeyWrapper(),
       envelopeStore = FileVaultKeyEnvelopeStore(File(dir, "env.properties")),
       lockoutController = PersistedVaultLockoutController(
         store = FileLockoutStateStore(File(dir, "lockout.properties")),
@@ -398,5 +398,29 @@ class VaultSessionControllerTest {
     assertTrue(controller.state.value is VaultState.Locked)
     assertTrue(openedSessions[0].closed)
     assertTrue(openedSessions[0].openedKeyMaterial.isWiped())
+  }
+
+  @Test
+  fun corruptedKeyEnvelope_entersRecoveryRequiredInsteadOfCrashing() {
+    val dir = tempFolder.newFolder("vault_corrupt_env")
+    val envFile = File(dir, "env.properties").apply {
+      writeText("schema_version=1\npw.salt=!!!bad!!!\npw.iv=AAAA\npw.ct=AAAA\npw.iterations=600000\npw.kdf=PBKDF2WithHmacSHA256\n")
+    }
+    val keyManager = VaultKeyManager(
+      keystoreKekProvider = InMemoryFakeKeystore(),
+      passphraseKeyWrapper = PassphraseKeyWrapper(),
+      envelopeStore = FileVaultKeyEnvelopeStore(envFile),
+      lockoutController = PersistedVaultLockoutController(FileLockoutStateStore(File(dir, "lockout.properties"))),
+    )
+    val controller = VaultSessionController(
+      keyManager = keyManager,
+      sessionOpener = { FakeSession(it) },
+      monotonicClock = { 0L },
+    )
+
+    assertEquals(
+      VaultState.RecoveryRequired(VaultRecoveryReason.CORRUPTED_KEY_ENVELOPE),
+      controller.state.value,
+    )
   }
 }

@@ -28,7 +28,15 @@ interface VaultKeyEnvelopeStore {
 }
 
 /**
- * Persists wrapped DEK envelopes ONLY (never plaintext keys) atomically via temp file + rename.
+ * Thrown when an existing key envelope file is malformed, truncated, or fails decoding.
+ */
+class CorruptedKeyEnvelopeException(
+  message: String,
+  cause: Throwable? = null,
+) : IllegalStateException(message, cause)
+
+/**
+ * Persists wrapped DEK envelopes ONLY (never plaintext keys) atomically via fsynced temp file + rename.
  */
 class FileVaultKeyEnvelopeStore(
   private val envelopeFile: File,
@@ -38,43 +46,71 @@ class FileVaultKeyEnvelopeStore(
   override fun read(): VaultKeyEnvelopes? {
     if (!envelopeFile.exists()) return null
     val props = Properties()
-    envelopeFile.inputStream().use { props.load(it) }
+    try {
+      envelopeFile.inputStream().use { props.load(it) }
+    } catch (e: IllegalArgumentException) {
+      throw CorruptedKeyEnvelopeException("Malformed key envelope properties.", e)
+    }
 
-    val ksAlias = props.getProperty(KEY_KS_ALIAS)
-    val ksIv = props.getProperty(KEY_KS_IV)?.let { Base64.getDecoder().decode(it) }
-    val ksCt = props.getProperty(KEY_KS_CT)?.let { Base64.getDecoder().decode(it) }
-    val ksWrap = if (ksAlias != null && ksIv != null && ksCt != null) {
-      KeystoreWrappedDek(keyAlias = ksAlias, iv = ksIv, ciphertextWithTag = ksCt)
+    val decoder = Base64.getDecoder()
+    val ksAliasRaw = props.getProperty(KEY_KS_ALIAS)
+    val ksIvRaw = props.getProperty(KEY_KS_IV)
+    val ksCtRaw = props.getProperty(KEY_KS_CT)
+    val hasAnyKs = ksAliasRaw != null || ksIvRaw != null || ksCtRaw != null
+    val ksWrap = if (hasAnyKs) {
+      if (ksAliasRaw == null || ksIvRaw == null || ksCtRaw == null) {
+        throw CorruptedKeyEnvelopeException("Incomplete Keystore wrap in key envelope.")
+      }
+      try {
+        KeystoreWrappedDek(
+          keyAlias = ksAliasRaw,
+          iv = decoder.decode(ksIvRaw),
+          ciphertextWithTag = decoder.decode(ksCtRaw),
+        )
+      } catch (e: IllegalArgumentException) {
+        throw CorruptedKeyEnvelopeException("Invalid Base64 in Keystore key envelope.", e)
+      }
     } else {
       null
     }
 
-    val pwSalt = props.getProperty(KEY_PW_SALT)?.let { Base64.getDecoder().decode(it) }
-    val pwIv = props.getProperty(KEY_PW_IV)?.let { Base64.getDecoder().decode(it) }
-    val pwCt = props.getProperty(KEY_PW_CT)?.let { Base64.getDecoder().decode(it) }
-    val pwIter = props.getProperty(KEY_PW_ITER)?.toIntOrNull()
-    val pwAlg = props.getProperty(KEY_PW_ALG)
-    val pwWrap = if (pwSalt != null && pwIv != null && pwCt != null && pwIter != null && pwAlg != null) {
-      PassphraseWrappedDek(
-        salt = pwSalt,
-        iv = pwIv,
-        ciphertextWithTag = pwCt,
-        iterations = pwIter,
-        kdfAlgorithm = pwAlg,
-      )
+    val pwSaltRaw = props.getProperty(KEY_PW_SALT)
+    val pwIvRaw = props.getProperty(KEY_PW_IV)
+    val pwCtRaw = props.getProperty(KEY_PW_CT)
+    val pwIterRaw = props.getProperty(KEY_PW_ITER)
+    val pwAlgRaw = props.getProperty(KEY_PW_ALG)
+    val hasAnyPw = pwSaltRaw != null || pwIvRaw != null || pwCtRaw != null || pwIterRaw != null || pwAlgRaw != null
+    val pwWrap = if (hasAnyPw) {
+      if (pwSaltRaw == null || pwIvRaw == null || pwCtRaw == null || pwIterRaw == null || pwAlgRaw == null) {
+        throw CorruptedKeyEnvelopeException("Incomplete passphrase wrap in key envelope.")
+      }
+      val pwIter = pwIterRaw.toIntOrNull()
+        ?: throw CorruptedKeyEnvelopeException("Invalid iteration count in key envelope.")
+      try {
+        PassphraseWrappedDek(
+          salt = decoder.decode(pwSaltRaw),
+          iv = decoder.decode(pwIvRaw),
+          ciphertextWithTag = decoder.decode(pwCtRaw),
+          iterations = pwIter,
+          kdfAlgorithm = pwAlgRaw,
+        )
+      } catch (e: IllegalArgumentException) {
+        throw CorruptedKeyEnvelopeException("Invalid Base64 in passphrase key envelope.", e)
+      }
     } else {
       null
     }
 
     val result = VaultKeyEnvelopes(keystoreWrappedDek = ksWrap, passphraseWrappedDek = pwWrap)
-    return if (result.isInitialized) result else null
+    if (!result.isInitialized) {
+      throw CorruptedKeyEnvelopeException("Key envelope file exists but contains no wrapped keys.")
+    }
+    return result
   }
 
   @Synchronized
   override fun write(envelopes: VaultKeyEnvelopes) {
     require(envelopes.isInitialized) { "Cannot write empty VaultKeyEnvelopes." }
-    val parent = envelopeFile.parentFile ?: error("Envelope file must have a parent directory.")
-    parent.mkdirs()
     val encoder = Base64.getEncoder()
     val props = Properties().apply {
       setProperty(KEY_SCHEMA_VERSION, "1")
@@ -91,14 +127,7 @@ class FileVaultKeyEnvelopeStore(
         setProperty(KEY_PW_ALG, pw.kdfAlgorithm)
       }
     }
-    val tmp = File(parent, ".${envelopeFile.name}.tmp")
-    try {
-      tmp.outputStream().use { props.store(it, "vault-envelopes-v1") }
-      moveFileAtomicallyWithFallback(tmp, envelopeFile)
-    } catch (e: Exception) {
-      tmp.delete()
-      throw e
-    }
+    writeSyncedAtomically(envelopeFile) { props.store(it, "vault-envelopes-v1") }
   }
 
   @Synchronized

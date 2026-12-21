@@ -60,6 +60,104 @@ class VaultBackupArchiveTest {
     assertTrue(!File(out.parentFile, "evil.txt").exists())
   }
 
+  @Test
+  fun extract_rejectsDuplicateNormalizedEntry() {
+    val raw = ByteArrayOutputStream()
+    ZipOutputStream(raw).use { z ->
+      z.putNextEntry(ZipEntry("blobs/a.bin"))
+      z.write(byteArrayOf(1))
+      z.closeEntry()
+      z.putNextEntry(ZipEntry("blobs/A.bin"))
+      z.write(byteArrayOf(2))
+      z.closeEntry()
+    }
+    val out = tmp.newFolder("out-dup")
+    assertRejects { VaultBackupArchive.extract(ByteArrayInputStream(raw.toByteArray()), out) }
+    assertTrue(!File(out, "blobs/a.bin").exists())
+  }
+
+  @Test
+  fun extract_rejectsTooManyEntries() {
+    val raw = ByteArrayOutputStream()
+    ZipOutputStream(raw).use { z ->
+      repeat(3) { i ->
+        z.putNextEntry(ZipEntry("blobs/$i.bin"))
+        z.write(byteArrayOf(i.toByte()))
+        z.closeEntry()
+      }
+    }
+    val out = tmp.newFolder("out-count")
+    assertRejects {
+      VaultBackupArchive.extract(
+        ByteArrayInputStream(raw.toByteArray()),
+        out,
+        ArchiveExtractLimits(maxEntries = 2),
+      )
+    }
+    assertTrue(!File(out, "blobs/0.bin").exists())
+  }
+
+  @Test
+  fun extract_rejectsOversizedEntryAndDeletesPartialFile() {
+    val raw = ByteArrayOutputStream()
+    ZipOutputStream(raw).use { z ->
+      z.putNextEntry(ZipEntry("blobs/big.bin"))
+      z.write(ByteArray(32) { 7 })
+      z.closeEntry()
+    }
+    val out = tmp.newFolder("out-entry")
+    assertRejects {
+      VaultBackupArchive.extract(
+        ByteArrayInputStream(raw.toByteArray()),
+        out,
+        ArchiveExtractLimits(maxEntryBytes = 16L, maxTotalBytes = 64L),
+      )
+    }
+    assertTrue(!File(out, "blobs/big.bin").exists())
+  }
+
+  @Test
+  fun extract_rejectsTotalSizeExceeded() {
+    val raw = ByteArrayOutputStream()
+    ZipOutputStream(raw).use { z ->
+      z.putNextEntry(ZipEntry("blobs/a.bin"))
+      z.write(ByteArray(12) { 1 })
+      z.closeEntry()
+      z.putNextEntry(ZipEntry("blobs/b.bin"))
+      z.write(ByteArray(12) { 2 })
+      z.closeEntry()
+    }
+    val out = tmp.newFolder("out-total")
+    assertRejects {
+      VaultBackupArchive.extract(
+        ByteArrayInputStream(raw.toByteArray()),
+        out,
+        ArchiveExtractLimits(maxEntryBytes = 16L, maxTotalBytes = 20L),
+      )
+    }
+    assertTrue(!File(out, "blobs/a.bin").exists())
+    assertTrue(!File(out, "blobs/b.bin").exists())
+  }
+
+  @Test
+  fun extract_rejectsExcessiveDepth() {
+    val raw = ByteArrayOutputStream()
+    ZipOutputStream(raw).use { z ->
+      z.putNextEntry(ZipEntry("a/b/c/d/file.bin"))
+      z.write(byteArrayOf(1))
+      z.closeEntry()
+    }
+    val out = tmp.newFolder("out-depth")
+    assertRejects {
+      VaultBackupArchive.extract(
+        ByteArrayInputStream(raw.toByteArray()),
+        out,
+        ArchiveExtractLimits(maxDepth = 3),
+      )
+    }
+    assertTrue(!File(out, "a/b/c/d/file.bin").exists())
+  }
+
   private fun assertRejects(block: () -> Unit) {
     try {
       block()

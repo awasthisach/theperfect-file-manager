@@ -1,21 +1,32 @@
 package com.theperfect.feature.vault
 
 import com.theperfect.core.backup.VaultBackupArchive
+import com.theperfect.core.data.db.SnapshotBlobRef
+import com.theperfect.core.data.db.SnapshotInspection
+import com.theperfect.core.model.security.VaultTamperException
 import com.theperfect.core.security.FileVaultKeyEnvelopeStore
 import com.theperfect.core.security.VaultBackupKeyUnwrapper
+import com.theperfect.core.security.VaultBlobCipher
+import java.io.BufferedInputStream
 import java.io.File
+import java.io.FileInputStream
 import java.io.InputStream
+import java.io.OutputStream
+import java.security.MessageDigest
 import java.util.Arrays
+import java.util.Locale
 
-class VaultBackupRestoreException(message: String) : IllegalStateException(message)
+class VaultBackupRestoreException(message: String, cause: Throwable? = null) : IllegalStateException(message, cause)
 
 /**
- * Backup को staging में खोलकर जाँचता है: passphrase से key, और snapshot का integrity।
- * live vault, live Keystore और live envelope को नहीं छूता। Passphrase काम के बाद मिटाया जाता है।
+ * Backup को staging में खोलकर जाँचता है: passphrase से DB/blob keys, snapshot का integrity,
+ * और हर expected blob का AEAD authentication + SHA-256 + size सत्यापन।
+ * live vault, live Keystore और live envelope को नहीं छूता। Passphrase और keys काम के बाद मिटाए जाते हैं।
  */
 internal class VaultBackupVerifier(
   private val unwrapper: VaultBackupKeyUnwrapper = VaultBackupKeyUnwrapper(),
-  private val snapshotPasses: (File, ByteArray) -> Boolean,
+  private val blobCipher: VaultBlobCipher = VaultBlobCipher(),
+  private val snapshotInspector: (File, ByteArray) -> SnapshotInspection,
 ) {
   data class Verified(val snapshot: File, val blobsDir: File, val blobCount: Int)
 
@@ -31,19 +42,106 @@ internal class VaultBackupVerifier(
       }
       val wrapped = FileVaultKeyEnvelopeStore(envelopeFile).read()?.passphraseWrappedDek
         ?: throw VaultBackupRestoreException("Backup में passphrase envelope नहीं है।")
-      val key = unwrapper.unwrapDatabaseKey(passphrase, wrapped)
-      try {
-        if (!snapshotPasses(snapshot, key)) {
+      val blobsDir = File(stagingDir, "blobs")
+      val verifiedCount = unwrapper.unwrapKeys(passphrase, wrapped).use { keys ->
+        val inspection = snapshotInspector(snapshot, keys.databaseKey)
+        if (!inspection.integrityOk) {
           throw VaultBackupRestoreException("Backup का snapshot नहीं खुला। फ़ाइल या passphrase जाँचें।")
         }
-      } finally {
-        Arrays.fill(key, 0.toByte())
+        verifyAllBlobs(
+          blobsDir = blobsDir,
+          expectedBlobs = inspection.expectedBlobs,
+          blobKey = keys.fileBlobKey,
+        )
       }
-      val blobsDir = File(stagingDir, "blobs")
-      val blobCount = blobsDir.walkTopDown().count { it.isFile }
-      return Verified(snapshot, blobsDir, blobCount)
+      return Verified(snapshot, blobsDir, verifiedCount)
     } finally {
       Arrays.fill(passphrase, '\u0000')
     }
+  }
+
+  private fun verifyAllBlobs(
+    blobsDir: File,
+    expectedBlobs: List<SnapshotBlobRef>,
+    blobKey: ByteArray,
+  ): Int {
+    val actualPaths = if (blobsDir.isDirectory) {
+      blobsDir.walkTopDown()
+        .filter { it.isFile }
+        .map { it.relativeTo(blobsDir).invariantSeparatorsPath }
+        .toList()
+    } else {
+      emptyList()
+    }
+
+    val seenNormalizedPaths = mutableSetOf<String>()
+    val seenIds = mutableSetOf<String>()
+    val expectedPaths = mutableSetOf<String>()
+    val blobFiles = VaultBlobFiles(blobsDir)
+
+    for (ref in expectedBlobs) {
+      if (!seenIds.add(ref.id)) {
+        throw VaultBackupRestoreException("Backup में duplicate blob ID मिला।")
+      }
+      val normalized = ref.storageRelativePath.lowercase(Locale.ROOT)
+      if (!seenNormalizedPaths.add(normalized)) {
+        throw VaultBackupRestoreException("Backup में duplicate blob path मिला।")
+      }
+      val blobFile = blobFiles.resolveBlobFileOrNull(ref.storageRelativePath)
+        ?: throw VaultBackupRestoreException("Backup में असुरक्षित blob path मिला।")
+      if (!blobFile.isFile) {
+        throw VaultBackupRestoreException("Backup में अपेक्षित encrypted फ़ाइल गायब है।")
+      }
+      val relativePath = blobFile.relativeTo(blobsDir.canonicalFile).invariantSeparatorsPath
+      expectedPaths += relativePath
+
+      val digestStream = DigestCountingDiscardStream()
+      try {
+        BufferedInputStream(FileInputStream(blobFile), 64 * 1024).use { input ->
+          blobCipher.decryptStream(
+            blobKey = blobKey,
+            blobId = ref.id,
+            input = input,
+            output = digestStream,
+          )
+        }
+      } catch (e: VaultTamperException) {
+        throw VaultBackupRestoreException("Backup फ़ाइल की AEAD जाँच विफल हुई।", e)
+      }
+
+      if (ref.sizeBytes >= 0L && digestStream.byteCount != ref.sizeBytes) {
+        throw VaultBackupRestoreException("Backup फ़ाइल का आकार डेटाबेस से मेल नहीं खाता।")
+      }
+      if (ref.contentSha256.isNotBlank() &&
+        !digestStream.sha256Hex().equals(ref.contentSha256, ignoreCase = true)
+      ) {
+        throw VaultBackupRestoreException("Backup फ़ाइल का SHA-256 डेटाबेस से मेल नहीं खाता।")
+      }
+    }
+
+    val unexpected = actualPaths.filter { it !in expectedPaths }
+    if (unexpected.isNotEmpty()) {
+      throw VaultBackupRestoreException("Backup में अनपेक्षित अतिरिक्त फ़ाइलें मिलीं।")
+    }
+    return expectedBlobs.size
+  }
+
+  private class DigestCountingDiscardStream : OutputStream() {
+    private val digest = MessageDigest.getInstance("SHA-256")
+    var byteCount: Long = 0L
+      private set
+
+    override fun write(b: Int) {
+      digest.update(b.toByte())
+      byteCount += 1L
+    }
+
+    override fun write(b: ByteArray, off: Int, len: Int) {
+      if (len <= 0) return
+      digest.update(b, off, len)
+      byteCount += len.toLong()
+    }
+
+    fun sha256Hex(): String = digest.digest().joinToString("") { "%02x".format(it) }
   }
 }

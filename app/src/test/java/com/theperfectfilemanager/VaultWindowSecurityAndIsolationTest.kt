@@ -325,7 +325,7 @@ class VaultWindowSecurityAndIsolationTest {
     val catalogRepo = InMemoryVaultCatalogRepository()
     val keyManager = VaultKeyManager(
       keystoreKekProvider = FakeKeystoreKekProvider(),
-      passphraseKeyWrapper = PassphraseKeyWrapper(iterations = 10_000),
+      passphraseKeyWrapper = PassphraseKeyWrapper(),
       envelopeStore = FileVaultKeyEnvelopeStore(File(securityDir, "key_envelopes.properties")),
       lockoutController = PersistedVaultLockoutController(
         store = FileLockoutStateStore(File(securityDir, "lockout_state.properties")),

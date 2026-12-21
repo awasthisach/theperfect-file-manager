@@ -1,16 +1,15 @@
 # Vault Biometric & Device Credential Unlock Design (Item U1)
 
-- **Status:** Design Note Only (no code changes, no dependency added, no commit, no push, no new branch)
-- **Target Base:** `origin/main` `f0686a7` *(Note: the builder sandbox has no `.git` metadata; every file path and line number below was verified directly against the current synced workspace files.)*
-- **Target Modules (Future Implementation):** `:core-model`, `:core-security`, `:feature-vault`, `:app`
+- **Status:** **IMPLEMENTED** in `:core-model`, `:core-security`, `:feature-vault`, and `:app` (`androidx.biometric:biometric:1.4.0`, `AndroidBiometricAuthGateway.kt`, `VaultBiometricUnlockTest`). Physical-hardware TEE/StrongBox and `BiometricPrompt` runtime behavior remain **`NOT VERIFIED on device`**.
+- **Note:** Sections below preserve the original design baseline for traceability. Where the design text refers to *"not yet wired"* or `biometric:1.1.0`, the implemented repository now uses `androidx.biometric:biometric:1.4.0`, wires `AndroidBiometricAuthGateway` into `MainActivity` / `VaultScreen` / `VaultUiViewModel`, and includes unit test coverage (`VaultBiometricUnlockTest`).
 - **SDK Range (`OD-16`, `app/build.gradle.kts:14-15`):** `minSdk = 26` (Android 8.0) .. `targetSdk = 36`
 - **Security Policy Baseline:** `OD-05`, `docs/VAULT_RECOVERY_POLICY.md` (compromised app process in scope; 4–6 digit standalone app-PIN prohibited; zero network calls; auto-wipe disabled).
 
 ---
 
-## 1. Current State (Verified From Source Files)
+## 1. Original Design Baseline (Historical Traceability)
 
-Today, **vault creation and unlock operate exclusively via passphrase** in the UI, even though most auth-bound Android Keystore plumbing already exists in `:core-security` and `:feature-vault`.
+> **Historical note:** At the time this design note was originally drafted, biometric unlock was not wired into the UI. It is now wired and unit-tested via fakes; physical-device hardware behavior remains **`NOT VERIFIED on device`**.
 
 ### 1.1 `VaultKeyManager` & `FileVaultKeyEnvelopeStore`
 - **File:** `core-security/src/main/java/com/theperfect/core/security/VaultKeyManager.kt`

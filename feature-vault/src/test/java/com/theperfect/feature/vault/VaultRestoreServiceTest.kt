@@ -2,16 +2,21 @@ package com.theperfect.feature.vault
 
 import com.theperfect.core.backup.BackupEntry
 import com.theperfect.core.backup.VaultBackupArchive
+import com.theperfect.core.data.db.SnapshotBlobRef
+import com.theperfect.core.data.db.SnapshotInspection
 import com.theperfect.core.security.FileVaultKeyEnvelopeStore
 import com.theperfect.core.security.KeystoreWrappedDek
 import com.theperfect.core.security.LockoutStateStore
 import com.theperfect.core.security.PassphraseKeyWrapper
 import com.theperfect.core.security.PersistedLockoutRecord
 import com.theperfect.core.security.PersistedVaultLockoutController
+import com.theperfect.core.security.VaultBackupKeyUnwrapper
+import com.theperfect.core.security.VaultBlobCipher
 import com.theperfect.core.security.VaultKeyEnvelopes
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.security.MessageDigest
 import kotlin.io.path.createTempDirectory
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -22,6 +27,14 @@ import org.junit.Test
 
 class VaultRestoreServiceTest {
   private val passphrase = "backup-pass-2026"
+  private val backupDek = ByteArray(32) { (it + 1).toByte() }
+  private val blobPlain = "BACKUP-BLOB".toByteArray(Charsets.UTF_8)
+  private val blobRef = SnapshotBlobRef(
+    id = "blob-1",
+    storageRelativePath = "a.bin",
+    sizeBytes = blobPlain.size.toLong(),
+    contentSha256 = MessageDigest.getInstance("SHA-256").digest(blobPlain).joinToString("") { "%02x".format(it) },
+  )
   private lateinit var root: File
   private lateinit var liveDb: File
   private lateinit var liveBlobs: File
@@ -50,7 +63,10 @@ class VaultRestoreServiceTest {
   }
 
   /** पहला snapshot-check (staging) सफल होता है; उसके बाद का (post-swap) [postSwapPasses] देता है। */
-  private fun service(postSwapPasses: Boolean = true): VaultRestoreService {
+  private fun service(
+    postSwapPasses: Boolean = true,
+    expectedBlobs: List<SnapshotBlobRef> = listOf(blobRef),
+  ): VaultRestoreService {
     var calls = 0
     return VaultRestoreService(
       liveDbFile = liveDb,
@@ -59,6 +75,7 @@ class VaultRestoreServiceTest {
       stagingDir = staging,
       lockoutController = PersistedVaultLockoutController(InMemoryLockoutStore(), { 0L }, { 0L }),
       snapshotPasses = { _, _ -> calls++ == 0 || postSwapPasses },
+      snapshotInspector = { _, _ -> SnapshotInspection(integrityOk = calls++ == 0 || postSwapPasses, expectedBlobs = expectedBlobs) },
       closeVaultSession = { sessionClosed++ },
     )
   }
@@ -66,10 +83,15 @@ class VaultRestoreServiceTest {
   private fun backupBytes(snapshotText: String = "BACKUP-DB"): ByteArray {
     val dir = createTempDirectory("backup-src").toFile()
     val snap = File(dir, "snap.db").apply { writeText(snapshotText) }
-    val wrapped = PassphraseKeyWrapper().wrapDek(passphrase.toCharArray(), ByteArray(32) { (it + 1).toByte() })
+    val wrapped = PassphraseKeyWrapper().wrapDek(passphrase.toCharArray(), backupDek)
     val env = File(dir, "env.properties")
     FileVaultKeyEnvelopeStore(env).write(VaultKeyEnvelopes(passphraseWrappedDek = wrapped))
-    val blob = File(dir, "blob.bin").apply { writeText("BACKUP-BLOB") }
+    val encryptedBlob = VaultBackupKeyUnwrapper()
+      .unwrapKeys(passphrase.toCharArray(), wrapped)
+      .use { keys ->
+        VaultBlobCipher().encryptBytes(keys.fileBlobKey, blobRef.id, blobPlain)
+      }
+    val blob = File(dir, "blob.bin").apply { writeBytes(encryptedBlob) }
     val entries = listOf(
       BackupEntry("db/vault_snapshot.db", snap),
       BackupEntry("keys/key_envelopes.properties", env),
@@ -178,6 +200,7 @@ class VaultRestoreServiceTest {
       stagingDir = staging,
       lockoutController = lockout,
       snapshotPasses = { _, _ -> true },
+      snapshotInspector = { _, _ -> SnapshotInspection(integrityOk = true, expectedBlobs = listOf(blobRef)) },
       closeVaultSession = { sessionClosed++ },
     )
     val bytes = backupBytes()
@@ -216,7 +239,7 @@ class VaultRestoreServiceTest {
       )
     }.toByteArray()
 
-    val svc = service()
+    val svc = service(expectedBlobs = emptyList())
     assertTrue(svc.stage(ByteArrayInputStream(bytes), passphrase.toCharArray()) is VaultRestoreStageResult.Verified)
     assertEquals(VaultRestoreOutcome.Success(0), svc.confirmAndSwap(passphrase.toCharArray()))
     assertNull(FileVaultKeyEnvelopeStore(liveEnv).read()?.keystoreWrappedDek)
@@ -243,5 +266,52 @@ class VaultRestoreServiceTest {
     assertFalse(File(liveEnv.path + VaultRestoreService.INCOMING_SUFFIX).exists())
     assertFalse(File(liveBlobs.path + VaultRestoreService.INCOMING_SUFFIX).exists())
     assertTrue(blockingBak.exists())
+  }
+
+  @Test
+  fun postSwapProbeFailure_withRollbackFailure_returnsRecoveryRequiredAndPreservesFiles() {
+    val journalFile = File(root, "restore_journal.properties")
+    var calls = 0
+    val svc = VaultRestoreService(
+      liveDbFile = liveDb,
+      liveBlobsDir = liveBlobs,
+      liveEnvelopeFile = liveEnv,
+      stagingDir = staging,
+      lockoutController = PersistedVaultLockoutController(InMemoryLockoutStore(), { 0L }, { 0L }),
+      snapshotPasses = { _, _ -> calls++ == 0 },
+      snapshotInspector = { _, _ -> SnapshotInspection(integrityOk = calls++ == 0, expectedBlobs = listOf(blobRef)) },
+      closeVaultSession = { sessionClosed++ },
+      journalFile = journalFile,
+      swapMoveFn = { src, dst ->
+        if (src.name == "the_perfect_vault.db.restore-bak" && dst.name == "the_perfect_vault.db") {
+          throw java.io.IOException("simulated rollback failure")
+        }
+        VaultRestoreSwap.move(src, dst)
+      },
+    )
+    assertTrue(svc.stage(ByteArrayInputStream(backupBytes()), passphrase.toCharArray()) is VaultRestoreStageResult.Verified)
+
+    val outcome = svc.confirmAndSwap(passphrase.toCharArray())
+
+    assertTrue("Rollback failure MUST return RecoveryRequired, never FailedRolledBack", outcome is VaultRestoreOutcome.RecoveryRequired)
+    assertTrue("Journal must be preserved when rollback fails", journalFile.exists())
+    assertTrue("Backup DB must be preserved when rollback fails", File(root, "the_perfect_vault.db.restore-bak").exists())
+    assertTrue("Staging dir must be preserved when rollback fails", staging.exists())
+  }
+
+  @Test
+  fun backupExporter_purgesStaleStagingFilesBeforeExport() {
+    val exportStaging = File(root, "export-staging").apply { mkdirs() }
+    File(exportStaging, "vault_snapshot.db").writeText("STALE")
+    File(exportStaging, "key_envelopes.properties").writeText("STALE")
+    val wrapped = PassphraseKeyWrapper().wrapDek(passphrase.toCharArray(), ByteArray(32) { (it + 3).toByte() })
+    val out = ByteArrayOutputStream()
+
+    VaultBackupExporter(liveBlobs, exportStaging).export(out, wrapped) { target ->
+      target.writeText("FRESH-SNAPSHOT")
+    }
+
+    assertTrue(out.size() > 0)
+    assertTrue("Export staging must be empty after export", exportStaging.listFiles().isNullOrEmpty())
   }
 }

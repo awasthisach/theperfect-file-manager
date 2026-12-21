@@ -262,7 +262,7 @@ class PassphraseKeyWrapper(
   companion object {
     const val KDF_ALGORITHM: String = "PBKDF2WithHmacSHA256"
     const val DEFAULT_ITERATIONS: Int = 600_000
-    const val MIN_ITERATIONS_FLOOR: Int = 10_000
+    const val MIN_ITERATIONS_FLOOR: Int = 600_000
     const val SALT_BYTES: Int = 16
     private val PASSPHRASE_WRAP_AAD: ByteArray = "the_perfect_vault_dek_v1|passphrase".toByteArray(Charsets.UTF_8)
   }

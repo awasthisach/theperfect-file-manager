@@ -7,6 +7,7 @@ import com.theperfect.core.model.security.VaultLockedException
 import com.theperfect.core.model.security.VaultRecoveryReason
 import com.theperfect.core.model.security.VaultState
 import com.theperfect.core.model.security.VaultUnlockOutcome
+import com.theperfect.core.security.CorruptedKeyEnvelopeException
 import com.theperfect.core.security.KeystoreKeyInvalidatedException
 import com.theperfect.core.security.VaultKeyHandle
 import com.theperfect.core.security.VaultKeyManager
@@ -101,7 +102,12 @@ class VaultSessionController<S : Closeable>(
    * Returns null and updates state honestly if Keystore key was permanently invalidated.
    */
   fun prepareKeystoreUnlockCipher(nowElapsedMs: Long = monotonicClock()): Cipher? = synchronized(stateLock) {
-    val envelopes = keyManager.readEnvelopes() ?: return null
+    val envelopes = try {
+      keyManager.readEnvelopes()
+    } catch (_: CorruptedKeyEnvelopeException) {
+      _state.value = VaultState.RecoveryRequired(VaultRecoveryReason.CORRUPTED_KEY_ENVELOPE)
+      return null
+    } ?: return null
     return try {
       keyManager.prepareKeystoreUnlockCipher()
     } catch (_: KeystoreKeyInvalidatedException) {
@@ -403,7 +409,11 @@ class VaultSessionController<S : Closeable>(
   }
 
   private fun computeLockedOrUninitializedState(nowElapsedMs: Long): VaultState {
-    val envelopes = keyManager.readEnvelopes() ?: return VaultState.Uninitialized
+    val envelopes = try {
+      keyManager.readEnvelopes()
+    } catch (_: CorruptedKeyEnvelopeException) {
+      return VaultState.RecoveryRequired(VaultRecoveryReason.CORRUPTED_KEY_ENVELOPE)
+    } ?: return VaultState.Uninitialized
     return VaultState.Locked(
       hasKeystoreWrap = envelopes.keystoreWrappedDek != null,
       hasPassphraseWrap = envelopes.passphraseWrappedDek != null,

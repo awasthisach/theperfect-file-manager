@@ -1,0 +1,119 @@
+package com.theperfect.feature.vault
+
+import java.io.File
+import java.io.IOException
+import kotlin.io.path.createTempDirectory
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class VaultRestoreJournalTest {
+
+  private fun tempDir(): File = createTempDirectory("restore-journal-test").toFile()
+
+  @Test
+  fun recoverIfNeeded_noJournal_returnsNoPendingRestore() {
+    val d = tempDir()
+    val journal = VaultRestoreJournal(File(d, "restore_journal.properties"))
+    assertEquals(
+      VaultRestoreJournal.RecoveryResult.NoPendingRestore,
+      journal.recoverIfNeeded(),
+    )
+  }
+
+  @Test
+  fun recoverIfNeeded_interruptedSwap_rollsBackToCompleteOldState() {
+    val d = tempDir()
+    val db = File(d, "vault.db").apply { writeText("NEW-DB") }
+    val dbBak = File(d, "vault.db.restore-bak").apply { writeText("OLD-DB") }
+    val env = File(d, "env.properties") // simulated missing mid-swap
+    val envBak = File(d, "env.properties.restore-bak").apply { writeText("OLD-ENV") }
+    val inc = File(d, "env.properties.restore-in").apply { writeText("NEW-ENV") }
+    val wal = File(d, "vault.db-wal")
+    val walBak = File(d, "vault.db-wal.restore-bak").apply { writeText("OLD-WAL") }
+    val journalFile = File(d, "restore_journal.properties")
+    val journal = VaultRestoreJournal(journalFile)
+    journal.write(
+      VaultRestoreJournal.Record(
+        phase = VaultRestoreJournal.Phase.SWAPPING,
+        entries = listOf(
+          VaultRestoreJournal.Entry(db, dbBak, hadTarget = true, incoming = null),
+          VaultRestoreJournal.Entry(env, envBak, hadTarget = true, incoming = inc),
+          VaultRestoreJournal.Entry(wal, walBak, hadTarget = true, incoming = null),
+        ),
+      ),
+    )
+
+    val result = journal.recoverIfNeeded()
+
+    assertEquals(VaultRestoreJournal.RecoveryResult.RecoveredRolledBack, result)
+    assertEquals("OLD-DB", db.readText())
+    assertEquals("OLD-ENV", env.readText())
+    assertEquals("OLD-WAL", wal.readText())
+    assertFalse(dbBak.exists())
+    assertFalse(envBak.exists())
+    assertFalse(walBak.exists())
+    assertFalse(inc.exists())
+    assertFalse(journalFile.exists())
+  }
+
+  @Test
+  fun recoverIfNeeded_committedPhase_discardsOldCopiesAndClearsJournal() {
+    val d = tempDir()
+    val db = File(d, "vault.db").apply { writeText("NEW-DB") }
+    val dbBak = File(d, "vault.db.restore-bak").apply { writeText("OLD-DB") }
+    val journalFile = File(d, "restore_journal.properties")
+    val journal = VaultRestoreJournal(journalFile)
+    journal.write(
+      VaultRestoreJournal.Record(
+        phase = VaultRestoreJournal.Phase.COMMITTED,
+        entries = listOf(
+          VaultRestoreJournal.Entry(db, dbBak, hadTarget = true, incoming = null),
+        ),
+      ),
+    )
+
+    val result = journal.recoverIfNeeded()
+
+    assertEquals(VaultRestoreJournal.RecoveryResult.RecoveredCommitted, result)
+    assertEquals("NEW-DB", db.readText())
+    assertFalse(dbBak.exists())
+    assertFalse(journalFile.exists())
+  }
+
+  @Test
+  fun recoverIfNeeded_moveFailure_preservesJournalAndBackupFiles() {
+    val d = tempDir()
+    val db = File(d, "vault.db").apply { writeText("NEW-DB") }
+    val dbBak = File(d, "vault.db.restore-bak").apply { writeText("OLD-DB") }
+    val journalFile = File(d, "restore_journal.properties")
+    val journal = VaultRestoreJournal(journalFile)
+    journal.write(
+      VaultRestoreJournal.Record(
+        phase = VaultRestoreJournal.Phase.VERIFYING,
+        entries = listOf(
+          VaultRestoreJournal.Entry(db, dbBak, hadTarget = true, incoming = null),
+        ),
+      ),
+    )
+
+    val result = journal.recoverIfNeeded { _, _ -> throw IOException("disk error") }
+
+    assertTrue(result is VaultRestoreJournal.RecoveryResult.RecoveryRequired)
+    assertTrue(journalFile.exists())
+    assertTrue(dbBak.exists())
+  }
+
+  @Test
+  fun recoverIfNeeded_corruptedJournal_returnsRecoveryRequired() {
+    val d = tempDir()
+    val journalFile = File(d, "restore_journal.properties").apply { writeText("phase=UNKNOWN\n") }
+    val journal = VaultRestoreJournal(journalFile)
+
+    val result = journal.recoverIfNeeded()
+
+    assertTrue(result is VaultRestoreJournal.RecoveryResult.RecoveryRequired)
+    assertTrue(journalFile.exists())
+  }
+}

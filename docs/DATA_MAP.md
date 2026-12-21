@@ -2,38 +2,42 @@
 
 > Hard Rule: The in-app Privacy Policy (Phase 7) and this `DATA_MAP.md` must match 1:1 with zero placeholders before any Release Candidate.
 
-## Phase 1 Current State (Verified Codebase)
+## Current State (Synced With Version Catalog & Source)
 
 ### 1. Third-Party / Jetpack SDKs Included in Runtime APK
-- AndroidX Core, Lifecycle, Activity Compose, Jetpack Compose UI / Material 3 (`:app`).
-- AndroidX Biometric (`androidx.biometric:biometric:1.1.0`, Apache-2.0, `:app`) — strictly on-device `BiometricPrompt` / `BiometricManager` bridge for auth-bound Android Keystore vault unlock (`OD-05`). Merges normal install-time permissions `android.permission.USE_BIOMETRIC` (API 28+) and `android.permission.USE_FINGERPRINT` (API 26–27 compatibility) into the merged APK manifest; never reads raw biometric templates and never transmits authentication data off-device.
+- AndroidX Core (`1.18.0`), Lifecycle (`2.8.7`), Activity Compose (`1.10.1`), Navigation Compose (`2.10.2`), Jetpack Compose BOM (`2024.09.00`) / Material 3 (`:app`).
+- AndroidX Biometric (`androidx.biometric:biometric:1.4.0`, Apache-2.0, `:app`) — strictly on-device `BiometricPrompt` / `BiometricManager` bridge for auth-bound Android Keystore vault unlock (`OD-05`). Merges normal install-time permissions `android.permission.USE_BIOMETRIC` (API 28+) and `android.permission.USE_FINGERPRINT` (API 26–27 compatibility) into the merged APK manifest; never reads raw biometric templates and never transmits authentication data off-device. Hardware runtime status: **`NOT VERIFIED on device`**.
 - AndroidX Room (`2.7.0`) + AndroidX SQLite (`2.5.0`) + Kotlinx Coroutines (`1.10.2`) (`:core-data`, `:core-model`).
-- SQLCipher for Android (`net.zetetic:sqlcipher-android:4.6.1`) (`:core-data`) — strictly local native AES-256 SQLite library.
+- SQLCipher for Android (`net.zetetic:sqlcipher-android:4.22.0`) (`:core-data`) — strictly local native AES-256 SQLite library. Hardware runtime status: **`NOT VERIFIED on device`**.
+- ML Kit Text Recognition (`com.google.mlkit:text-recognition:16.0.1`) (`:core-ocr`) — on-device Latin and Devanagari text recognition. Accuracy/latency on physical devices: **`NOT VERIFIED on device`**.
+- AndroidX ExifInterface (`1.0.0`) — listed in `gradle/libs.versions.toml` (pending CVE/upgrade check).
 - **Zero** analytics SDKs.
 - **Zero** crash-reporting SDKs.
 - **Zero** advertising SDKs.
-- **Zero** cloud/Firebase/HTTP networking SDKs.
+- **Zero** active cloud/Firebase/HTTP networking SDKs.
 
 ### 2. Network Endpoints Contacted
-- **None.** The app declares zero network permissions (no `INTERNET` permission) and initiates zero network connections.
+- **None.** The `:app` manifest declares zero network permissions (no `INTERNET` permission) and initiates zero network connections.
 
 ### 3. Data Stored Locally on Device
-- **Phase 1 Schema (`the_perfect_vault.db`, Room v2 + SQLCipher):** `folders`, `vault_items` (including `is_trashed`, `trashed_at_epoch_ms`), `tags`, and `item_tag_cross_ref`. Database is configured to open **only** via `EncryptedDatabaseFactory` with non-empty `DatabaseKeyMaterial` (`min 32 bytes`), WAL mode, and `PRAGMA foreign_keys = ON`. No legacy plaintext database fallback exists.
-- **Vault Security Envelopes & Lockout State (`noBackupFilesDir/vault_security/`):** Auth-bound Keystore wrapped DEK (`ks.*`), PBKDF2-HMAC-SHA256 (`600,000` iterations) recovery passphrase wrapped DEK (`pw.*`), and monotonic lockout counter (`lockout_state.properties`). Raw biometric templates are managed solely by the Android OS / TEE and never enter app storage.
-- **Android Auto Backup / Device-to-Device Transfer:** Explicitly disabled (`android:allowBackup="false"`, plus `<exclude domain="..." path="." />` across all domains in `backup_rules.xml` and `data_extraction_rules.xml`).
+- **Encrypted Database (`the_perfect_vault.db`, Room `SCHEMA_VERSION = 6` + SQLCipher):** 9 entities — `folders`, `vault_items` (including `is_trashed`, `trashed_at_epoch_ms`), `tags`, `item_tag_cross_ref`, `indexed_files`, `ocr_texts`, `embedding_vectors`, `index_checkpoints`, and `excluded_folders`. Database opens **only** via `EncryptedDatabaseFactory` with non-empty `DatabaseKeyMaterial` (`min 32 bytes`), WAL mode, and `PRAGMA foreign_keys = ON`. No legacy plaintext database fallback exists.
+- **Vault Security Envelopes, Restore Journal & Lockout State (`noBackupFilesDir/vault_security/`):** Auth-bound Keystore wrapped DEK (`ks.*`), PBKDF2-HMAC-SHA256 (`600,000` iterations, `MIN_ITERATIONS_FLOOR = 600,000`) recovery passphrase wrapped DEK (`pw.*`), monotonic lockout counter (`lockout_state.properties`), and durable restore crash-recovery journal (`restore_journal.properties`). All writes use `fd.sync()` + atomic replace. Raw biometric templates are managed solely by the Android OS / TEE and never enter app storage.
+- **Encrypted Vault Blobs (`filesDir/vault/`):** AEAD (AES-256-GCM) encrypted blob files (v1/v2 readers; v2 streaming writer).
+- **Android Auto Backup / Device-to-Device Transfer:** Explicitly disabled (`android:allowBackup="false"`, plus `<exclude domain="..." path="." />` across all 5 domains in `backup_rules.xml` and `data_extraction_rules.xml`).
 
 ### 4. Data Leaving the Device
-- **None.**
+- **None automatically.** Manual local backup writes a plain ZIP archive containing individually encrypted payloads (SQLCipher snapshot, AES-256-GCM blobs, passphrase-wrapped key envelope; Keystore wrap is never exported) to a user-selected SAF destination.
 
 ---
 
-## Planned Data Flows (Phases 2–7, Not Yet Implemented)
+## Implemented vs Planned Data Flows
 
-| Data Type | Storage Location | Encryption | Leaves Device? | Phase / Dependency |
+| Data Type | Storage Location | Encryption | Leaves Device? | Status |
 |---|---|---|---|---|
-| Vault Keystore KEK / Passphrase wrap | Android Keystore (auth-bound) + app-private metadata (`core-security`) | Hardware TEE/StrongBox where available | Never | Phase 2 (`OD-05`) |
-| Vault file blobs | App-private vault storage (`core-storage`) | AEAD (AES-256-GCM) per file | Only via explicit user export or encrypted backup | Phase 2 / 3 (`OD-04`) |
-| Local backup archives | User-selected SAF destination (`core-backup`) | Authenticated encrypted archive | Only if user saves to external/cloud SAF provider | Phase 4 (`OD-14`: manual only, no scheduled cloud backup) |
-| On-device OCR text (Latin + Devanagari) | Strictly on-device ML Kit (`core-ocr`) | Stored locally inside encrypted DB | Never | Phase 5 (`OD-19`, `OD-12`) |
-| Optional Google Drive backups (`drive.appdata` only) | User's hidden app-private Google Drive `appDataFolder` (`googleapis.com`, TLS) + Keystore-encrypted local tokens (`core-drive`) | TLS in transit; encrypted payload | Only when user explicitly connects Google Drive and initiates upload | Phase 6 (`OD-09`, `OD-13`) |
-| Diagnostics / Logcat | Local device only (debug builds); PII/paths/tokens redacted; debug logs off in release | N/A | Never | Phase 7 |
+| Vault Keystore KEK / Passphrase wrap | Android Keystore (auth-bound) + `noBackupFilesDir/vault_security/key_envelopes.properties` | Hardware TEE/StrongBox where available (`NOT VERIFIED on device`) | Never (Keystore wrap stripped from backups) | Implemented (unit-tested); hardware `NOT VERIFIED` |
+| Vault file blobs | `filesDir/vault/` | AEAD (AES-256-GCM) per file | Only via explicit user export or manual SAF backup | Implemented (unit-tested); device `NOT VERIFIED` |
+| Local backup / restore archives | User-selected SAF destination (`:core-backup`, `:feature-vault`) | Plain ZIP container holding individually encrypted DB snapshot, blobs, and passphrase-wrapped envelope (ZIP entry names/metadata may remain visible) | Only if user chooses an external/cloud SAF provider | Implemented (unit-tested; crash journal + blob AEAD verification added) |
+| On-device OCR text (Latin + Devanagari) | Strictly on-device ML Kit (`:core-ocr`) | Stored locally inside encrypted SQLCipher DB | Never | Implemented; physical-device accuracy `NOT VERIFIED` |
+| On-device search index & vectors | Local SQLCipher DB (`indexed_files`, `embedding_vectors`, `index_checkpoints`, `excluded_folders`) | SQLCipher AES-256; Vault roots excluded | Never | Implemented; physical SD-card enumeration `NOT VERIFIED` |
+| Optional Google Drive backups | Reserved module `:core-drive` only | Not wired in active UI | Not active in this build | **Planned / NOT ACTIVE** (`OD-09`, `OD-13`, `OD-14`) |
+| Diagnostics / Logcat | Local device only | N/A | Never | Pending Phase 7 final release audit |

@@ -18,7 +18,7 @@
 ## 2. What the app accesses on your device
 
 - **Files and folders you choose to browse, search, or back up.** Access uses the Android system file picker (Storage Access Framework) by default.
-- **All-files access (optional).** On Android 11 and later, you can grant this permission so the app can list folders directly. The app uses it only for the folder browser. You can revoke it at any time in Android settings.
+- **All-files access (optional, personal-use build).** On Android 11 and later, you can grant this permission so the app can list folders directly in the folder browser and enumerate storage volumes for on-device search indexing. You can revoke it at any time in Android settings.
 - **Biometric unlock (optional).** If you turn it on, the app uses Android's biometric prompt. The app never sees your fingerprint or face data. Android returns only "success" or "failed".
 
 ## 3. Data stored on your device
@@ -27,12 +27,12 @@ All of the following stays in the app's private storage on your device:
 
 - **Search index:** file names and metadata, used for on-device search.
 - **OCR text:** text recognised from images and PDFs, using on-device text recognition (ML Kit). No image is sent anywhere for recognition.
-- **Vault:** items you add to the vault are encrypted on your device. The encryption keys are protected by Android Keystore and by the passphrase you set. [VERIFY: the exact encryption scheme matches the technical documentation before publication.]
+- **Vault:** items you add to the vault are encrypted on your device. The encryption keys are protected by the passphrase you set and, when biometric unlock is enabled, also by Android Keystore. After restoring from a backup, biometric unlock must be re-enabled because Keystore-bound keys are never exported. [VERIFY: confirm exact encryption wording before any public publication.]
 - **Settings:** your preferences, such as the vault auto-lock time.
 
 ## 4. Vault backups
 
-- You create a backup yourself and choose where to save it using the system file picker. The backup file is encrypted with your backup passphrase.
+- You create a backup yourself and choose where to save it using the system file picker. The backup is a plain ZIP container holding individually encrypted payloads: an encrypted SQLCipher database snapshot, AES-256-GCM encrypted file blobs, and a passphrase-wrapped key envelope. Because the outer ZIP container itself is not encrypted, archive metadata such as entry names and the manifest file may remain visible.
 - The app does not upload backups anywhere. Google Drive or any other cloud backup is **not** part of this version.
 - If you lose your passphrase, the backup cannot be restored. The developer cannot recover it.
 - If you copy a backup to another place yourself (for example, to cloud storage through the share menu), that copy is under your control and that service's privacy policy.

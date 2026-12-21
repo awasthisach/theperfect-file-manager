@@ -39,13 +39,13 @@
     <string name="privacy_verified_intro">Only claims backed by automated tests in this repository and docs/DATA_MAP.md are listed below:</string>
     <string name="privacy_fact_encrypted_db">Local database encryption: Vault records and on-device search index tables live in app-private the_perfect_vault.db encrypted with SQLCipher (AES-256), WAL mode, and foreign key enforcement. No plaintext database fallback exists.</string>
     <string name="privacy_fact_no_auto_backup">No silent OS cloud backup: android:allowBackup is false, and backup_rules.xml / data_extraction_rules.xml exclude root, file, database, sharedpref, and external domains.</string>
-    <string name="privacy_fact_permissions">Single declared permission: Manifest declares only android.permission.MANAGE_EXTERNAL_STORAGE (personal-use build, S-2 / OD-20). No INTERNET or other permissions are declared.</string>
+    <string name="privacy_fact_permissions">Declared permissions: Manifest declares android.permission.MANAGE_EXTERNAL_STORAGE (personal-use build, S-2 / OD-20), and androidx.biometric merges USE_BIOMETRIC / USE_FINGERPRINT (install-time, on-device only). No INTERNET permission is declared.</string>
     <string name="privacy_fact_no_network">No network APIs in active feature modules: Static tests verify zero network API references across on-device search, storage, OCR, vault UI, and settings modules.</string>
     <string name="privacy_fact_vault_isolation">Vault isolation from search: Encrypted vault blobs, key envelopes, lockout files, and database files are excluded from on-device search indexing and results.</string>
     <string name="privacy_fact_index_wipe">Complete local index wipe: Delete entire index removes indexed file records, OCR text entries, stored vector entries, and index checkpoints from the local stores.</string>
     <string name="privacy_fact_no_trackers">No analytics, crash-reporting, or advertising SDKs are bundled in the app dependencies.</string>
     <string name="privacy_not_implemented_title">Not Implemented in This Build</string>
-    <string name="privacy_not_implemented_body">Scheduled cloud backup, Google Drive sync controls, local SAF backup UI, Trash auto-purge scheduling, and Google Play all-files declaration (OD-21) are not active in this build.</string>
+    <string name="privacy_not_implemented_body">Scheduled cloud backup, Google Drive sync controls, Trash auto-purge scheduling, and Google Play all-files declaration (OD-21) are not active in this build. Manual local SAF backup and restore are available in Settings.</string>
     <string name="settings_backup_title">Vault backup</string>
     <string name="settings_backup_body">Save an encrypted copy of your vault to a file you choose. A passphrase must be set first.</string>
     <string name="settings_backup_button">Create backup</string>
@@ -65,6 +65,7 @@
     <string name="settings_restore_locked_out">Restore blocked while locked out. Try again in %1$d second(s).</string>
     <string name="settings_restore_corrupted">Backup file is invalid or corrupted. Your existing vault was not changed.</string>
     <string name="settings_restore_failed_rolled_back">Restore failed and changes were rolled back. Your existing vault was kept.</string>
+    <string name="settings_restore_recovery_required">Restore failed and rollback could not be confirmed. Recovery files were preserved. Do not clear app data.</string>
     <string name="settings_restore_working">Checking backup…</string>
     <string name="settings_restore_file_unreadable">Could not read the selected backup file.</string>
 </resources>

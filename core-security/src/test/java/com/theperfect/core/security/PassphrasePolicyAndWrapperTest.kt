@@ -71,7 +71,7 @@ class PassphrasePolicyAndWrapperTest {
     val masterDek = ByteArray(VaultCryptoConstants.MASTER_DEK_BYTES).also { SecureRandom().nextBytes(it) }
     val salt = ByteArray(PassphraseKeyWrapper.SALT_BYTES).also { SecureRandom().nextBytes(it) }
     val iv = ByteArray(VaultCryptoConstants.GCM_IV_BYTES).also { SecureRandom().nextBytes(it) }
-    val iterations = 20_000
+    val iterations = PassphraseKeyWrapper.DEFAULT_ITERATIONS
 
     val factory = javax.crypto.SecretKeyFactory.getInstance(PassphraseKeyWrapper.KDF_ALGORITHM)
     val keySpec = javax.crypto.spec.PBEKeySpec(
@@ -109,16 +109,14 @@ class PassphrasePolicyAndWrapperTest {
       PassphraseKeyWrapper.DEFAULT_ITERATIONS >= 600_000,
     )
 
-    // Use a fast deterministic test iteration count >= MIN_ITERATIONS_FLOOR while keeping the
-    // production default assertion above strictly enforced.
-    val wrapper = PassphraseKeyWrapper(iterations = 20_000)
+    val wrapper = PassphraseKeyWrapper(iterations = PassphraseKeyWrapper.DEFAULT_ITERATIONS)
     val masterDek = ByteArray(VaultCryptoConstants.MASTER_DEK_BYTES).also { SecureRandom().nextBytes(it) }
 
     val wrapPassphrase = "correct-horse-battery-staple-2026".toCharArray()
     val wrapped = wrapper.wrapDek(wrapPassphrase, masterDek)
     assertTrue("Caller passphrase CharArray must be zeroed after wrapDek", wrapPassphrase.all { it == '\u0000' })
     assertEquals(PassphraseKeyWrapper.KDF_ALGORITHM, wrapped.kdfAlgorithm)
-    assertEquals(20_000, wrapped.iterations)
+    assertEquals(PassphraseKeyWrapper.DEFAULT_ITERATIONS, wrapped.iterations)
 
     // Correct passphrase unwraps identically and wipes buffer.
     val unwrapPassphrase = "correct-horse-battery-staple-2026".toCharArray()
@@ -158,5 +156,17 @@ class PassphrasePolicyAndWrapperTest {
       tamperEx = e
     }
     assertNotNull("Unsupported KDF algorithm must be rejected", tamperEx)
+
+    // Downgraded iteration counts below 600,000 must be rejected with VaultTamperException.
+    var downgradeEx: VaultTamperException? = null
+    try {
+      wrapper.unwrapDek(
+        "correct-horse-battery-staple-2026".toCharArray(),
+        wrapped.copy(iterations = 10_000),
+      )
+    } catch (e: VaultTamperException) {
+      downgradeEx = e
+    }
+    assertNotNull("Downgraded PBKDF2 iteration count must be rejected", downgradeEx)
   }
 }

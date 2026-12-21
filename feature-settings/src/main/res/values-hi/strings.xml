@@ -39,13 +39,13 @@
     <string name="privacy_verified_intro">नीचे सिर्फ़ वे दावे दिए गए हैं जिनका समर्थन इस रिपॉज़िटरी के स्वचालित परीक्षण और docs/DATA_MAP.md से होता है:</string>
     <string name="privacy_fact_encrypted_db">स्थानीय डेटाबेस एन्क्रिप्शन: Vault रिकॉर्ड और ऑन-डिवाइस खोज इंडेक्स की तालिकाएँ ऐप की निजी the_perfect_vault.db फ़ाइल में रहती हैं, जो SQLCipher (AES-256) से एन्क्रिप्टेड है, WAL मोड और foreign key नियमों के साथ। सादे टेक्स्ट डेटाबेस का कोई विकल्प नहीं है।</string>
     <string name="privacy_fact_no_auto_backup">OS का चुपके से क्लाउड बैकअप नहीं: android:allowBackup false है, और backup_rules.xml तथा data_extraction_rules.xml root, file, database, sharedpref और external डोमेन बाहर रखते हैं।</string>
-    <string name="privacy_fact_permissions">एक ही घोषित अनुमति: Manifest में सिर्फ़ android.permission.MANAGE_EXTERNAL_STORAGE घोषित है (निजी उपयोग वाला build, S-2 / OD-20)। कोई INTERNET या अन्य अनुमति घोषित नहीं है।</string>
+    <string name="privacy_fact_permissions">घोषित अनुमतियाँ: Manifest में android.permission.MANAGE_EXTERNAL_STORAGE घोषित है (निजी उपयोग वाला build, S-2 / OD-20), और androidx.biometric के ज़रिए USE_BIOMETRIC / USE_FINGERPRINT शामिल हैं (install-time, केवल ऑन-डिवाइस)। कोई INTERNET अनुमति घोषित नहीं है।</string>
     <string name="privacy_fact_no_network">सक्रिय feature मॉड्यूल में कोई नेटवर्क API नहीं: स्थिर परीक्षण ऑन-डिवाइस खोज, स्टोरेज, OCR, Vault UI और सेटिंग्स मॉड्यूल में शून्य नेटवर्क API संदर्भ जाँचते हैं।</string>
     <string name="privacy_fact_vault_isolation">खोज से Vault अलगाव: एन्क्रिप्टेड Vault ब्लॉब, कुंजी लिफ़ाफ़े, लॉकआउट फ़ाइलें और डेटाबेस फ़ाइलें ऑन-डिवाइस खोज इंडेक्सिंग और परिणामों से बाहर रहती हैं।</string>
     <string name="privacy_fact_index_wipe">स्थानीय इंडेक्स का पूरा सफ़ाया: पूरा इंडेक्स हटाने पर इंडेक्स की गई फ़ाइल रिकॉर्ड, OCR टेक्स्ट एंट्री, वेक्टर एंट्री और इंडेक्स चेकपॉइंट स्थानीय स्टोर से हट जाते हैं।</string>
     <string name="privacy_fact_no_trackers">ऐप की निर्भरताओं में कोई एनालिटिक्स, क्रैश-रिपोर्टिंग या विज्ञापन SDK शामिल नहीं है।</string>
     <string name="privacy_not_implemented_title">इस build में लागू नहीं</string>
-    <string name="privacy_not_implemented_body">निर्धारित क्लाउड बैकअप, Google Drive सिंक नियंत्रण, स्थानीय SAF बैकअप UI, ट्रैश ऑटो-पर्ज शेड्यूलिंग और Google Play सभी-फ़ाइलों की घोषणा (OD-21) इस build में सक्रिय नहीं हैं।</string>
+    <string name="privacy_not_implemented_body">निर्धारित क्लाउड बैकअप, Google Drive सिंक नियंत्रण, ट्रैश ऑटो-पर्ज शेड्यूलिंग और Google Play सभी-फ़ाइलों की घोषणा (OD-21) इस build में सक्रिय नहीं हैं। मैनुअल स्थानीय SAF बैकअप और रिस्टोर Settings में उपलब्ध हैं।</string>
     <string name="settings_backup_title">Vault का backup</string>
     <string name="settings_backup_body">Vault का encrypted backup आपके चुने हुए file में सहेजा जाता है। इसके लिए passphrase सेट होना ज़रूरी है।</string>
     <string name="settings_backup_button">Backup बनाएँ</string>
@@ -65,6 +65,7 @@
     <string name="settings_restore_locked_out">Lockout के दौरान restore बंद है। %1$d सेकंड बाद फिर प्रयास करें।</string>
     <string name="settings_restore_corrupted">Backup फ़ाइल अमान्य या खराब है। आपका मौजूदा vault नहीं बदला गया।</string>
     <string name="settings_restore_failed_rolled_back">Restore विफल रहा और बदलाव वापस ले लिए गए। आपका मौजूदा vault सुरक्षित है।</string>
+    <string name="settings_restore_recovery_required">Restore विफल रहा और rollback की पुष्टि नहीं हो सकी। Recovery फ़ाइलें सुरक्षित रखी गई हैं। ऐप का डेटा साफ़ न करें।</string>
     <string name="settings_restore_working">Backup जाँचा जा रहा है…</string>
     <string name="settings_restore_file_unreadable">चुनी गई backup फ़ाइल पढ़ी नहीं जा सकी।</string>
 </resources>

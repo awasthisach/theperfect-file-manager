@@ -64,4 +64,39 @@ class VaultRestoreSwapTest {
     assertEquals("old-db", liveDb.readText())
     assertFalse(File(d, "vault.db.restore-bak").exists())
   }
+
+  @Test
+  fun rollbackFailure_attemptsRemainingFilesAndThrowsWithBackupsPreserved() {
+    val d = dir()
+    val liveDb = File(d, "vault.db").apply { writeText("old-db") }
+    val liveEnv = File(d, "env.properties").apply { writeText("old-env") }
+    val newDb = File(d, "new.db").apply { writeText("new-db") }
+    val newEnv = File(d, "new.env").apply { writeText("new-env") }
+    val swap = VaultRestoreSwap { src, dst ->
+      // Fail only when attempting to restore env.properties from its backup.
+      if (src.name == "env.properties.restore-bak" && dst.name == "env.properties") {
+        throw java.io.IOException("simulated rollback move failure")
+      }
+      VaultRestoreSwap.move(src, dst)
+    }
+
+    val outcome = swap.swap(
+      listOf(
+        VaultRestoreSwap.Replacement(liveDb, newDb),
+        VaultRestoreSwap.Replacement(liveEnv, newEnv),
+      ),
+    )
+
+    var rollbackErr: VaultRollbackFailedException? = null
+    try {
+      outcome.revert()
+    } catch (e: VaultRollbackFailedException) {
+      rollbackErr = e
+    }
+    assertTrue("Expected VaultRollbackFailedException", rollbackErr != null)
+    // liveDb must STILL be restored even though liveEnv restore failed (best-effort per step).
+    assertEquals("old-db", liveDb.readText())
+    // Failed backup must remain preserved on disk.
+    assertTrue(File(d, "env.properties.restore-bak").exists())
+  }
 }

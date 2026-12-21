@@ -85,7 +85,7 @@ class VaultKeyManagerAndPolicyTest {
     val fakeKeystore = FakeAuthBoundKeystoreProvider()
     val manager = VaultKeyManager(
       keystoreKekProvider = fakeKeystore,
-      passphraseKeyWrapper = PassphraseKeyWrapper(iterations = 20_000),
+      passphraseKeyWrapper = PassphraseKeyWrapper(),
       envelopeStore = FileVaultKeyEnvelopeStore(File(dir, "envelopes.properties")),
       lockoutController = PersistedVaultLockoutController(FileLockoutStateStore(File(dir, "lockout.properties"))),
     )
@@ -106,7 +106,7 @@ class VaultKeyManagerAndPolicyTest {
     val ksResult = manager.unlockWithAuthenticatedKeystoreCipher(unlockCipher, nowElapsedMs = 10_000L)
     assertEquals(VaultUnlockOutcome.Success(VaultAuthMethod.KEYSTORE_AUTH_BOUND), ksResult.outcome)
     assertArrayEquals(expectedDbKey, ksResult.keyHandle!!.copyDatabaseKeyBytes())
-    ksResult.keyHandle!!.close()
+    ksResult.keyHandle.close()
 
     // 2. Five wrong passphrases trigger persisted lockout; 6th attempt is blocked even with correct passphrase.
     var now = 20_000L
@@ -138,14 +138,14 @@ class VaultKeyManagerAndPolicyTest {
     assertArrayEquals(expectedDbKey, recovered.keyHandle!!.copyDatabaseKeyBytes())
 
     val freshEnrollCipher = manager.prepareKeystoreEnrollmentCipher()
-    manager.rewrapKeystoreWithActiveHandle(recovered.keyHandle!!, freshEnrollCipher)
-    recovered.keyHandle!!.close()
+    manager.rewrapKeystoreWithActiveHandle(recovered.keyHandle, freshEnrollCipher)
+    recovered.keyHandle.close()
 
     val postRecoveryCipher = manager.prepareKeystoreUnlockCipher()
     val postRecovery = manager.unlockWithAuthenticatedKeystoreCipher(postRecoveryCipher, nowElapsedMs = now + 40_000L)
     assertEquals(VaultUnlockOutcome.Success(VaultAuthMethod.KEYSTORE_AUTH_BOUND), postRecovery.outcome)
     assertArrayEquals(expectedDbKey, postRecovery.keyHandle!!.copyDatabaseKeyBytes())
-    postRecovery.keyHandle!!.close()
+    postRecovery.keyHandle.close()
 
     // 4. Hardware lockout surfaced honestly.
     assertEquals(VaultUnlockOutcome.HardwareLockout(permanent = true), manager.reportHardwareBiometricLockout(true))
@@ -191,5 +191,40 @@ class VaultKeyManagerAndPolicyTest {
         assertFalse("Forbidden token '$token' found in ${file.path}", text.contains(token))
       }
     }
+  }
+
+  @Test
+  fun envelopeStore_corruptedOrPartialFile_throwsCorruptedKeyEnvelopeException() {
+    val dir = tempFolder.newFolder("corrupt_env")
+    val emptyFile = File(dir, "empty.properties").apply { writeText("") }
+    var emptyErr: CorruptedKeyEnvelopeException? = null
+    try {
+      FileVaultKeyEnvelopeStore(emptyFile).read()
+    } catch (e: CorruptedKeyEnvelopeException) {
+      emptyErr = e
+    }
+    assertTrue("Empty envelope file must throw CorruptedKeyEnvelopeException", emptyErr != null)
+
+    val badBase64 = File(dir, "bad_b64.properties").apply {
+      writeText("schema_version=1\nks.alias=a\nks.iv=!!!not-base64!!!\nks.ct=AAAA\n")
+    }
+    var b64Err: CorruptedKeyEnvelopeException? = null
+    try {
+      FileVaultKeyEnvelopeStore(badBase64).read()
+    } catch (e: CorruptedKeyEnvelopeException) {
+      b64Err = e
+    }
+    assertTrue("Invalid Base64 must throw CorruptedKeyEnvelopeException", b64Err != null)
+
+    val partialPw = File(dir, "partial_pw.properties").apply {
+      writeText("schema_version=1\npw.salt=AAAA\n")
+    }
+    var partialErr: CorruptedKeyEnvelopeException? = null
+    try {
+      FileVaultKeyEnvelopeStore(partialPw).read()
+    } catch (e: CorruptedKeyEnvelopeException) {
+      partialErr = e
+    }
+    assertTrue("Partial passphrase wrap must throw CorruptedKeyEnvelopeException", partialErr != null)
   }
 }

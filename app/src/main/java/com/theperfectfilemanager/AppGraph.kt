@@ -158,6 +158,8 @@ class AppGraph(
       stagingDir = File(appContext.cacheDir, "vault_restore_staging"),
       lockoutController = vaultLockoutController,
       snapshotPasses = { file, key -> SqlCipherSnapshotProbe.passes(appContext, file, key) },
+      snapshotInspector = { file, key -> SqlCipherSnapshotProbe.inspect(appContext, file, key) },
+      journalFile = File(securityDir, "restore_journal.properties"),
       closeVaultSession = { vaultSessionController.lock() },
       onRestoreStateChanged = { vaultSessionController.refreshState() },
     )
@@ -173,6 +175,8 @@ class AppGraph(
   }
 
   val vaultSessionController: VaultSessionController<EncryptedVaultSession> by lazy {
+    // Recover any interrupted restore journal deterministically before reading envelopes or opening DB.
+    vaultRestoreService.recoverPendingRestoreIfNeeded()
     VaultSessionController(
       keyManager = vaultKeyManager,
       sessionOpener = VaultDatabaseSessionOpener { keyMaterial ->

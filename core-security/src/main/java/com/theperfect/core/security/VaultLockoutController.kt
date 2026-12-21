@@ -55,8 +55,6 @@ class FileLockoutStateStore(
 
   @Synchronized
   override fun write(record: PersistedLockoutRecord) {
-    val parent = stateFile.parentFile ?: error("Lockout state file must have a parent directory.")
-    parent.mkdirs()
     val durationMs = record.lockDurationMs.coerceAtLeast(0L)
     val props = Properties().apply {
       setProperty(KEY_FAILED_ATTEMPTS, record.failedAttempts.toString())
@@ -65,14 +63,7 @@ class FileLockoutStateStore(
         setProperty(KEY_LOCK_START_ELAPSED, record.lockStartElapsedMs.toString())
       }
     }
-    val tmp = File(parent, ".${stateFile.name}.tmp")
-    try {
-      tmp.outputStream().use { props.store(it, "vault-lockout-v2") }
-      moveFileAtomicallyWithFallback(tmp, stateFile)
-    } catch (e: Exception) {
-      tmp.delete()
-      throw e
-    }
+    writeSyncedAtomically(stateFile) { props.store(it, "vault-lockout-v2") }
   }
 
   companion object {

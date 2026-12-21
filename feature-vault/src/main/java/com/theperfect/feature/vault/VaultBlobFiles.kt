@@ -1,9 +1,7 @@
 package com.theperfect.feature.vault
 
+import com.theperfect.core.security.writeBytesSyncedAtomically
 import java.io.File
-import java.nio.file.AtomicMoveNotSupportedException
-import java.nio.file.Files
-import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
 
 /**
@@ -15,7 +13,11 @@ internal class VaultBlobFiles(private val vaultBlobsDir: File) {
   private val HEX_CHARS: CharArray = "0123456789abcdef".toCharArray()
 
   fun resolveBlobFileOrNull(storageRelativePath: String): File? {
-    if (storageRelativePath.isBlank() || storageRelativePath.contains("..") || File(storageRelativePath).isAbsolute) {
+    if (storageRelativePath.isBlank() ||
+      storageRelativePath.contains('\\') ||
+      File(storageRelativePath).isAbsolute ||
+      storageRelativePath.split('/').any { it == ".." || it.isEmpty() }
+    ) {
       return null
     }
     if (!vaultBlobsDir.exists()) {
@@ -31,29 +33,7 @@ internal class VaultBlobFiles(private val vaultBlobsDir: File) {
     targetFile: File,
     bytes: ByteArray,
   ) {
-    val parent = targetFile.parentFile ?: error("Vault blob file must have a parent directory.")
-    parent.mkdirs()
-    val tmpFile = File(parent, ".${targetFile.name}.tmp")
-    try {
-      tmpFile.writeBytes(bytes)
-      try {
-        Files.move(
-          tmpFile.toPath(),
-          targetFile.toPath(),
-          StandardCopyOption.REPLACE_EXISTING,
-          StandardCopyOption.ATOMIC_MOVE,
-        )
-      } catch (_: AtomicMoveNotSupportedException) {
-        Files.move(
-          tmpFile.toPath(),
-          targetFile.toPath(),
-          StandardCopyOption.REPLACE_EXISTING,
-        )
-      }
-    } catch (e: Exception) {
-      tmpFile.delete()
-      throw e
-    }
+    writeBytesSyncedAtomically(targetFile, bytes)
   }
 
   /** Deletes the blob at [storageRelativePath] if it resolves inside the vault blobs dir. */

@@ -204,7 +204,7 @@ class VaultBiometricUnlockTest {
 
     val keyManager = VaultKeyManager(
       keystoreKekProvider = fakeKeystore,
-      passphraseKeyWrapper = PassphraseKeyWrapper(iterations = 10_000),
+      passphraseKeyWrapper = PassphraseKeyWrapper(),
       envelopeStore = envelopeStore,
       lockoutController = PersistedVaultLockoutController(
         store = lockoutStore,
