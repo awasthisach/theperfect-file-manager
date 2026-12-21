@@ -118,5 +118,12 @@ class FeatureSettingsNoNetworkPolicyTest {
       "PrivacyScreen must render the manual backup destination disclosure",
       privacyScreen.contains("R.string.privacy_fact_manual_backup_destination"),
     )
+
+    val networkSection = policy.substringAfter("## 5. Network access").substringBefore("## 6. Third parties")
+    assertTrue(
+      "Privacy policy must distinguish app network transfers from uploads by a user-selected cloud document provider",
+      networkSection.contains("does not itself transmit") &&
+        networkSection.contains("cloud-backed document provider"),
+    )
   }
 }
