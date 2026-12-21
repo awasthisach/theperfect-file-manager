@@ -33,7 +33,8 @@ All of the following stays in the app's private storage on your device:
 ## 4. Vault backups
 
 - You create a backup yourself and choose where to save it using the system file picker. The backup is a plain ZIP container holding individually encrypted payloads: an encrypted SQLCipher database snapshot, AES-256-GCM encrypted file blobs, and a passphrase-wrapped key envelope. Because the outer ZIP container itself is not encrypted, archive metadata such as entry names and the manifest file may remain visible.
-- The app does not upload backups anywhere. Google Drive or any other cloud backup is **not** part of this version.
+- The app does not independently upload backups or choose a cloud provider. Google Drive sync integration is not part of this version.
+- If you select a **cloud-backed document provider** in Android's system file picker as the manual backup destination, that provider **may upload or sync** the backup under its own terms and privacy policy. You choose the destination; the app writes the backup to that selected destination and does not independently select or operate the provider.
 - If you lose your passphrase, the backup cannot be restored. The developer cannot recover it.
 - If you copy a backup to another place yourself (for example, to cloud storage through the share menu), that copy is under your control and that service's privacy policy.
 

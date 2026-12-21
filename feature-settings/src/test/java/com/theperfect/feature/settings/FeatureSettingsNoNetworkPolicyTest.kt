@@ -113,5 +113,10 @@ class FeatureSettingsNoNetworkPolicyTest {
       "In-app privacy screen must disclose the manual backup destination boundary in Hindi",
       hindiStrings.contains("privacy_fact_manual_backup_destination"),
     )
+    val privacyScreen = File(root, "feature-settings/src/main/java/com/theperfect/feature/settings/PrivacyScreen.kt").readText()
+    assertTrue(
+      "PrivacyScreen must render the manual backup destination disclosure",
+      privacyScreen.contains("R.string.privacy_fact_manual_backup_destination"),
+    )
   }
 }

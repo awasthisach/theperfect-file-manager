@@ -150,6 +150,7 @@ fun PrivacyScreen(
             val verifiedFacts = listOf(
               R.string.privacy_fact_encrypted_db,
               R.string.privacy_fact_no_auto_backup,
+              R.string.privacy_fact_manual_backup_destination,
               R.string.privacy_fact_permissions,
               R.string.privacy_fact_no_network,
               R.string.privacy_fact_vault_isolation,

@@ -26,7 +26,7 @@
 - **Android Auto Backup / Device-to-Device Transfer:** Explicitly disabled (`android:allowBackup="false"`, plus `<exclude domain="..." path="." />` across all 5 domains in `backup_rules.xml` and `data_extraction_rules.xml`).
 
 ### 4. Data Leaving the Device
-- **None automatically.** Manual local backup writes a plain ZIP archive containing individually encrypted payloads (SQLCipher snapshot, AES-256-GCM blobs, passphrase-wrapped key envelope; Keystore wrap is never exported) to a user-selected SAF destination.
+- **No automatic transfer by the app.** Manual backup writes a plain ZIP archive containing individually encrypted payloads (SQLCipher snapshot, AES-256-GCM blobs, passphrase-wrapped key envelope; Keystore wrap is never exported) to a user-selected SAF destination. If the selected destination is a **cloud-backed document provider**, that provider **may upload or sync** the backup under its own terms and privacy policy. The user chooses the destination; the app does not independently select or operate that provider.
 
 ---
 
