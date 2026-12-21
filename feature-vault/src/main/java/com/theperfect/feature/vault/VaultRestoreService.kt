@@ -7,6 +7,7 @@ import com.theperfect.core.security.VaultBackupKeyUnwrapper
 import com.theperfect.core.security.VaultKeyEnvelopes
 import com.theperfect.core.security.VaultPassphraseMismatchException
 import java.io.File
+import java.io.IOException
 import java.io.InputStream
 import java.util.Arrays
 
@@ -181,8 +182,10 @@ class VaultRestoreService(
     val parent = requireNotNull(target.absoluteFile.parentFile) { "Target has no parent folder." }
     val temp = File(parent, target.name + INCOMING_SUFFIX)
     if (temp.exists()) temp.deleteRecursively()
-    source.copyRecursively(temp, overwrite = true)
     created += temp
+    if (!source.copyRecursively(temp, overwrite = true)) {
+      throw IOException("Failed to stage backup file.")
+    }
     return temp
   }
 
