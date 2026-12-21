@@ -39,7 +39,7 @@
 
 | ID | Topic | Status | Blocker Scope |
 |---|---|---|---|
-| **OD-05** | Vault Auth, Lockout & Recovery (compromised process in scope, auth-bound Keystore key, passphrase option, persisted lockout, no sole PIN; see `docs/VAULT_RECOVERY_POLICY.md`) | **OWNER APPROVED DELEGATED DEFAULTS FOR PHASE 2 (2026-12-06)** | Implemented in Phase 2 (`:core-security`, `:feature-vault`); real Android Keystore TEE/StrongBox execution remains `NOT VERIFIED` until device test |
+| **OD-05** | Vault Auth, Lockout & Recovery (compromised process in scope, auth-bound Keystore key, passphrase option, persisted lockout, no sole PIN; see `docs/VAULT_RECOVERY_POLICY.md`) | **OWNER-DELEGATED INDUSTRY-STANDARD DEFAULTS APPROVED (2026-12-22)** | Implemented in Phase 2 (`:core-security`, `:feature-vault`); real Android Keystore TEE/StrongBox execution remains `NOT VERIFIED` until device test |
 | **OD-07** | Repository `LICENSE` & Legal Review (Proprietary / Apache-2.0 / MIT / GPL; copyleft policy) + **28 binary-only Google SDK entries** *(strictly License/Legal — never OCR)* | **TBD / `PENDING-HUMAN-LEGAL` (STOP — UNAPPROVED)** | Required before any sharing; do not add `LICENSE` or approve SDK entries autonomously |
 | **OD-09** | Google Drive Scope (Phase 6): `drive.appdata` vs `drive.file` vs full Drive | **PENDING WRITTEN OWNER CONFIRMATION (NOT DECIDED)** | Owner must confirm in writing before Phase 6 |
 | **OD-12 / OD-15** | Revision wording for AI/neural search product claims (`OD-12`) & embedding worker (`OD-15`) | **PENDING OWNER REVISION** | Do not rewrite claims wording or display "semantic search" in UI until owner approves new text |
@@ -56,6 +56,6 @@
 
 | ID | Topic | Assistant Default / Technical Note | Status |
 |---|---|---|---|
-| **OD-05** | Vault KDF | `PBKDF2WithHmacSHA256`, `DEFAULT_ITERATIONS = 600,000`, `MIN_ITERATIONS_FLOOR = 600,000` (OWASP 2023+ standard; hardened against downgrade). | **HARDENED TO INDUSTRY STANDARD** |
+| **OD-05** | Vault KDF | `PBKDF2WithHmacSHA256`, `DEFAULT_ITERATIONS = 600,000`, `MIN_ITERATIONS_FLOOR = 600,000`. This is the implemented portable JCA KDF and meets the documented PBKDF2 work-factor baseline; it is **not memory-hard**. Any Argon2id migration requires versioned envelope support, backward-compatible unlock/migration tests, and Android performance/memory testing. | **IMPLEMENTED; MIGRATION DEFERRED** |
 | **OD-05** | Known Lockout Limitation | Assistant default implementation note: lockout counter is file-based (`FileLockoutStateStore`); clearing app data resets it. | **DOCUMENTED LIMITATION** |
 | **OD-09** | Google Drive Scope | Assistant default: `drive.appdata` as `PROVISIONAL DEFAULT`. | **PENDING WRITTEN OWNER CONFIRMATION** |
