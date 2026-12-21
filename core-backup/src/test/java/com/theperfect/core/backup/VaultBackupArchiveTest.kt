@@ -6,6 +6,7 @@ import java.io.File
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Rule
@@ -98,6 +99,27 @@ class VaultBackupArchiveTest {
   }
 
   @Test
+  fun extract_rejectsDirectoryEntriesWhenTheyExceedEntryLimit_andCleansCreatedDirectories() {
+    val raw = ByteArrayOutputStream()
+    ZipOutputStream(raw).use { z ->
+      z.putNextEntry(ZipEntry("blobs/"))
+      z.closeEntry()
+      z.putNextEntry(ZipEntry("blobs/a.bin"))
+      z.write(byteArrayOf(1))
+      z.closeEntry()
+    }
+    val out = tmp.newFolder("out-directory-count")
+    assertRejects {
+      VaultBackupArchive.extract(
+        ByteArrayInputStream(raw.toByteArray()),
+        out,
+        ArchiveExtractLimits(maxEntries = 1),
+      )
+    }
+    assertFalse(File(out, "blobs").exists())
+  }
+
+  @Test
   fun extract_rejectsOversizedEntryAndDeletesPartialFile() {
     val raw = ByteArrayOutputStream()
     ZipOutputStream(raw).use { z ->
@@ -114,6 +136,7 @@ class VaultBackupArchiveTest {
       )
     }
     assertTrue(!File(out, "blobs/big.bin").exists())
+    assertFalse(File(out, "blobs").exists())
   }
 
   @Test
@@ -137,6 +160,7 @@ class VaultBackupArchiveTest {
     }
     assertTrue(!File(out, "blobs/a.bin").exists())
     assertTrue(!File(out, "blobs/b.bin").exists())
+    assertFalse(File(out, "blobs").exists())
   }
 
   @Test

@@ -1,6 +1,7 @@
 package com.theperfect.core.backup
 
 import java.io.File
+import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
 import java.util.zip.ZipEntry
@@ -54,41 +55,74 @@ object VaultBackupArchive {
   }
 
   /**
-   * Entries को [targetDir] में निकालता है। असुरक्षित नाम (zip-slip), duplicate entries,
-   * अत्यधिक nesting depth और [limits] से अधिक आकार रद्द होते हैं। विफलता पर अधूरी फ़ाइलें मिटाई जाती हैं।
+   * Entries को [targetDir] में सुरक्षित रूप से निकालता है। सभी entries (directories सहित)
+   * count होती हैं; path, depth, duplicate और streaming byte limits लागू हैं।
+   * विफलता पर केवल इस extraction द्वारा बनाई गई files/directories हटाई जाती हैं।
    */
   fun extract(
     input: InputStream,
     targetDir: File,
     limits: ArchiveExtractLimits = ArchiveExtractLimits(),
   ): List<File> {
-    targetDir.mkdirs()
+    require(targetDir.isDirectory || targetDir.mkdirs()) { "Could not create extraction directory." }
     val canonicalRoot = targetDir.canonicalFile
     val rootPrefix = canonicalRoot.path + File.separator
-    val extracted = mutableListOf<File>()
+    val extractedFiles = mutableListOf<File>()
+    val createdDirectories = mutableListOf<File>()
     val seenNormalized = mutableSetOf<String>()
     var entryCount = 0
     var totalBytes = 0L
     val buffer = ByteArray(COPY_BUFFER_BYTES)
 
+    fun ensureDirectory(directory: File) {
+      val canonical = directory.canonicalFile
+      require(canonical == canonicalRoot || canonical.path.startsWith(rootPrefix)) {
+        "Archive directory escapes target directory."
+      }
+      if (canonical.exists()) {
+        require(canonical.isDirectory) { "Archive parent is not a directory." }
+        return
+      }
+      val parent = canonical.parentFile ?: throw IOException("Directory has no parent.")
+      ensureDirectory(parent)
+      if (!canonical.mkdir() && !canonical.isDirectory) {
+        throw IOException("Could not create archive directory.")
+      }
+      createdDirectories += canonical
+    }
+
     try {
       ZipInputStream(input).use { zip ->
         var entry = zip.nextEntry
         while (entry != null) {
-          if (!entry.isDirectory) {
-            val rawName = entry.name
-            require(isSafeName(rawName)) { "Unsafe entry name." }
-            val segments = rawName.split('/')
-            require(segments.size <= limits.maxDepth) { "Entry directory depth exceeds limit." }
-            val normalizedKey = rawName.lowercase(java.util.Locale.ROOT)
-            require(seenNormalized.add(normalizedKey)) { "Duplicate archive entry." }
-            entryCount += 1
-            require(entryCount <= limits.maxEntries) { "Archive entry count exceeds limit." }
+          entryCount += 1
+          require(entryCount <= limits.maxEntries) { "Archive entry count exceeds limit." }
 
-            val dest = File(canonicalRoot, rawName).canonicalFile
-            require(dest.path.startsWith(rootPrefix)) { "Archive entry escapes target directory." }
-            dest.parentFile?.mkdirs()
-            extracted.add(dest)
+          val rawName = entry.name
+          val normalizedName = if (entry.isDirectory && rawName.endsWith("/")) {
+            rawName.dropLast(1)
+          } else {
+            rawName
+          }
+          require(isSafeName(normalizedName)) { "Unsafe entry name." }
+          val segments = normalizedName.split('/')
+          require(segments.size <= limits.maxDepth) { "Entry directory depth exceeds limit." }
+          val normalizedKey = normalizedName.lowercase(java.util.Locale.ROOT)
+          require(seenNormalized.add(normalizedKey)) { "Duplicate archive entry." }
+
+          val dest = File(canonicalRoot, normalizedName).canonicalFile
+          require(dest.path.startsWith(rootPrefix)) { "Archive entry escapes target directory." }
+
+          if (entry.isDirectory) {
+            val extraByte = zip.read()
+            require(extraByte == -1) { "Directory entries must not contain data." }
+            ensureDirectory(dest)
+          } else {
+            val parent = dest.parentFile ?: throw IOException("Archive file has no parent.")
+            ensureDirectory(parent)
+            require(!dest.exists()) { "Archive entry would overwrite an existing path." }
+            require(dest.createNewFile()) { "Could not create extracted file." }
+            extractedFiles += dest
 
             var entryBytes = 0L
             dest.outputStream().use { out ->
@@ -107,9 +141,10 @@ object VaultBackupArchive {
           entry = zip.nextEntry
         }
       }
-      return extracted
+      return extractedFiles
     } catch (e: Exception) {
-      extracted.forEach { it.delete() }
+      extractedFiles.asReversed().forEach { it.delete() }
+      createdDirectories.asReversed().forEach { it.delete() }
       throw e
     }
   }
