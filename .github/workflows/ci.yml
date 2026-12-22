@@ -106,8 +106,9 @@ jobs:
             **/build/reports/lint-results-*.xml
             **/build/reports/tests/testDebugUnitTest/**
             **/build/test-results/testDebugUnitTest/*.xml
-            **/build/reports/*bom*.json
-            **/build/reports/*bom*.xml
+            app/build/reports/cyclonedx/bom.json
+            app/build/reports/cyclonedx/bom.xml
+          if-no-files-found: error
 
   instrumented:
     name: Instrumented UI smoke (emulator)
