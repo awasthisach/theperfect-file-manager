@@ -117,9 +117,11 @@ class VaultRestoreJournal(
   /**
    * Inspects any incomplete restore journal on startup and recovers deterministically:
    * - [Phase.COMMITTED]: removes old backup copies and incoming temp files, then clears journal.
-   * - [Phase.PREPARED], [Phase.SWAPPING], [Phase.VERIFYING]: restores every previous live file
-   *   from its `.restore-bak` copy (or removes newly placed files when `hadTarget == false`),
-   *   preserving the journal and backup files if any step fails.
+   * - [Phase.PREPARED]: removes incoming sibling copies and clears the journal; live files
+   *   have not yet been swapped.
+   * - [Phase.SWAPPING], [Phase.VERIFYING]: restores previous live files from their
+   *   `.restore-bak` copies. If a required backup is missing, recovery stops rather than
+   *   assuming that an existing target is the original file. Recovery evidence is preserved.
    */
   @Synchronized
   fun recoverIfNeeded(
@@ -152,10 +154,31 @@ class VaultRestoreJournal(
         }
       }
 
-      Phase.PREPARED, Phase.SWAPPING, Phase.VERIFYING -> {
+      Phase.PREPARED -> {
+        // PREPARED is persisted before SWAPPING and before any live target is moved.
+        val failures = mutableListOf<String>()
+        record.entries.forEach { entry ->
+          entry.incoming?.let { incoming ->
+            if (incoming.exists() && !incoming.deleteRecursively()) {
+              failures += incoming.name
+            }
+          }
+        }
+        if (failures.isNotEmpty()) {
+          RecoveryResult.RecoveryRequired(
+            "Could not clean prepared restore files: ${failures.joinToString()}",
+          )
+        } else {
+          clear()
+          RecoveryResult.RecoveredRolledBack
+        }
+      }
+
+      Phase.SWAPPING, Phase.VERIFYING -> {
         val failures = mutableListOf<String>()
         // Roll back in reverse order for deterministic restoration.
         for (entry in record.entries.asReversed()) {
+          var entryRollbackSucceeded = true
           try {
             val bak = entry.bak
             if (entry.hadTarget && bak != null) {
@@ -164,8 +187,10 @@ class VaultRestoreJournal(
                   throw IOException("Could not remove replaced target: ${entry.target.name}")
                 }
                 moveFn(bak, entry.target)
-              } else if (!entry.target.exists()) {
-                throw IOException("Both target and backup are missing: ${entry.target.name}")
+              } else {
+                // Without the backup, an existing target may be either the original or the
+                // replacement. Never claim rollback success without evidence of the old file.
+                throw IOException("Required backup is missing; target cannot be verified: ${entry.target.name}")
               }
             } else if (!entry.hadTarget && entry.incoming != null && entry.target.exists()) {
               if (!entry.target.deleteRecursively()) {
@@ -173,21 +198,26 @@ class VaultRestoreJournal(
               }
             }
           } catch (e: Exception) {
+            entryRollbackSucceeded = false
             failures += "${entry.target.name}: ${e.message ?: e::class.java.simpleName}"
           }
-          try {
-            entry.incoming?.let { inc ->
-              if (inc.exists() && !inc.deleteRecursively()) {
-                throw IOException("Could not delete staged incoming copy: ${inc.name}")
+
+          // Preserve incoming files as recovery evidence whenever this entry could not be rolled back.
+          if (entryRollbackSucceeded) {
+            try {
+              entry.incoming?.let { inc ->
+                if (inc.exists() && !inc.deleteRecursively()) {
+                  throw IOException("Could not delete staged incoming copy: ${inc.name}")
+                }
               }
+            } catch (e: Exception) {
+              failures += e.message ?: entry.incoming?.name.orEmpty()
             }
-          } catch (e: Exception) {
-            failures += e.message ?: entry.incoming?.name.orEmpty()
           }
         }
 
         if (failures.isNotEmpty()) {
-          // Keep journal and remaining .restore-bak files intact for recovery!
+          // Keep journal, incoming files and remaining .restore-bak files intact for recovery!
           RecoveryResult.RecoveryRequired("Startup restore recovery incomplete: ${failures.joinToString("; ")}")
         } else {
           clear()
