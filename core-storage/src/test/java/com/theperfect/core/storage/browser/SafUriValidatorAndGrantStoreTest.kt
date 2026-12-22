@@ -74,7 +74,8 @@ class SafUriValidatorAndGrantStoreTest {
       """.trimIndent()
     )
 
-    assertTrue(FileSafTreeGrantStore(file).readGrants().isEmpty())
+    val error = runCatching { FileSafTreeGrantStore(file).readGrants() }.exceptionOrNull()
+    assertTrue("Unsupported record counts must fail closed", error is IOException)
   }
 
 
