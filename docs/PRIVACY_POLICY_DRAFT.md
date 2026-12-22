@@ -40,7 +40,7 @@ All of the following stays in the app's private storage on your device:
 
 ## 5. Network access
 
-The app does not request the internet permission and does not transmit data off your device. [VERIFY before each release: the manifest still does not declare INTERNET.]
+The app does not request the internet permission and does not itself initiate network transfers. However, when you choose a cloud-backed document provider as the manual backup destination, that provider may upload or sync the backup under its own terms and privacy policy. This transfer is performed by the provider you selected, not by an app-operated cloud service. [VERIFY before each release: the manifest still does not declare INTERNET and no app-owned network transfer path has been added.]
 
 ## 6. Third parties
 
