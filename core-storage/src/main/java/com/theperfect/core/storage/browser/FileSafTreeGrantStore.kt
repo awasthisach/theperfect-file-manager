@@ -23,7 +23,7 @@ class FileSafTreeGrantStore(
     if (!file.isFile) return emptyList()
     val properties = loadPropertiesLocked()
     val count = properties.getProperty(KEY_COUNT)?.toIntOrNull() ?: return emptyList()
-    if (count <= 0) return emptyList()
+    if (count !in 1..MAX_GRANTS) return emptyList()
 
     val result = mutableListOf<SafTreeGrant>()
     val seen = linkedSetOf<String>()
@@ -52,6 +52,9 @@ class FileSafTreeGrantStore(
     synchronized(ioLock) {
       val existing = readGrants().filterNot { it.treeUriString == grant.treeUriString }
       val updated = listOf(grant) + existing
+      require(updated.size <= MAX_GRANTS) {
+        "SAF tree grant limit of $MAX_GRANTS exceeded."
+      }
       writeGrantsLocked(updated)
     }
   }
@@ -108,5 +111,6 @@ class FileSafTreeGrantStore(
 
   companion object {
     private const val KEY_COUNT = "grant.count"
+    private const val MAX_GRANTS = 256
   }
 }
