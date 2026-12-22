@@ -37,6 +37,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.theperfect.core.model.security.VaultLockoutStatus
 import com.theperfect.feature.settings.R as SettingsR
+import com.theperfect.feature.vault.LiveVaultAuth
 import com.theperfect.feature.vault.VaultRestoreOutcome
 import com.theperfect.feature.vault.VaultRestoreService
 import com.theperfect.feature.vault.VaultRestoreStageResult
@@ -50,19 +51,35 @@ import kotlinx.coroutines.withContext
 private sealed interface VaultRestoreDialogState {
   data object Idle : VaultRestoreDialogState
   data class VerifyPassphrase(val archiveUri: Uri) : VaultRestoreDialogState
-  data class ConfirmReplace(val blobCount: Int) : VaultRestoreDialogState
+
+  /** [needsLivePassphrase] true हो तो चालू vault का passphrase भी माँगा जाता है (SEC-005)। */
+  data class ConfirmReplace(val blobCount: Int, val needsLivePassphrase: Boolean) : VaultRestoreDialogState
+
+  /** passphrase भूल जाने पर अलग, स्पष्ट चेतावनी वाला मिटाकर-restore रास्ता। */
+  data class ConfirmWipe(val blobCount: Int) : VaultRestoreDialogState
 }
 
 private sealed interface VaultRestoreInlineError {
   data object FileUnreadable : VaultRestoreInlineError
   data class WrongPassphrase(val failedAttempts: Int) : VaultRestoreInlineError
+  data class WrongLivePassphrase(val failedAttempts: Int) : VaultRestoreInlineError
   data object CorruptedArchive : VaultRestoreInlineError
   data object FailedRolledBack : VaultRestoreInlineError
 }
 
+private class VaultRestoreField(
+  val label: String,
+  val tag: String,
+  val value: String,
+  val onChange: (String) -> Unit,
+)
+
 /**
  * Coordinates SAF backup picking, lockout checks, staged verification, explicit replacement
  * confirmation with passphrase re-entry, and swap/rollback feedback inside Settings.
+ *
+ * SEC-005: चालू vault मौजूद हो तो overwrite से पहले उसका passphrase माँगा जाता है।
+ * passphrase भूल जाने पर अलग "सारा vault मिटाकर restore" पुष्टि-स्क्रीन दिखती है।
  */
 @Composable
 internal fun rememberVaultRestoreTrigger(
@@ -81,6 +98,7 @@ internal fun rememberVaultRestoreTrigger(
 
   var dialogState by remember { mutableStateOf<VaultRestoreDialogState>(VaultRestoreDialogState.Idle) }
   var passphraseInput by remember { mutableStateOf("") }
+  var livePassphraseInput by remember { mutableStateOf("") }
   var inlineError by remember { mutableStateOf<VaultRestoreInlineError?>(null) }
   var isWorking by remember { mutableStateOf(false) }
 
@@ -94,6 +112,7 @@ internal fun rememberVaultRestoreTrigger(
         Toast.makeText(context, message, Toast.LENGTH_LONG).show()
       } else {
         passphraseInput = ""
+        livePassphraseInput = ""
         inlineError = null
         dialogState = VaultRestoreDialogState.VerifyPassphrase(uri)
       }
@@ -104,12 +123,14 @@ internal fun rememberVaultRestoreTrigger(
     val observer = LifecycleEventObserver { _, event ->
       if (event == Lifecycle.Event.ON_STOP) {
         passphraseInput = ""
+        livePassphraseInput = ""
       }
     }
     lifecycleOwner.lifecycle.addObserver(observer)
     onDispose {
       lifecycleOwner.lifecycle.removeObserver(observer)
       passphraseInput = ""
+      livePassphraseInput = ""
       CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
         restoreService.cancelPendingRestore()
       }
@@ -118,11 +139,47 @@ internal fun rememberVaultRestoreTrigger(
 
   fun cancelAll() {
     passphraseInput = ""
+    livePassphraseInput = ""
     inlineError = null
     isWorking = false
     dialogState = VaultRestoreDialogState.Idle
     scope.launch(Dispatchers.IO) {
       restoreService.cancelPendingRestore()
+    }
+  }
+
+  suspend fun applyConfirmOutcome(outcome: VaultRestoreOutcome) {
+    when (outcome) {
+      is VaultRestoreOutcome.Success -> {
+        dialogState = VaultRestoreDialogState.Idle
+        vaultViewModel.refreshState()
+        val message = successTemplate.format(outcome.blobCount)
+        Toast.makeText(context, message, Toast.LENGTH_LONG).show()
+      }
+      is VaultRestoreOutcome.LockedOut -> {
+        val message = lockedOutTemplate.format(remainingLockoutSeconds(outcome.lockoutStatus))
+        dialogState = VaultRestoreDialogState.Idle
+        Toast.makeText(context, message, Toast.LENGTH_LONG).show()
+        vaultViewModel.refreshState()
+      }
+      is VaultRestoreOutcome.InvalidPassphrase -> {
+        inlineError = VaultRestoreInlineError.WrongPassphrase(outcome.lockoutStatus.failedAttempts)
+        vaultViewModel.refreshState()
+      }
+      is VaultRestoreOutcome.InvalidLivePassphrase -> {
+        inlineError = VaultRestoreInlineError.WrongLivePassphrase(outcome.lockoutStatus.failedAttempts)
+        vaultViewModel.refreshState()
+      }
+      is VaultRestoreOutcome.FailedRolledBack -> {
+        dialogState = VaultRestoreDialogState.Idle
+        vaultViewModel.refreshState()
+        Toast.makeText(context, failedRolledBackText, Toast.LENGTH_LONG).show()
+      }
+      is VaultRestoreOutcome.RecoveryRequired -> {
+        dialogState = VaultRestoreDialogState.Idle
+        vaultViewModel.refreshState()
+        Toast.makeText(context, recoveryRequiredText, Toast.LENGTH_LONG).show()
+      }
     }
   }
 
@@ -133,6 +190,10 @@ internal fun rememberVaultRestoreTrigger(
       SettingsR.string.settings_restore_wrong_passphrase,
       err.failedAttempts,
     )
+    is VaultRestoreInlineError.WrongLivePassphrase -> stringResource(
+      SettingsR.string.settings_restore_wrong_live_passphrase,
+      err.failedAttempts,
+    )
     VaultRestoreInlineError.CorruptedArchive -> stringResource(SettingsR.string.settings_restore_corrupted)
     VaultRestoreInlineError.FailedRolledBack -> stringResource(SettingsR.string.settings_restore_failed_rolled_back)
   }
@@ -141,16 +202,20 @@ internal fun rememberVaultRestoreTrigger(
     is VaultRestoreDialogState.Idle -> Unit
 
     is VaultRestoreDialogState.VerifyPassphrase -> {
-      VaultRestorePassphraseDialog(
+      VaultRestoreFormDialog(
         title = stringResource(SettingsR.string.settings_restore_passphrase_title),
         body = stringResource(SettingsR.string.settings_restore_passphrase_body),
-        inputLabel = stringResource(SettingsR.string.settings_restore_passphrase_label),
+        fields = listOf(
+          VaultRestoreField(
+            label = stringResource(SettingsR.string.settings_restore_passphrase_label),
+            tag = "settings_restore_passphrase_input",
+            value = passphraseInput,
+            onChange = { passphraseInput = it },
+          ),
+        ),
         confirmLabel = stringResource(SettingsR.string.settings_restore_verify_action),
-        inputTag = "settings_restore_passphrase_input",
         confirmTag = "settings_restore_verify_button",
         isDestructive = false,
-        passphraseInput = passphraseInput,
-        onPassphraseChange = { passphraseInput = it },
         errorText = errorText,
         isWorking = isWorking,
         onDismiss = { if (!isWorking) cancelAll() },
@@ -178,7 +243,10 @@ internal fun rememberVaultRestoreTrigger(
               }
               is VaultRestoreStageResult.Verified -> {
                 inlineError = null
-                dialogState = VaultRestoreDialogState.ConfirmReplace(result.blobCount)
+                dialogState = VaultRestoreDialogState.ConfirmReplace(
+                  blobCount = result.blobCount,
+                  needsLivePassphrase = restoreService.hasLiveVault(),
+                )
               }
               is VaultRestoreStageResult.LockedOut -> {
                 val message = lockedOutTemplate.format(remainingLockoutSeconds(result.lockoutStatus))
@@ -200,57 +268,96 @@ internal fun rememberVaultRestoreTrigger(
     }
 
     is VaultRestoreDialogState.ConfirmReplace -> {
-      VaultRestorePassphraseDialog(
+      val blobCount = current.blobCount
+      val needsLive = current.needsLivePassphrase
+      val liveField = if (needsLive) {
+        VaultRestoreField(
+          label = stringResource(SettingsR.string.settings_restore_live_passphrase_label),
+          tag = "settings_restore_live_input",
+          value = livePassphraseInput,
+          onChange = { livePassphraseInput = it },
+        )
+      } else {
+        null
+      }
+      val backupField = VaultRestoreField(
+        label = stringResource(SettingsR.string.settings_restore_reenter_label),
+        tag = "settings_restore_reenter_input",
+        value = passphraseInput,
+        onChange = { passphraseInput = it },
+      )
+      VaultRestoreFormDialog(
         title = stringResource(SettingsR.string.settings_restore_confirm_title),
-        body = stringResource(SettingsR.string.settings_restore_confirm_body, current.blobCount),
-        inputLabel = stringResource(SettingsR.string.settings_restore_reenter_label),
+        body = stringResource(SettingsR.string.settings_restore_confirm_body, blobCount),
+        fields = listOfNotNull(liveField, backupField),
         confirmLabel = stringResource(SettingsR.string.settings_restore_confirm_action),
-        inputTag = "settings_restore_reenter_input",
         confirmTag = "settings_restore_confirm_button",
         isDestructive = true,
-        passphraseInput = passphraseInput,
-        onPassphraseChange = { passphraseInput = it },
         errorText = errorText,
         isWorking = isWorking,
         onDismiss = { if (!isWorking) cancelAll() },
         onConfirm = {
-          val enteredChars = passphraseInput.toCharArray()
+          val backupChars = passphraseInput.toCharArray()
+          val auth = if (needsLive) {
+            LiveVaultAuth.Passphrase(livePassphraseInput.toCharArray())
+          } else {
+            LiveVaultAuth.ReplaceWithoutAuth
+          }
+          passphraseInput = ""
+          livePassphraseInput = ""
+          inlineError = null
+          isWorking = true
+          scope.launch {
+            val outcome = withContext(Dispatchers.IO) {
+              restoreService.confirmAndSwap(backupChars, auth)
+            }
+            isWorking = false
+            applyConfirmOutcome(outcome)
+          }
+        },
+        secondaryLabel = if (needsLive) stringResource(SettingsR.string.settings_restore_forgot_action) else null,
+        onSecondary = if (needsLive) {
+          {
+            passphraseInput = ""
+            livePassphraseInput = ""
+            inlineError = null
+            dialogState = VaultRestoreDialogState.ConfirmWipe(blobCount)
+          }
+        } else {
+          null
+        },
+      )
+    }
+
+    is VaultRestoreDialogState.ConfirmWipe -> {
+      VaultRestoreFormDialog(
+        title = stringResource(SettingsR.string.settings_restore_wipe_title),
+        body = stringResource(SettingsR.string.settings_restore_wipe_body),
+        fields = listOf(
+          VaultRestoreField(
+            label = stringResource(SettingsR.string.settings_restore_reenter_label),
+            tag = "settings_restore_wipe_input",
+            value = passphraseInput,
+            onChange = { passphraseInput = it },
+          ),
+        ),
+        confirmLabel = stringResource(SettingsR.string.settings_restore_wipe_action),
+        confirmTag = "settings_restore_wipe_button",
+        isDestructive = true,
+        errorText = errorText,
+        isWorking = isWorking,
+        onDismiss = { if (!isWorking) cancelAll() },
+        onConfirm = {
+          val backupChars = passphraseInput.toCharArray()
           passphraseInput = ""
           inlineError = null
           isWorking = true
           scope.launch {
             val outcome = withContext(Dispatchers.IO) {
-              restoreService.confirmAndSwap(enteredChars)
+              restoreService.confirmAndSwap(backupChars, LiveVaultAuth.ReplaceWithoutAuth)
             }
             isWorking = false
-            when (outcome) {
-              is VaultRestoreOutcome.Success -> {
-                dialogState = VaultRestoreDialogState.Idle
-                vaultViewModel.refreshState()
-                val message = successTemplate.format(outcome.blobCount)
-                Toast.makeText(context, message, Toast.LENGTH_LONG).show()
-              }
-              is VaultRestoreOutcome.LockedOut -> {
-                val message = lockedOutTemplate.format(remainingLockoutSeconds(outcome.lockoutStatus))
-                dialogState = VaultRestoreDialogState.Idle
-                Toast.makeText(context, message, Toast.LENGTH_LONG).show()
-                vaultViewModel.refreshState()
-              }
-              is VaultRestoreOutcome.InvalidPassphrase -> {
-                inlineError = VaultRestoreInlineError.WrongPassphrase(outcome.lockoutStatus.failedAttempts)
-                vaultViewModel.refreshState()
-              }
-              is VaultRestoreOutcome.FailedRolledBack -> {
-                dialogState = VaultRestoreDialogState.Idle
-                vaultViewModel.refreshState()
-                Toast.makeText(context, failedRolledBackText, Toast.LENGTH_LONG).show()
-              }
-              is VaultRestoreOutcome.RecoveryRequired -> {
-                dialogState = VaultRestoreDialogState.Idle
-                vaultViewModel.refreshState()
-                Toast.makeText(context, recoveryRequiredText, Toast.LENGTH_LONG).show()
-              }
-            }
+            applyConfirmOutcome(outcome)
           }
         },
       )
@@ -269,20 +376,19 @@ internal fun rememberVaultRestoreTrigger(
 }
 
 @Composable
-private fun VaultRestorePassphraseDialog(
+private fun VaultRestoreFormDialog(
   title: String,
   body: String,
-  inputLabel: String,
+  fields: List<VaultRestoreField>,
   confirmLabel: String,
-  inputTag: String,
   confirmTag: String,
   isDestructive: Boolean,
-  passphraseInput: String,
-  onPassphraseChange: (String) -> Unit,
   errorText: String?,
   isWorking: Boolean,
   onDismiss: () -> Unit,
   onConfirm: () -> Unit,
+  secondaryLabel: String? = null,
+  onSecondary: (() -> Unit)? = null,
 ) {
   AlertDialog(
     onDismissRequest = onDismiss,
@@ -294,21 +400,23 @@ private fun VaultRestorePassphraseDialog(
           text = body,
           style = MaterialTheme.typography.bodyMedium,
         )
-        OutlinedTextField(
-          value = passphraseInput,
-          onValueChange = onPassphraseChange,
-          label = { Text(text = inputLabel) },
-          singleLine = true,
-          enabled = !isWorking,
-          visualTransformation = PasswordVisualTransformation(),
-          keyboardOptions = KeyboardOptions(
-            keyboardType = KeyboardType.Password,
-            autoCorrectEnabled = false,
-          ),
-          modifier = Modifier
-            .fillMaxWidth()
-            .testTag(inputTag),
-        )
+        fields.forEach { field ->
+          OutlinedTextField(
+            value = field.value,
+            onValueChange = field.onChange,
+            label = { Text(text = field.label) },
+            singleLine = true,
+            enabled = !isWorking,
+            visualTransformation = PasswordVisualTransformation(),
+            keyboardOptions = KeyboardOptions(
+              keyboardType = KeyboardType.Password,
+              autoCorrectEnabled = false,
+            ),
+            modifier = Modifier
+              .fillMaxWidth()
+              .testTag(field.tag),
+          )
+        }
         if (isWorking) {
           Text(
             text = stringResource(SettingsR.string.settings_restore_working),
@@ -323,12 +431,23 @@ private fun VaultRestorePassphraseDialog(
             modifier = Modifier.testTag("settings_restore_error_text"),
           )
         }
+        if (secondaryLabel != null && onSecondary != null) {
+          TextButton(
+            onClick = onSecondary,
+            enabled = !isWorking,
+            modifier = Modifier
+              .minimumInteractiveComponentSize()
+              .testTag("settings_restore_forgot_button"),
+          ) {
+            Text(text = secondaryLabel)
+          }
+        }
       }
     },
     confirmButton = {
       Button(
         onClick = onConfirm,
-        enabled = !isWorking && passphraseInput.isNotEmpty(),
+        enabled = !isWorking && fields.all { it.value.isNotEmpty() },
         colors = if (isDestructive) {
           ButtonDefaults.buttonColors(
             containerColor = MaterialTheme.colorScheme.error,

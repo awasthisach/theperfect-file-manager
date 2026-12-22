@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="settings_restore_live_passphrase_label">चालू vault का passphrase</string>
+    <string name="settings_restore_wrong_live_passphrase">चालू vault का passphrase गलत है। विफल प्रयास: %1$d</string>
+    <string name="settings_restore_forgot_action">passphrase भूल गया हूँ</string>
+    <string name="settings_restore_wipe_title">सारा vault मिटाकर restore करें</string>
+    <string name="settings_restore_wipe_body">चेतावनी: चालू vault की सारी फ़ाइलें स्थायी रूप से हटकर backup से बदल दी जाएँगी। इसे वापस नहीं किया जा सकता। जारी रखने के लिए backup का passphrase फिर से दर्ज करें।</string>
+    <string name="settings_restore_wipe_action">हाँ, मिटाकर restore करें</string>
+</resources>

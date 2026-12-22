@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="settings_restore_live_passphrase_label">Current vault passphrase</string>
+    <string name="settings_restore_wrong_live_passphrase">The current vault passphrase is wrong. Failed attempts: %1$d</string>
+    <string name="settings_restore_forgot_action">I forgot the passphrase</string>
+    <string name="settings_restore_wipe_title">Erase vault and restore</string>
+    <string name="settings_restore_wipe_body">Warning: all files of the current vault will be permanently replaced by the backup. This cannot be undone. To continue, enter the backup passphrase again.</string>
+    <string name="settings_restore_wipe_action">Yes, erase and restore</string>
+</resources>
