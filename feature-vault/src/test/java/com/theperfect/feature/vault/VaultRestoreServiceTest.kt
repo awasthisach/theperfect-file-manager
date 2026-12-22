@@ -27,6 +27,7 @@ import org.junit.Test
 
 class VaultRestoreServiceTest {
   private val passphrase = "backup-pass-2026"
+  private val livePassphrase = "live-vault-2026"
   private val backupDek = ByteArray(32) { (it + 1).toByte() }
   private val blobPlain = "BACKUP-BLOB".toByteArray(Charsets.UTF_8)
   private val blobRef = SnapshotBlobRef(
@@ -100,13 +101,19 @@ class VaultRestoreServiceTest {
     return ByteArrayOutputStream().also { VaultBackupArchive.write(it, entries) }.toByteArray()
   }
 
+  /** SEC-005 टेस्ट के लिए असली (decodable) चालू vault envelope लिखता है। */
+  private fun writeRealLiveEnvelope() {
+    val wrapped = PassphraseKeyWrapper().wrapDek(livePassphrase.toCharArray(), ByteArray(32) { (it + 7).toByte() })
+    FileVaultKeyEnvelopeStore(liveEnv).write(VaultKeyEnvelopes(passphraseWrappedDek = wrapped))
+  }
+
   @Test
   fun stageThenConfirm_replacesLiveFiles_andKeepsOnlyPassphraseEnvelope() {
     val svc = service()
     val staged = svc.stage(ByteArrayInputStream(backupBytes()), passphrase.toCharArray())
     assertTrue(staged is VaultRestoreStageResult.Verified)
 
-    val outcome = svc.confirmAndSwap(passphrase.toCharArray())
+    val outcome = svc.confirmAndSwap(passphrase.toCharArray(), LiveVaultAuth.ReplaceWithoutAuth)
 
     assertEquals(VaultRestoreOutcome.Success(1), outcome)
     assertEquals("BACKUP-DB", liveDb.readText())
@@ -132,7 +139,7 @@ class VaultRestoreServiceTest {
     val svc = service()
     svc.stage(ByteArrayInputStream(backupBytes()), passphrase.toCharArray())
 
-    val outcome = svc.confirmAndSwap("wrong-pass-2026".toCharArray())
+    val outcome = svc.confirmAndSwap("wrong-pass-2026".toCharArray(), LiveVaultAuth.ReplaceWithoutAuth)
 
     assertTrue(outcome is VaultRestoreOutcome.InvalidPassphrase)
     assertEquals("LIVE-DB", liveDb.readText())
@@ -149,7 +156,7 @@ class VaultRestoreServiceTest {
 
   @Test
   fun confirmWithoutVerifiedStaging_failsWithoutTouchingLive() {
-    val outcome = service().confirmAndSwap(passphrase.toCharArray())
+    val outcome = service().confirmAndSwap(passphrase.toCharArray(), LiveVaultAuth.ReplaceWithoutAuth)
 
     assertTrue(outcome is VaultRestoreOutcome.FailedRolledBack)
     assertEquals("LIVE-DB", liveDb.readText())
@@ -160,7 +167,7 @@ class VaultRestoreServiceTest {
     val svc = service(postSwapPasses = false)
     svc.stage(ByteArrayInputStream(backupBytes()), passphrase.toCharArray())
 
-    val outcome = svc.confirmAndSwap(passphrase.toCharArray())
+    val outcome = svc.confirmAndSwap(passphrase.toCharArray(), LiveVaultAuth.ReplaceWithoutAuth)
 
     assertTrue(outcome is VaultRestoreOutcome.FailedRolledBack)
     assertEquals("LIVE-DB", liveDb.readText())
@@ -178,13 +185,18 @@ class VaultRestoreServiceTest {
 
     val failingSvc = service(postSwapPasses = false)
     assertTrue(failingSvc.stage(ByteArrayInputStream(backupBytes()), passphrase.toCharArray()) is VaultRestoreStageResult.Verified)
-    assertTrue(failingSvc.confirmAndSwap(passphrase.toCharArray()) is VaultRestoreOutcome.FailedRolledBack)
+    assertTrue(
+      failingSvc.confirmAndSwap(passphrase.toCharArray(), LiveVaultAuth.ReplaceWithoutAuth) is VaultRestoreOutcome.FailedRolledBack,
+    )
     assertEquals("STALE-WAL", wal.readText())
     assertEquals("STALE-SHM", shm.readText())
 
     val okSvc = service(postSwapPasses = true)
     assertTrue(okSvc.stage(ByteArrayInputStream(backupBytes()), passphrase.toCharArray()) is VaultRestoreStageResult.Verified)
-    assertEquals(VaultRestoreOutcome.Success(1), okSvc.confirmAndSwap(passphrase.toCharArray()))
+    assertEquals(
+      VaultRestoreOutcome.Success(1),
+      okSvc.confirmAndSwap(passphrase.toCharArray(), LiveVaultAuth.ReplaceWithoutAuth),
+    )
     assertFalse("Stale WAL must be removed on restore", wal.exists())
     assertFalse("Stale SHM must be removed on restore", shm.exists())
   }
@@ -215,7 +227,7 @@ class VaultRestoreServiceTest {
 
     val blockedStage = svc.stage(ByteArrayInputStream(bytes), passphrase.toCharArray())
     assertTrue(blockedStage is VaultRestoreStageResult.LockedOut)
-    val blockedConfirm = svc.confirmAndSwap(passphrase.toCharArray())
+    val blockedConfirm = svc.confirmAndSwap(passphrase.toCharArray(), LiveVaultAuth.ReplaceWithoutAuth)
     assertTrue(blockedConfirm is VaultRestoreOutcome.LockedOut)
     assertEquals(0, sessionClosed)
     assertEquals("LIVE-DB", liveDb.readText())
@@ -241,7 +253,10 @@ class VaultRestoreServiceTest {
 
     val svc = service(expectedBlobs = emptyList())
     assertTrue(svc.stage(ByteArrayInputStream(bytes), passphrase.toCharArray()) is VaultRestoreStageResult.Verified)
-    assertEquals(VaultRestoreOutcome.Success(0), svc.confirmAndSwap(passphrase.toCharArray()))
+    assertEquals(
+      VaultRestoreOutcome.Success(0),
+      svc.confirmAndSwap(passphrase.toCharArray(), LiveVaultAuth.ReplaceWithoutAuth),
+    )
     assertNull(FileVaultKeyEnvelopeStore(liveEnv).read()?.keystoreWrappedDek)
     dir.deleteRecursively()
   }
@@ -254,7 +269,7 @@ class VaultRestoreServiceTest {
 
     val svc = service()
     assertTrue(svc.stage(ByteArrayInputStream(backupBytes()), passphrase.toCharArray()) is VaultRestoreStageResult.Verified)
-    val outcome = svc.confirmAndSwap(passphrase.toCharArray())
+    val outcome = svc.confirmAndSwap(passphrase.toCharArray(), LiveVaultAuth.ReplaceWithoutAuth)
 
     assertTrue(outcome is VaultRestoreOutcome.FailedRolledBack)
     assertEquals("LIVE-DB", liveDb.readText())
@@ -291,7 +306,7 @@ class VaultRestoreServiceTest {
     )
     assertTrue(svc.stage(ByteArrayInputStream(backupBytes()), passphrase.toCharArray()) is VaultRestoreStageResult.Verified)
 
-    val outcome = svc.confirmAndSwap(passphrase.toCharArray())
+    val outcome = svc.confirmAndSwap(passphrase.toCharArray(), LiveVaultAuth.ReplaceWithoutAuth)
 
     assertTrue("Rollback failure MUST return RecoveryRequired, never FailedRolledBack", outcome is VaultRestoreOutcome.RecoveryRequired)
     assertTrue("Journal must be preserved when rollback fails", journalFile.exists())
@@ -313,5 +328,98 @@ class VaultRestoreServiceTest {
 
     assertTrue(out.size() > 0)
     assertTrue("Export staging must be empty after export", exportStaging.listFiles().isNullOrEmpty())
+  }
+
+  // ---- SEC-005: चालू vault का passphrase overwrite से पहले जाँचा जाता है ----
+
+  @Test
+  fun sec005_wrongLivePassphrase_rejectsBeforeAnyLiveChange_andKeepsStaging() {
+    writeRealLiveEnvelope()
+    val svc = service()
+    assertTrue(svc.stage(ByteArrayInputStream(backupBytes()), passphrase.toCharArray()) is VaultRestoreStageResult.Verified)
+
+    val outcome = svc.confirmAndSwap(
+      passphrase.toCharArray(),
+      LiveVaultAuth.Passphrase("wrong-live-2026".toCharArray()),
+    )
+
+    assertTrue(outcome is VaultRestoreOutcome.InvalidLivePassphrase)
+    assertEquals(1, (outcome as VaultRestoreOutcome.InvalidLivePassphrase).lockoutStatus.failedAttempts)
+    assertEquals("LIVE-DB", liveDb.readText())
+    assertEquals(0, sessionClosed)
+    // गलत live passphrase पर staging बचा रहता है, ताकि सही passphrase से दोबारा कोशिश हो सके।
+    val retry = svc.confirmAndSwap(passphrase.toCharArray(), LiveVaultAuth.Passphrase(livePassphrase.toCharArray()))
+    assertEquals(VaultRestoreOutcome.Success(1), retry)
+  }
+
+  @Test
+  fun sec005_correctLivePassphrase_allowsRestore() {
+    writeRealLiveEnvelope()
+    val svc = service()
+    assertTrue(svc.stage(ByteArrayInputStream(backupBytes()), passphrase.toCharArray()) is VaultRestoreStageResult.Verified)
+
+    val outcome = svc.confirmAndSwap(
+      passphrase.toCharArray(),
+      LiveVaultAuth.Passphrase(livePassphrase.toCharArray()),
+    )
+
+    assertEquals(VaultRestoreOutcome.Success(1), outcome)
+    assertEquals("BACKUP-DB", liveDb.readText())
+  }
+
+  @Test
+  fun sec005_wrongLivePassphrase_countsTowardLockout_andLocksAtFifth() {
+    writeRealLiveEnvelope()
+    val lockout = PersistedVaultLockoutController(InMemoryLockoutStore(), { 1_000L }, { 1_000L })
+    val svc = VaultRestoreService(
+      liveDbFile = liveDb,
+      liveBlobsDir = liveBlobs,
+      liveEnvelopeFile = liveEnv,
+      stagingDir = staging,
+      lockoutController = lockout,
+      snapshotPasses = { _, _ -> true },
+      snapshotInspector = { _, _ -> SnapshotInspection(integrityOk = true, expectedBlobs = listOf(blobRef)) },
+      closeVaultSession = { sessionClosed++ },
+    )
+    assertTrue(svc.stage(ByteArrayInputStream(backupBytes()), passphrase.toCharArray()) is VaultRestoreStageResult.Verified)
+
+    repeat(4) { i ->
+      val res = svc.confirmAndSwap(passphrase.toCharArray(), LiveVaultAuth.Passphrase("wrong-live-2026".toCharArray()))
+      assertTrue(res is VaultRestoreOutcome.InvalidLivePassphrase)
+      assertEquals(i + 1, (res as VaultRestoreOutcome.InvalidLivePassphrase).lockoutStatus.failedAttempts)
+    }
+    val fifth = svc.confirmAndSwap(passphrase.toCharArray(), LiveVaultAuth.Passphrase("wrong-live-2026".toCharArray()))
+    assertTrue(fifth is VaultRestoreOutcome.LockedOut)
+    assertEquals("LIVE-DB", liveDb.readText())
+    assertEquals(0, sessionClosed)
+  }
+
+  @Test
+  fun sec005_noLiveVault_restoresWithoutLivePassphrase() {
+    liveDb.delete()
+    liveEnv.delete()
+    liveBlobs.deleteRecursively()
+    val svc = service()
+    assertTrue(svc.stage(ByteArrayInputStream(backupBytes()), passphrase.toCharArray()) is VaultRestoreStageResult.Verified)
+
+    val outcome = svc.confirmAndSwap(
+      passphrase.toCharArray(),
+      LiveVaultAuth.Passphrase("any-live-2026".toCharArray()),
+    )
+
+    assertEquals(VaultRestoreOutcome.Success(1), outcome)
+    assertEquals("BACKUP-DB", liveDb.readText())
+  }
+
+  @Test
+  fun sec005_wipePath_replacesLiveVaultWithoutLivePassphrase() {
+    writeRealLiveEnvelope()
+    val svc = service()
+    assertTrue(svc.stage(ByteArrayInputStream(backupBytes()), passphrase.toCharArray()) is VaultRestoreStageResult.Verified)
+
+    val outcome = svc.confirmAndSwap(passphrase.toCharArray(), LiveVaultAuth.ReplaceWithoutAuth)
+
+    assertEquals(VaultRestoreOutcome.Success(1), outcome)
+    assertEquals("BACKUP-DB", liveDb.readText())
   }
 }

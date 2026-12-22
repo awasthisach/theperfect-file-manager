@@ -24,17 +24,32 @@ sealed interface VaultRestoreStageResult {
 sealed interface VaultRestoreOutcome {
   data class Success(val blobCount: Int) : VaultRestoreOutcome
   data class InvalidPassphrase(val lockoutStatus: VaultLockoutStatus) : VaultRestoreOutcome
+  data class InvalidLivePassphrase(val lockoutStatus: VaultLockoutStatus) : VaultRestoreOutcome
   data class LockedOut(val lockoutStatus: VaultLockoutStatus) : VaultRestoreOutcome
   data class FailedRolledBack(val message: String) : VaultRestoreOutcome
   data class RecoveryRequired(val message: String) : VaultRestoreOutcome
 }
 
 /**
+ * चालू (live) vault को बदलने की अनुमति। SEC-005: जब live vault मौजूद हो, तो overwrite से पहले
+ * उसका passphrase जाँचा जाता है। passphrase भूल जाने पर उपयोगकर्ता [ReplaceWithoutAuth] चुन सकता है,
+ * जो अलग और स्पष्ट पुष्टि के बाद ही भेजा जाए।
+ */
+sealed interface LiveVaultAuth {
+  /** चालू vault का passphrase। सही होने पर ही overwrite होता है। */
+  class Passphrase(val chars: CharArray) : LiveVaultAuth
+
+  /** उपयोगकर्ता ने स्पष्ट पुष्टि दी है कि चालू vault मिटाकर backup से बदलना है (passphrase भूल गए)। */
+  data object ReplaceWithoutAuth : LiveVaultAuth
+}
+
+/**
  * Backup restore का क्रम:
  * 1. [recoverPendingRestoreIfNeeded]: startup पर किसी अधूरे restore journal की जाँच और deterministic recovery।
  * 2. [stage]: backup को staging में खोलकर DB integrity और हर blob का AEAD सत्यापन करता है। Live vault को नहीं छूता।
- * 3. [confirmAndSwap]: passphrase दोबारा जाँचता है, durable journal लिखता है, session बंद करता है,
- *    live फ़ाइलें बदलता है, नए DB की जाँच करता है, और विफल होने पर verified rollback करता है।
+ * 3. [confirmAndSwap]: चालू vault का passphrase (यदि live vault मौजूद है), फिर backup passphrase दोबारा जाँचता है,
+ *    durable journal लिखता है, session बंद करता है, live फ़ाइलें बदलता है, नए DB की जाँच करता है, और
+ *    विफल होने पर verified rollback करता है।
  *    यदि rollback स्वयं विफल हो तो [VaultRestoreOutcome.RecoveryRequired] लौटता है और backup फ़ाइलें नहीं मिटतीं।
  *
  * Passphrase और key bytes हर रास्ते पर मिटाए जाते हैं। Path या passphrase कभी log नहीं होते।
@@ -72,6 +87,9 @@ class VaultRestoreService(
   private var pendingBlobCount = 0
 
   fun checkLockout(): VaultLockoutStatus = lockoutController.currentStatus()
+
+  /** क्या चालू vault का कोई डेटा मौजूद है। उसी स्थिति में overwrite से पहले passphrase माँगा जाता है। */
+  fun hasLiveVault(): Boolean = liveEnvelopeFile.isFile || liveDbFile.isFile
 
   fun recoverPendingRestoreIfNeeded(
     notifyStateChanged: Boolean = true,
@@ -121,7 +139,7 @@ class VaultRestoreService(
     }
   }
 
-  fun confirmAndSwap(passphrase: CharArray): VaultRestoreOutcome = synchronized(lock) {
+  fun confirmAndSwap(passphrase: CharArray, liveAuth: LiveVaultAuth): VaultRestoreOutcome = synchronized(lock) {
     val siblings = mutableListOf<File>()
     var preserveRecoveryArtifacts = false
     var dbKey: ByteArray? = null
@@ -133,6 +151,32 @@ class VaultRestoreService(
       }
       if (!hasVerifiedStaging) {
         return@synchronized VaultRestoreOutcome.FailedRolledBack("कोई सत्यापित backup तैयार नहीं है।")
+      }
+
+      // SEC-005: चालू vault मौजूद हो तो उसका passphrase जाँचे बिना कुछ नहीं बदला जाता।
+      // गलत होने पर staging रहता है ताकि उपयोगकर्ता दोबारा कोशिश कर सके।
+      if (liveAuth is LiveVaultAuth.Passphrase && hasLiveVault()) {
+        val liveWrapped = try {
+          FileVaultKeyEnvelopeStore(liveEnvelopeFile).read()?.passphraseWrappedDek
+        } catch (_: CorruptedKeyEnvelopeException) {
+          null
+        }
+        if (liveWrapped == null) {
+          return@synchronized VaultRestoreOutcome.FailedRolledBack(
+            "चालू vault की key फ़ाइल नहीं पढ़ी जा सकी; कुछ नहीं बदला गया।",
+          )
+        }
+        val liveKey = try {
+          unwrapper.unwrapDatabaseKey(liveAuth.chars, liveWrapped)
+        } catch (_: VaultPassphraseMismatchException) {
+          val updated = lockoutController.recordFailedAttempt()
+          if (updated.isLockedOut) {
+            clearStagingLocked()
+            return@synchronized VaultRestoreOutcome.LockedOut(updated)
+          }
+          return@synchronized VaultRestoreOutcome.InvalidLivePassphrase(updated)
+        }
+        Arrays.fill(liveKey, 0.toByte())
       }
 
       val stagedSnapshot = File(stagingDir, "db/vault_snapshot.db")
@@ -246,6 +290,7 @@ class VaultRestoreService(
       }
       dbKey?.let { Arrays.fill(it, 0.toByte()) }
       Arrays.fill(passphrase, '\u0000')
+      (liveAuth as? LiveVaultAuth.Passphrase)?.chars?.let { Arrays.fill(it, '\u0000') }
     }
   }
 
