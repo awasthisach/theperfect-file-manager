@@ -81,7 +81,9 @@ class SafUriValidatorAndGrantStoreTest {
   @Test
   fun fileSafTreeGrantStore_doesNotOverwriteExistingFileWhenPropertiesCannotBeRead() {
     val file = File(tempFolder.newFolder("saf_store_unreadable"), "saf_grants.properties")
-    val original = "grant.count=1\\ngrant.0.uri=\\\\uZZZZ\\n"
+    val original = """grant.count=1
+grant.0.uri=\uZZZZ
+"""
     file.writeText(original)
 
     val error = runCatching {
