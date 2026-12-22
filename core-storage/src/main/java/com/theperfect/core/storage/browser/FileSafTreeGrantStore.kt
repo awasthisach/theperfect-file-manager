@@ -6,6 +6,9 @@ import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.IOException
+import java.nio.file.AtomicMoveNotSupportedException
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import java.util.Properties
 
 /**
@@ -97,15 +100,20 @@ class FileSafTreeGrantStore(
       properties.store(output, "The Perfect SAF tree grants")
       output.fd.sync()
     }
-    if (!tempFile.renameTo(file)) {
-      if (file.exists() && !file.delete()) {
-        tempFile.delete()
-        throw IOException("Failed to replace SAF grants file.")
-      }
-      if (!tempFile.renameTo(file)) {
-        tempFile.delete()
-        throw IOException("Failed to commit SAF grants file.")
-      }
+    try {
+      Files.move(
+        tempFile.toPath(),
+        file.toPath(),
+        StandardCopyOption.ATOMIC_MOVE,
+        StandardCopyOption.REPLACE_EXISTING,
+      )
+    } catch (_: AtomicMoveNotSupportedException) {
+      // Keep the previous store intact if the non-atomic replacement also fails.
+      Files.move(
+        tempFile.toPath(),
+        file.toPath(),
+        StandardCopyOption.REPLACE_EXISTING,
+      )
     }
   }
 
