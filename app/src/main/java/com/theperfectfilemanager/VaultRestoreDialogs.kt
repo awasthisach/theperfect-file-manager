@@ -148,7 +148,7 @@ internal fun rememberVaultRestoreTrigger(
     }
   }
 
-  fun applyConfirmOutcome(outcome: VaultRestoreOutcome) {
+  suspend fun applyConfirmOutcome(outcome: VaultRestoreOutcome) {
     when (outcome) {
       is VaultRestoreOutcome.Success -> {
         dialogState = VaultRestoreDialogState.Idle
