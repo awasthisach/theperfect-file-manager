@@ -122,7 +122,7 @@ class FeatureSettingsNoNetworkPolicyTest {
     val networkSection = policy.substringAfter("## 5. Network access").substringBefore("## 6. Third parties")
     assertTrue(
       "Privacy policy must distinguish app network transfers from uploads by a user-selected cloud document provider",
-      networkSection.contains("does not itself transmit") &&
+      networkSection.contains("does not itself initiate network transfers") &&
         networkSection.contains("cloud-backed document provider"),
     )
   }
