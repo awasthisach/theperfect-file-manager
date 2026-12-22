@@ -64,23 +64,45 @@ class VaultRestoreJournal(
     } catch (_: Exception) {
       return null
     }
+    if (props.getProperty(KEY_SCHEMA) != "1") return null
     val phase = props.getProperty(KEY_PHASE)?.let { raw ->
       runCatching { Phase.valueOf(raw) }.getOrNull()
     } ?: return null
     val count = props.getProperty(KEY_COUNT)?.toIntOrNull() ?: return null
-    if (count < 0) return null
+    // Restore currently swaps at most five live paths. Bound damaged journals defensively.
+    if (count !in 1..MAX_ENTRIES) return null
+
     val entries = ArrayList<Entry>(count)
+    val seenTargets = HashSet<String>(count)
     for (i in 0 until count) {
-      val targetPath = props.getProperty("entry.$i.target") ?: return null
+      val targetPath = props.getProperty("entry.$i.target")?.takeIf { it.isNotBlank() } ?: return null
+      val target = File(targetPath)
+      if (!target.isAbsolute || target.absolutePath != targetPath) return null
+      val targetIdentity = runCatching { target.canonicalPath }.getOrNull() ?: return null
+      if (!seenTargets.add(targetIdentity)) return null
+
       val hadTarget = props.getProperty("entry.$i.had_target")?.toBooleanStrictOrNull() ?: return null
-      val bak = props.getProperty("entry.$i.bak")?.let(::File)
-      val incoming = props.getProperty("entry.$i.incoming")?.let(::File)
-      entries += Entry(
-        target = File(targetPath),
-        bak = bak,
-        hadTarget = hadTarget,
-        incoming = incoming,
-      )
+      val bakPath = props.getProperty("entry.$i.bak")
+      val incomingPath = props.getProperty("entry.$i.incoming")
+
+      val bak = if (hadTarget) {
+        val expected = targetPath + VaultRestoreSwap.BAK_SUFFIX
+        if (bakPath != expected) return null
+        File(expected)
+      } else {
+        if (bakPath != null) return null
+        null
+      }
+
+      val incoming = if (incomingPath != null) {
+        val expected = targetPath + VaultRestoreService.INCOMING_SUFFIX
+        if (incomingPath != expected) return null
+        File(expected)
+      } else {
+        null
+      }
+
+      entries += Entry(target = target, bak = bak, hadTarget = hadTarget, incoming = incoming)
     }
     return Record(phase = phase, entries = entries)
   }
@@ -179,5 +201,6 @@ class VaultRestoreJournal(
     private const val KEY_SCHEMA = "schema_version"
     private const val KEY_PHASE = "phase"
     private const val KEY_COUNT = "count"
+    private const val MAX_ENTRIES = 16
   }
 }
