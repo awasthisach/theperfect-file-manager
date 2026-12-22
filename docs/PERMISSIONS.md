@@ -1,4 +1,4 @@
-# Permissions Register — Trims (Working Name)
+# Permissions Register — The Perfect
 
 Every Android permission declared in `AndroidManifest.xml` must be listed here with a written justification and phase status. Broad storage permissions (`READ_EXTERNAL_STORAGE`, `WRITE_EXTERNAL_STORAGE`, `READ_MEDIA_IMAGES`, `READ_MEDIA_VIDEO`) are prohibited where zero-permission Android Photo Picker (`PickVisualMedia`) or Storage Access Framework (`OpenDocument` / `OpenDocumentTree`) suffice.
 
