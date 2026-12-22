@@ -61,4 +61,19 @@ class SafUriValidatorAndGrantStoreTest {
     val afterRemove = FileSafTreeGrantStore(file).readGrants()
     assertEquals(listOf(grant2), afterRemove)
   }
+  @Test
+  fun fileSafTreeGrantStore_rejectsCorruptGrantCountAboveSupportedLimit() {
+    val file = File(tempFolder.newFolder("saf_store_corrupt"), "saf_grants.properties")
+    file.writeText(
+      """
+      grant.count=257
+      grant.0.uri=content://com.android.externalstorage.documents/tree/primary%3ADocuments
+      grant.0.label=Documents
+      grant.0.granted_at=1000
+      """.trimIndent()
+    )
+
+    assertTrue(FileSafTreeGrantStore(file).readGrants().isEmpty())
+  }
+
 }
