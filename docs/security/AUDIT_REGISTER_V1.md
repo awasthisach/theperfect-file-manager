@@ -35,16 +35,16 @@ The following fixes exist on separate open Draft PRs and are **not part of the b
 | SEC-A | File-based lockout counter is resettable by clearing app data; app restart alone does not reset it. | OPEN-OWNER | Residual limitation documented under OD-05; evaluate Keystore-bound counter as a separately scoped enhancement. |
 | SEC-B | PBKDF2 600k is not memory-hard. | OPEN-CODE | Documented trade-off; assess Argon2id migration separately with compatibility and recovery plan. |
 | SEC-C | Broad `Throwable` catches may swallow cancellation or fatal conditions. | OPEN-CODE | PR #74 narrows selected VaultUiViewModel catches, but full-repository catch audit and merge remain outstanding. |
-| SEC-D | Plaintext temporary files/cache artifacts across OCR, preview and restore paths. | TO-VERIFY | Trace every decode/decrypt/write path and cleanup lifecycle; verify process-death cleanup. |
+| SEC-D | Plaintext temporary files/cache artifacts across OCR, preview and restore paths. | TO-VERIFY | Source trace: restore/export staging contains SQLCipher snapshots, encrypted blobs and wrapped key envelopes; OCR renders pages in memory; preview decrypts in memory and wipes its byte array. `decryptFileVerified()` creates a plaintext sibling `.stage.tmp`, but no production call site was found in the audited source tree; process-death cleanup for any future caller is not guaranteed. Keep this gate open until that lifecycle is hardened or the API is constrained. |
 | SEC-E | OCR extracted text persistence and at-rest protection. | TO-VERIFY | OCR text is stored in Room; SQLCipher factory wiring exists, but on-disk encryption and wrong-key rejection require native-device verification. |
-| SEC-F | Sensitive filenames, paths, tokens or secrets in logs. | TO-VERIFY | Targeted search-index queries were inconclusive/unreliable; no claim of zero sensitive logging is justified. Complete source-level scan. |
+| SEC-F | Sensitive filenames, paths, tokens or secrets in first-party logs. | CLOSED (first-party static source scan) | All 103 production Kotlin/Java source files in the baseline tree were scanned. The only logging call found is `Log.w` in `UnknownEnumFallback`, whose message contains only enum type and field name—not the raw value, filename, path, token or key. This does not certify logging behavior inside transitive third-party SDKs or runtime log capture. |
 | SEC-G | Direct filesystem canonicalization and symlink race. | OPEN-CODE | Canonical paths are used for exclusion; TOCTOU remains between canonicalization and later filesystem access. Add symlink-escape tests and assess descriptor-based/no-follow access where supported. |
 | SEC-H | SAF persisted grant storage corruption and atomic update safety. | OPEN pending PRs #75/#76 | Baseline behavior was unsafe on read/replace failure. Re-audit after both PRs merge; picker and reboot persistence remain DEVICE. |
 | SEC-I | Vault blob write atomicity and temporary file cleanup. | TO-VERIFY | Atomic staging/rename implementation exists; complete failure-injection and crash cleanup review remains. |
 | SEC-J | Restore journal crash recovery and staging cleanup. | OPEN pending PR #73 | PR #73 is green but unmerged; verify crash injection and retained recovery artifacts after merge. |
 | SEC-K | Search access policy for SAF and privacy documentation consistency. | OPEN-OWNER | SEC-007 scope/wording requires owner decision; do not infer policy. |
 | SEC-L | Vault wipe / key destruction semantics. | OPEN-OWNER | M-1 follow-up and threat-model scope require explicit owner decision. |
-| SEC-M | Streaming decryption output contract. | OPEN-CODE | `decryptStream` authenticates each chunk before writing that chunk, but earlier verified chunks may already be written before a later chunk fails. Current verifier writes to a discard/digest stream; `decryptFileVerified` stages and commits only after full success; preview decrypts to memory. Document this distinction and ensure future callers do not write directly to a final plaintext destination. |
+| SEC-M | Streaming decryption output contract. | OPEN-CODE | `decryptStream` is not an all-or-nothing output API: legacy V1 uses `Cipher.update()` and can emit plaintext before the final AEAD tag is checked; V2 authenticates each chunk before writing it, but earlier chunks remain in output if a later chunk fails. Current verifier writes to a discard/digest stream; `decryptBytes` keeps output in an internal buffer that is not returned on failure; `decryptFileVerified` stages plaintext and commits only after full success. Document the contract and prevent direct writes to final plaintext destinations. |
 
 ## Android platform and permissions
 
@@ -83,8 +83,8 @@ The following fixes exist on separate open Draft PRs and are **not part of the b
 
 | ID | Finding / control | Status | Evidence / next action |
 |---|---|---|---|
-| P-01 | Offline/no-network claim. | TO-VERIFY | Inspect merged manifests, dependencies, URL/network call-sites and build variants. Do not rely only on app manifest. |
-| P-02 | Analytics/crash-reporting SDKs and data collection. | TO-VERIFY | Inspect dependency graph, merged manifest and runtime initialization. |
+| P-01 | Offline/no-network claim. | TO-VERIFY | First-party production source scan found no network clients/APIs; version catalog/build files show no explicit networking SDK. App manifest declares no INTERNET permission; `core-ocr` requests removal of INTERNET and ACCESS_NETWORK_STATE introduced by ML Kit transitive manifests. Merged-manifest output and resolved transitive dependency graph have not been inspected, so do not claim the APK is proven offline. |
+| P-02 | Analytics/crash-reporting SDKs and data collection. | TO-VERIFY | No first-party source calls or explicit Firebase Analytics/Crashlytics dependencies were found in the audited source/build files. Transitive SDK graph, merged manifest and runtime initialization are not fully verified; do not claim zero third-party telemetry. |
 | P-03 | Backup outer-container metadata may remain visible even when payload is encrypted. | OPEN-DOC | Ensure privacy wording accurately distinguishes encrypted payload from archive/container metadata. |
 | P-04 | Backup destination is user-selected. | CLOSED (static) | Confirmed by current architecture; device SAF flow remains DEVICE. |
 | P-05 | Privacy policy placeholders and contact details. | OPEN-OWNER | Human owner/legal review; personal-use deferral under OD-20/OD-22 does not authorize invented values. |
@@ -170,7 +170,7 @@ The following previously tracked items have implementation/CI evidence in earlie
 This register is a controlled status ledger, not a declaration of release readiness. Before release consideration:
 
 1. Merge reviewed fixes only after latest-head CI is green and conflict status is clean.
-2. Complete remaining source-level scans (logging, network, analytics/crash SDKs, plaintext temporary artifacts, exception handling, dependency advisories).
+2. Complete remaining merged-manifest/transitive-dependency verification, plaintext-temp process-death cleanup review, unresolved exception-handling fixes and dependency-advisory review.
 3. Resolve OPEN-CODE items with narrowly scoped tests and one focused change per PR.
 4. Resolve OPEN-DOC and OPEN-OWNER items with evidence or explicit owner/legal decisions.
 5. Run the consolidated physical-device verification gate and record device/model/OS, test steps, results and limitations.
