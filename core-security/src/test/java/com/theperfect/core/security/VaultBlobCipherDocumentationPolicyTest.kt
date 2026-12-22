@@ -30,9 +30,9 @@ class VaultBlobCipherDocumentationPolicyTest {
       "The document must describe the committed 12 MiB streaming test evidence.",
       design.contains("12 MiB"),
     )
-    assertFalse(
-      "The document must not report a planned 50 MiB test as completed evidence.",
-      design.contains("50 MB") || design.contains("50 MiB"),
+    assertTrue(
+      "The document must explicitly mark the 50 MiB benchmark as not run.",
+      design.contains("50 MiB or larger heap/RSS benchmark: **NOT RUN**"),
     )
     assertFalse(
       "The document must not describe the current implementation as lacking encryptFile.",
