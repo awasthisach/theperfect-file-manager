@@ -71,10 +71,16 @@ class FileSafTreeGrantStore(
 
   private fun loadPropertiesLocked(): Properties {
     val properties = Properties()
-    runCatching {
+    try {
       FileInputStream(file).use { input ->
         properties.load(input)
       }
+    } catch (e: IOException) {
+      // Never treat an unreadable persisted store as empty: a later save would erase existing grants.
+      throw e
+    } catch (e: IllegalArgumentException) {
+      // Properties.load throws IllegalArgumentException for malformed Unicode escapes.
+      throw IOException("Persisted SAF grants are malformed; refusing to overwrite them.", e)
     }
     return properties
   }
