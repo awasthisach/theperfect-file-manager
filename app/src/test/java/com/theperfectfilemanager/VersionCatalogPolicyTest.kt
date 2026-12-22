@@ -29,7 +29,7 @@ class VersionCatalogPolicyTest {
   @Test
   fun staticCheck_exifinterfaceUsesAtLeastStable142() {
     val toml = File(repoRoot(), "gradle/libs.versions.toml").readText()
-    val version = Regex("""androidxExifinterface\\s*=\\s*"([0-9]+)\\.([0-9]+)\\.([0-9]+)"""")
+    val version = Regex("""androidxExifinterface\s*=\s*"([0-9]+)\.([0-9]+)\.([0-9]+)""")
       .find(toml)
       ?: error("androidxExifinterface must be a stable numeric version")
 
