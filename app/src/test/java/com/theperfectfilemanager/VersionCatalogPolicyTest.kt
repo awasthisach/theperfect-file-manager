@@ -159,7 +159,7 @@ class VersionCatalogPolicyTest {
   }
 
   @Test
-  fun staticCheck_ciWorkflow_runsAssembleReleaseWithoutUploadingApk() {
+  fun staticCheck_ciWorkflow_runsAssembleReleaseAndUploadsOnlyDebugApk() {
     val ciWorkflow = File(repoRoot(), ".github/workflows/ci.yml")
     assertTrue(".github/workflows/ci.yml must exist", ciWorkflow.exists())
     val yaml = ciWorkflow.readText()
@@ -168,8 +168,13 @@ class VersionCatalogPolicyTest {
       yaml.contains("assembleRelease"),
     )
     assertFalse(
-      ".github/workflows/ci.yml must not upload APK files as CI artifacts",
-      yaml.contains(".apk", ignoreCase = true),
+      ".github/workflows/ci.yml must never upload the release APK",
+      yaml.contains("apk/release", ignoreCase = true),
+    )
+    assertTrue(
+      ".github/workflows/ci.yml may upload only the debug APK, with 7-day retention",
+      !yaml.contains(".apk", ignoreCase = true) ||
+        (yaml.contains("apk/debug/*.apk") && yaml.contains("retention-days: 7")),
     )
   }
 }
