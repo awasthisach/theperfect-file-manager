@@ -23,7 +23,7 @@ class VaultUiViewModelPolicyTest {
 
     assertFalse(
       "VaultUiViewModel must catch recoverable Exceptions, not silently swallow fatal Throwable Errors",
-      Regex("""catch\\s*\\(\\s*_\\s*:\\s*Throwable\\s*\\)""").containsMatchIn(source),
+      Regex("""catch\s*\(\s*_\s*:\s*Throwable\s*\)""").containsMatchIn(source),
     )
   }
 }
