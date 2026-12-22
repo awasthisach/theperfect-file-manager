@@ -27,7 +27,7 @@ class VaultRestoreJournalTest {
     val d = tempDir()
     val db = File(d, "vault.db").apply { writeText("NEW-DB") }
     val dbBak = File(d, "vault.db.restore-bak").apply { writeText("OLD-DB") }
-    val env = File(d, "env.properties") // simulated missing mid-swap
+    val env = File(d, "env.properties")
     val envBak = File(d, "env.properties.restore-bak").apply { writeText("OLD-ENV") }
     val inc = File(d, "env.properties.restore-in").apply { writeText("NEW-ENV") }
     val wal = File(d, "vault.db-wal")
@@ -56,6 +56,54 @@ class VaultRestoreJournalTest {
     assertFalse(walBak.exists())
     assertFalse(inc.exists())
     assertFalse(journalFile.exists())
+  }
+
+  @Test
+  fun recoverIfNeeded_corruptJournalMissingRequiredBackup_preservesRecoveryEvidence() {
+    val d = tempDir()
+    val db = File(d, "vault.db").apply { writeText("NEW-DB") }
+    val journalFile = File(d, "restore_journal.properties").apply {
+      writeText(
+        """
+        schema_version=1
+        phase=SWAPPING
+        count=1
+        entry.0.target=${db.absolutePath}
+        entry.0.had_target=true
+        """.trimIndent(),
+      )
+    }
+
+    val result = VaultRestoreJournal(journalFile).recoverIfNeeded()
+
+    assertTrue("Missing required backup must require manual recovery", result is VaultRestoreJournal.RecoveryResult.RecoveryRequired)
+    assertEquals("NEW-DB", db.readText())
+    assertTrue("Corrupt journal must be preserved", journalFile.exists())
+  }
+
+  @Test
+  fun recoverIfNeeded_corruptJournalCannotDeleteUnrelatedIncomingPath() {
+    val d = tempDir()
+    val target = File(d, "vault.db")
+    val unrelated = File(d, "user-data.txt").apply { writeText("KEEP") }
+    val journalFile = File(d, "restore_journal.properties").apply {
+      writeText(
+        """
+        schema_version=1
+        phase=SWAPPING
+        count=1
+        entry.0.target=${target.absolutePath}
+        entry.0.had_target=false
+        entry.0.incoming=${unrelated.absolutePath}
+        """.trimIndent(),
+      )
+    }
+
+    val result = VaultRestoreJournal(journalFile).recoverIfNeeded()
+
+    assertTrue("Unexpected incoming path must require manual recovery", result is VaultRestoreJournal.RecoveryResult.RecoveryRequired)
+    assertEquals("KEEP", unrelated.readText())
+    assertTrue("Corrupt journal must be preserved", journalFile.exists())
   }
 
   @Test
