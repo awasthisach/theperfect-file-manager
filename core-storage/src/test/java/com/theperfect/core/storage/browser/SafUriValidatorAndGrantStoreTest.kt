@@ -2,6 +2,7 @@ package com.theperfect.core.storage.browser
 
 import com.theperfect.core.model.browser.SafTreeGrant
 import java.io.File
+import java.io.IOException
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -74,6 +75,27 @@ class SafUriValidatorAndGrantStoreTest {
     )
 
     assertTrue(FileSafTreeGrantStore(file).readGrants().isEmpty())
+  }
+
+
+  @Test
+  fun fileSafTreeGrantStore_doesNotOverwriteExistingFileWhenPropertiesCannotBeRead() {
+    val file = File(tempFolder.newFolder("saf_store_unreadable"), "saf_grants.properties")
+    val original = "grant.count=1\\ngrant.0.uri=\\\\uZZZZ\\n"
+    file.writeText(original)
+
+    val error = runCatching {
+      FileSafTreeGrantStore(file).saveGrant(
+        SafTreeGrant(
+          treeUriString = "content://com.android.externalstorage.documents/tree/primary%3APictures",
+          displayLabel = "Pictures",
+          grantedAtEpochMs = 3_000L,
+        )
+      )
+    }.exceptionOrNull()
+
+    assertTrue("Unreadable persisted grants must fail closed with IOException", error is IOException)
+    assertEquals("The original persisted grant data must remain untouched", original, file.readText())
   }
 
 }
