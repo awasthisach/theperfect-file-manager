@@ -22,7 +22,7 @@ class SafGrantStoreAtomicReplacePolicyTest {
     )
     assertFalse(
       "SAF grant store must never delete the old persisted file before replacement",
-      Regex("""file\\.delete\\s*\\(""").containsMatchIn(source),
+      source.contains("file.delete()"),
     )
   }
 }
