@@ -42,6 +42,16 @@ jobs:
           languages: java-kotlin
           build-mode: manual
 
+      - name: Create ephemeral debug keystore
+        run: |
+          keytool -genkeypair -noprompt -v \
+            -keystore "$GITHUB_WORKSPACE/debug.keystore" \
+            -storepass android \
+            -keypass android \
+            -alias androiddebugkey \
+            -keyalg RSA -keysize 2048 -validity 10000 \
+            -dname "CN=Android Debug,O=Android,C=US"
+
       - name: Build for CodeQL extraction
         run: ./gradlew :app:assembleDebug --stacktrace --console=plain
 
