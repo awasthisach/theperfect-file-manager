@@ -14,6 +14,7 @@ import java.io.Closeable
 import java.io.File
 import java.util.Arrays
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -113,6 +114,7 @@ class VaultUiViewModel<S : Closeable>(
   private val blobFiles = VaultBlobFiles(vaultBlobsDir)
   private val previewReader = VaultItemPreviewReader(sessionController, blobCipher, blobFiles, ioDispatcher)
   private val blobWriter = VaultBlobWriter(sessionController, blobCipher, blobFiles)
+  private val lockEpoch = AtomicLong(0L)
   private var itemsObserverJob: Job? = null
 
   private val _uiState = MutableStateFlow(
@@ -124,6 +126,7 @@ class VaultUiViewModel<S : Closeable>(
     scope.launch {
       sessionController.state.collect { latestVaultState ->
         if (latestVaultState !is VaultState.Unlocked) {
+          lockEpoch.incrementAndGet()
           stopObservingItems()
           _uiState.update { current ->
             current.copy(
@@ -154,6 +157,7 @@ class VaultUiViewModel<S : Closeable>(
     } catch (e: Exception) {
       // Unreadable vault metadata must not crash the app on every resume. Drop decrypted
       // content from the UI; the session's own lock rules still decide the vault state.
+      lockEpoch.incrementAndGet()
       stopObservingItems()
       _uiState.update { current ->
         current.copy(items = emptyList(), decryptedPreview = null)
@@ -161,6 +165,7 @@ class VaultUiViewModel<S : Closeable>(
       return
     }
     if (latest !is VaultState.Unlocked) {
+      lockEpoch.incrementAndGet()
       stopObservingItems()
       _uiState.update { current ->
         current.copy(
@@ -970,52 +975,107 @@ class VaultUiViewModel<S : Closeable>(
    * Authenticates and decrypts the encrypted blob for [item] into an in-memory preview.
    */
   suspend fun openItemPreview(item: VaultItemRecord): VaultDecryptedItemPreview? {
-    _uiState.update { it.copy(isBusy = true, error = null) }
+    val startSessionGeneration = sessionController.sessionGeneration.value
+    val startLockEpoch = lockEpoch.get()
+    var canStart = false
+    _uiState.update { current ->
+      if (!isPreviewSessionCurrent(startSessionGeneration, startLockEpoch)) {
+        canStart = false
+        current
+      } else {
+        canStart = true
+        current.copy(isBusy = true, error = null)
+      }
+    }
+    if (!canStart) {
+      if (sessionController.state.value !is VaultState.Unlocked) {
+        handleSessionLockedError()
+      }
+      return null
+    }
     try {
       val preview = previewReader.readOrNull(item)
-
-      if (preview == null) {
-        _uiState.update {
-          it.copy(
-            isBusy = false,
-            decryptedPreview = null,
-            error = VaultUiError.BlobNotFound,
-          )
-        }
+      if (!isPreviewSessionCurrent(startSessionGeneration, startLockEpoch)) {
+        clearPreviewBusyIfLocked()
         return null
       }
 
-      _uiState.update {
-        it.copy(
-          vaultState = sessionController.state.value,
-          decryptedPreview = preview,
-          isBusy = false,
-          error = null,
-        )
+      if (preview == null) {
+        _uiState.update { current ->
+          if (!isPreviewSessionCurrent(startSessionGeneration, startLockEpoch)) {
+            current
+          } else {
+            current.copy(
+              isBusy = false,
+              decryptedPreview = null,
+              error = VaultUiError.BlobNotFound,
+            )
+          }
+        }
+        clearPreviewBusyIfLocked()
+        return null
+      }
+
+      var published = false
+      _uiState.update { current ->
+        if (!isPreviewSessionCurrent(startSessionGeneration, startLockEpoch)) {
+          published = false
+          current
+        } else {
+          published = true
+          current.copy(
+            vaultState = sessionController.state.value,
+            decryptedPreview = preview,
+            isBusy = false,
+            error = null,
+          )
+        }
+      }
+      if (!published) {
+        clearPreviewBusyIfLocked()
+        return null
       }
       return preview
     } catch (_: VaultLockedException) {
       handleSessionLockedError()
       return null
     } catch (_: VaultTamperException) {
-      _uiState.update {
-        it.copy(
-          decryptedPreview = null,
-          isBusy = false,
-          error = VaultUiError.TamperDetected,
-        )
+      if (!isPreviewSessionCurrent(startSessionGeneration, startLockEpoch)) {
+        clearPreviewBusyIfLocked()
+        return null
       }
+      _uiState.update { current ->
+        if (!isPreviewSessionCurrent(startSessionGeneration, startLockEpoch)) {
+          current
+        } else {
+          current.copy(
+            decryptedPreview = null,
+            isBusy = false,
+            error = VaultUiError.TamperDetected,
+          )
+        }
+      }
+      clearPreviewBusyIfLocked()
       return null
     } catch (e: CancellationException) {
       throw e
     } catch (_: Exception) {
-      _uiState.update {
-        it.copy(
-          decryptedPreview = null,
-          isBusy = false,
-          error = VaultUiError.OperationFailed,
-        )
+      if (!isPreviewSessionCurrent(startSessionGeneration, startLockEpoch)) {
+        clearPreviewBusyIfLocked()
+        return null
       }
+      _uiState.update { current ->
+        if (!isPreviewSessionCurrent(startSessionGeneration, startLockEpoch)) {
+          current
+        } else {
+          current.copy(
+            decryptedPreview = null,
+            isBusy = false,
+            error = VaultUiError.OperationFailed,
+          )
+        }
+      }
+      clearPreviewBusyIfLocked()
       return null
     }
   }
@@ -1070,6 +1130,7 @@ class VaultUiViewModel<S : Closeable>(
    * cancels DB flow observation, closes the encrypted DB session, and wipes active key material.
    */
   suspend fun lock() {
+    lockEpoch.incrementAndGet()
     stopObservingItems()
     _uiState.update { current ->
       current.copy(
@@ -1093,6 +1154,7 @@ class VaultUiViewModel<S : Closeable>(
   }
 
   override fun close() {
+    lockEpoch.incrementAndGet()
     stopObservingItems()
     _uiState.update {
       it.copy(
@@ -1181,7 +1243,34 @@ class VaultUiViewModel<S : Closeable>(
     itemsObserverJob = null
   }
 
+  private fun isPreviewSessionCurrent(
+    startSessionGeneration: Long,
+    startLockEpoch: Long,
+  ): Boolean =
+    lockEpoch.get() == startLockEpoch &&
+      sessionController.sessionGeneration.value == startSessionGeneration &&
+      sessionController.state.value is VaultState.Unlocked
+
+  private fun clearPreviewBusyIfLocked() {
+    if (sessionController.state.value !is VaultState.Unlocked) {
+      _uiState.update { current ->
+        val latest = sessionController.state.value
+        if (latest !is VaultState.Unlocked) {
+          current.copy(
+            vaultState = latest,
+            items = emptyList(),
+            decryptedPreview = null,
+            isBusy = false,
+          )
+        } else {
+          current
+        }
+      }
+    }
+  }
+
   private fun handleSessionLockedError() {
+    lockEpoch.incrementAndGet()
     stopObservingItems()
     _uiState.update {
       it.copy(
