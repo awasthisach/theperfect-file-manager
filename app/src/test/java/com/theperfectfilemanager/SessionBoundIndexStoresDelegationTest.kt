@@ -1,0 +1,276 @@
+package com.theperfectfilemanager
+
+import com.theperfect.core.model.search.EmbeddingIndexStore
+import com.theperfect.core.model.search.EmbeddingModality
+import com.theperfect.core.model.search.EmbeddingVectorRecord
+import com.theperfect.core.model.search.ExcludedFolderRecord
+import com.theperfect.core.model.search.FileInventoryStore
+import com.theperfect.core.model.search.IndexCheckpointRecord
+import com.theperfect.core.model.search.IndexControlStore
+import com.theperfect.core.model.search.IndexedFileMetadata
+import com.theperfect.core.model.search.OcrReadinessState
+import com.theperfect.core.model.search.OcrTextRecord
+import com.theperfect.core.model.search.OcrTextStore
+import com.theperfect.core.model.security.VaultLockedException
+import com.theperfect.core.security.FileLockoutStateStore
+import com.theperfect.core.security.FileVaultKeyEnvelopeStore
+import com.theperfect.core.security.KeystoreKekProvider
+import com.theperfect.core.security.KeystoreWrappedDek
+import com.theperfect.core.security.PassphraseKeyWrapper
+import com.theperfect.core.security.PersistedVaultLockoutController
+import com.theperfect.core.security.VaultKeyManager
+import com.theperfect.feature.vault.VaultSessionController
+import java.io.Closeable
+import java.io.File
+import javax.crypto.Cipher
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.fail
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+
+/**
+ * Verifies SessionBoundIndexStores delegates all optimized store methods directly to the
+ * active session's underlying store (instead of falling through to full-table getAll*() defaults)
+ * and enforces VaultLockedException after lock.
+ */
+class SessionBoundIndexStoresDelegationTest {
+
+  @get:Rule
+  val tempFolder: TemporaryFolder = TemporaryFolder()
+
+  @Test
+  fun sessionBoundStores_delegateQueryAndCountMethodsWithoutFullTableScans_andRejectAfterLock() =
+    runBlocking {
+      val securityDir = tempFolder.newFolder("b2_security")
+      val keyManager = VaultKeyManager(
+        keystoreKekProvider = NoOpKeystoreKekProvider(),
+        passphraseKeyWrapper = PassphraseKeyWrapper(),
+        envelopeStore = FileVaultKeyEnvelopeStore(File(securityDir, "key_envelopes.properties")),
+        lockoutController = PersistedVaultLockoutController(
+          store = FileLockoutStateStore(File(securityDir, "lockout_state.properties")),
+        ),
+      )
+
+      val sessions = mutableListOf<RecordingSession>()
+      val controller = VaultSessionController(
+        keyManager = keyManager,
+        sessionOpener = { _ ->
+          RecordingSession().also(sessions::add)
+        },
+        monotonicClock = { 10_000L },
+      )
+      val passphrase = "b2-delegation-test-passphrase".toCharArray()
+
+      try {
+        controller.initializeWithPassphraseOnly(passphrase.copyOf(), nowElapsedMs = 10_000L)
+        val session = sessions.single()
+        val stores = sessionBoundIndexStores(controller, session) { it.indexStores }
+
+        assertEquals(7, stores.fileInventoryStore.countIndexedFiles())
+        assertEquals(1, session.inventoryStore.countCalls)
+
+        val expectedPaths = listOf("/storage/a.pdf", "/storage/b.pdf")
+        assertEquals(
+          session.inventoryStore.byPathsResult,
+          stores.fileInventoryStore.getIndexedFilesByPaths(expectedPaths),
+        )
+        assertEquals(expectedPaths, session.inventoryStore.lastByPathsArg)
+
+        assertEquals(
+          session.inventoryStore.searchResult,
+          stores.fileInventoryStore.searchByDisplayName("report", 25, "/storage/0.pdf"),
+        )
+        assertEquals(
+          Triple("report", 25, "/storage/0.pdf"),
+          session.inventoryStore.lastSearchArgs,
+        )
+
+        assertEquals(
+          session.ocrStore.searchResult,
+          stores.ocrTextStore.searchReadyByExtractedText("invoice", 10, "/storage/a.pdf"),
+        )
+        assertEquals(
+          Triple("invoice", 10, "/storage/a.pdf"),
+          session.ocrStore.lastSearchArgs,
+        )
+
+        assertEquals(3, stores.embeddingIndexStore.countEmbeddedFiles())
+        assertEquals(1, session.embeddingStore.countCalls)
+
+        controller.lock(nowElapsedMs = 10_001L)
+
+        assertVaultLocked { stores.fileInventoryStore.countIndexedFiles() }
+        assertVaultLocked { stores.fileInventoryStore.getIndexedFilesByPaths(expectedPaths) }
+        assertVaultLocked { stores.fileInventoryStore.searchByDisplayName("report", 25, "") }
+        assertVaultLocked { stores.ocrTextStore.searchReadyByExtractedText("invoice", 10, "") }
+        assertVaultLocked { stores.embeddingIndexStore.countEmbeddedFiles() }
+
+        assertEquals(1, session.inventoryStore.countCalls)
+        assertEquals(1, session.embeddingStore.countCalls)
+      } finally {
+        controller.close()
+        passphrase.fill('\u0000')
+      }
+    }
+
+  private suspend fun assertVaultLocked(block: suspend () -> Unit) {
+    try {
+      block()
+      fail("Expected VaultLockedException after vault lock.")
+    } catch (_: VaultLockedException) {
+    }
+  }
+
+  private class RecordingSession : Closeable {
+    val inventoryStore = RecordingFileInventoryStore()
+    val ocrStore = RecordingOcrTextStore()
+    val embeddingStore = RecordingEmbeddingIndexStore()
+    val indexStores = SearchIndexStores(
+      fileInventoryStore = inventoryStore,
+      ocrTextStore = ocrStore,
+      embeddingIndexStore = embeddingStore,
+      indexControlStore = NoOpIndexControlStore(),
+    )
+
+    override fun close() = Unit
+  }
+
+  private class RecordingFileInventoryStore : FileInventoryStore {
+    var countCalls = 0
+    var lastByPathsArg: Collection<String>? = null
+    var lastSearchArgs: Triple<String, Int, String>? = null
+
+    val byPathsResult = listOf(
+      IndexedFileMetadata(
+        canonicalPath = "/storage/a.pdf",
+        volumeId = "primary",
+        displayName = "a.pdf",
+        mimeType = "application/pdf",
+        mediaType = com.theperfect.core.model.search.IndexableMediaType.PDF,
+        sizeBytes = 100L,
+        lastModifiedEpochMs = 1L,
+        indexedAtEpochMs = 10L,
+      ),
+    )
+    val searchResult = byPathsResult
+
+    override fun observeIndexedFiles(): Flow<List<IndexedFileMetadata>> = emptyFlow()
+
+    override suspend fun getAllIndexedFiles(): List<IndexedFileMetadata> =
+      throw AssertionError("Must delegate directly instead of calling getAllIndexedFiles()")
+
+    override suspend fun countIndexedFiles(): Int {
+      countCalls += 1
+      return 7
+    }
+
+    override suspend fun getIndexedFilesByPaths(
+      canonicalPaths: Collection<String>,
+    ): List<IndexedFileMetadata> {
+      lastByPathsArg = canonicalPaths
+      return byPathsResult
+    }
+
+    override suspend fun searchByDisplayName(
+      query: String,
+      limit: Int,
+      afterCanonicalPath: String,
+    ): List<IndexedFileMetadata> {
+      lastSearchArgs = Triple(query, limit, afterCanonicalPath)
+      return searchResult
+    }
+
+    override suspend fun upsertFile(record: IndexedFileMetadata) = Unit
+    override suspend fun deleteByCanonicalPath(canonicalPath: String) = Unit
+    override suspend fun deleteAll() = Unit
+  }
+
+  private class RecordingOcrTextStore : OcrTextStore {
+    var lastSearchArgs: Triple<String, Int, String>? = null
+    val searchResult = listOf(
+      OcrTextRecord(
+        canonicalPath = "/storage/b.pdf",
+        sourceSizeBytes = 200L,
+        sourceLastModifiedEpochMs = 2L,
+        status = OcrReadinessState.READY,
+        extractedText = "invoice 123",
+        detectedScripts = emptySet(),
+        pagesProcessed = 1,
+        pagesTotal = 1,
+        errorCode = null,
+        updatedAtEpochMs = 3L,
+      ),
+    )
+
+    override fun observeAllOcrRecords(): Flow<List<OcrTextRecord>> = emptyFlow()
+    override suspend fun getOcrRecord(canonicalPath: String): OcrTextRecord? = null
+
+    override suspend fun getAllOcrRecords(): List<OcrTextRecord> =
+      throw AssertionError("Must delegate directly instead of calling getAllOcrRecords()")
+
+    override suspend fun searchReadyByExtractedText(
+      query: String,
+      limit: Int,
+      afterCanonicalPath: String,
+    ): List<OcrTextRecord> {
+      lastSearchArgs = Triple(query, limit, afterCanonicalPath)
+      return searchResult
+    }
+
+    override suspend fun upsertOcrRecord(record: OcrTextRecord) = Unit
+    override suspend fun deleteByCanonicalPath(canonicalPath: String) = Unit
+    override suspend fun deleteAll() = Unit
+  }
+
+  private class RecordingEmbeddingIndexStore : EmbeddingIndexStore {
+    var countCalls = 0
+
+    override fun observeEmbeddingCount(): Flow<Int> = emptyFlow()
+    override suspend fun getEmbeddingsForFile(canonicalPath: String): List<EmbeddingVectorRecord> = emptyList()
+    override suspend fun getEmbeddingsByModality(modality: EmbeddingModality): List<EmbeddingVectorRecord> = emptyList()
+
+    override suspend fun getAllEmbeddings(): List<EmbeddingVectorRecord> =
+      throw AssertionError("Must delegate directly instead of calling getAllEmbeddings()")
+
+    override suspend fun countEmbeddedFiles(): Int {
+      countCalls += 1
+      return 3
+    }
+
+    override suspend fun replaceEmbeddingsForFile(
+      canonicalPath: String,
+      modality: EmbeddingModality,
+      records: List<EmbeddingVectorRecord>,
+    ) = Unit
+
+    override suspend fun deleteByCanonicalPath(canonicalPath: String) = Unit
+    override suspend fun deleteAll() = Unit
+  }
+
+  private class NoOpIndexControlStore : IndexControlStore {
+    override fun observeCheckpoint(): Flow<IndexCheckpointRecord?> = emptyFlow()
+    override suspend fun getCheckpoint(): IndexCheckpointRecord? = null
+    override suspend fun saveCheckpoint(record: IndexCheckpointRecord) = Unit
+    override suspend fun clearCheckpoint() = Unit
+    override fun observeExcludedFolders(): Flow<List<ExcludedFolderRecord>> = emptyFlow()
+    override suspend fun getExcludedFolders(): List<ExcludedFolderRecord> = emptyList()
+    override suspend fun addExcludedFolder(record: ExcludedFolderRecord) = Unit
+    override suspend fun removeExcludedFolder(canonicalPath: String) = Unit
+  }
+
+  private class NoOpKeystoreKekProvider : KeystoreKekProvider {
+    override val keyAlias: String = "noop-test-kek"
+    override val requiresUserAuthentication: Boolean = true
+    override fun hasKey(): Boolean = false
+    override fun generateAuthBoundKey() = Unit
+    override fun createEncryptCipher(): Cipher = error("Not used in passphrase-only test")
+    override fun createDecryptCipher(iv: ByteArray): Cipher = error("Not used")
+    override fun wrapDek(authenticatedCipher: Cipher, dekBytes: ByteArray): KeystoreWrappedDek = error("Not used")
+    override fun unwrapDek(authenticatedCipher: Cipher, wrapped: KeystoreWrappedDek): ByteArray = error("Not used")
+    override fun deleteKey() = Unit
+  }
+}
