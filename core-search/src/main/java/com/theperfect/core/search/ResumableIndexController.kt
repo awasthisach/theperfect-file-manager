@@ -17,6 +17,8 @@ import java.io.File
 import java.io.IOException
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 
 data class ResumableIndexRunResult(
@@ -87,6 +89,7 @@ class ResumableIndexController(
     // Records are canonicalized at index ingestion time, avoiding per-record blocking canonicalPath syscalls.
     val existing = fileInventoryStore.getAllIndexedFiles()
     for (record in existing) {
+      currentCoroutineContext().ensureActive()
       if (isUnderRoot(record.canonicalPath, canonical)) {
         embeddingIndexStore.deleteByCanonicalPath(record.canonicalPath)
         ocrTextStore.deleteByCanonicalPath(record.canonicalPath)
@@ -109,13 +112,18 @@ class ResumableIndexController(
   /**
    * One-action complete index wipe (Phase S5 + Plan Section 4 & 8).
    * In SQLite with foreign keys enabled, deleting `indexed_files` cascades to `ocr_text_entries`
-   * and `embedding_vectors`; explicit clears also guarantee full cleanup across fake/in-memory stores.
+   * and `embedding_vectors`; explicit clears also ensure cleanup across fake/in-memory stores.
+   * Across multiple stores this cleanup is retry-safe and idempotent rather than atomic: if
+   * cancelled mid-sequence, the checkpoint remains until a subsequent call completes the wipe.
    */
-  suspend fun deleteEntireIndex() {
+  suspend fun deleteEntireIndex(): Unit = withContext(Dispatchers.IO) {
     userPauseRequested.set(false)
     fileInventoryStore.deleteAll()
+    currentCoroutineContext().ensureActive()
     ocrTextStore.deleteAll()
+    currentCoroutineContext().ensureActive()
     embeddingIndexStore.deleteAll()
+    currentCoroutineContext().ensureActive()
     indexControlStore.clearCheckpoint()
   }
 
