@@ -36,7 +36,7 @@ This repository is a clean-slate rebuild where `"Trims"` was used strictly as a 
 | `androidx.room:room-compiler:2.7.0` | `:core-data` (`ksp`) | Compile-time SQL verification & schema export | Apache-2.0 | `PENDING-HUMAN-LEGAL` (`OD-07`) |
 | `androidx.sqlite:sqlite:2.5.0` | `:core-data` | SupportSQLite abstraction required by Room + SQLCipher | Apache-2.0 | `PENDING-HUMAN-LEGAL` (`OD-07`) |
 | `androidx.sqlite:sqlite-bundled-jvm:2.5.0` | `:core-data` (`testImplementation` only) | Native SQLite driver for JVM migration/FK unit tests | Apache-2.0 (SQLite C core: Public Domain) | `PENDING-HUMAN-LEGAL` (`OD-07`) |
-| `net.zetetic:sqlcipher-android:4.22.0` | `:core-data` | AES-256 encrypted SQLite engine (`libsqlcipher.so`, 16 KB page aligned, API 23+) | BSD-style 3-clause (SQLCipher Community Edition) + OpenSSL/Apache-2.0 notice obligations | `PENDING-HUMAN-LEGAL` (`OD-07`) |
+| `net.zetetic:sqlcipher-android:4.6.1` | `:core-data` | AES-256 encrypted SQLite engine (`libsqlcipher.so`, 16 KB page aligned, API 23+) | BSD-style 3-clause (SQLCipher Community Edition) + OpenSSL/Apache-2.0 notice obligations | `PENDING-HUMAN-LEGAL` (`OD-07`) |
 | `org.jetbrains.kotlinx:kotlinx-coroutines-core:1.10.2` | `:core-model`, `:core-data`, `:core-search`, `:core-ocr` | Coroutines & reactive `Flow` | Apache-2.0 | `PENDING-HUMAN-LEGAL` (`OD-07`) |
 | `org.jetbrains.kotlinx:kotlinx-coroutines-test:1.10.2` | `:core-data`, `:core-search`, `:core-ocr` (`testImplementation`) | Deterministic coroutine testing | Apache-2.0 | `PENDING-HUMAN-LEGAL` (`OD-07`) |
 | `com.google.mlkit:text-recognition:16.0.1` | `:core-ocr` | Bundled on-device ML Kit Text Recognition v2 (Latin, `OD-19`, no runtime model download) | Google ML Kit Terms of Service / Google APIs Terms of Service (proprietary binary AAR + bundled native model) | **`NOT VERIFIED` (`PENDING-HUMAN-LEGAL` / `OD-07`)** |
@@ -51,8 +51,10 @@ This repository is a clean-slate rebuild where `"Trims"` was used strictly as a 
 
 ## 4. Platform Blockers & Sandbox Limitations
 
-1. **No Phase 1 Build Blocker:** All 14 modules compile cleanly with `minSdk = 26`, AGP `9.1.1`, Kotlin `2.4.21`, KSP `2.3.14`, Room `2.7.0`, and `net.zetetic:sqlcipher-android:4.22.0`.
+1. **No Phase 1 Build Blocker:** All 14 modules compile cleanly with `minSdk = 26`, AGP `9.1.1`, Kotlin `2.4.21`, KSP `2.3.14`, Room `2.7.0`, and `net.zetetic:sqlcipher-android:4.6.1`.
 2. **Repository `LICENSE` File Missing (`OD-07` STOP):** No repository `LICENSE` file has been created because repository license selection requires human owner/legal approval (`OD-07`).
 3. **Native `libsqlcipher.so` Runtime Execution:** `sqlcipher-android` ships Android Bionic `.so` libraries, which cannot be loaded on a Linux glibc JVM without an Android device/emulator. Therefore:
    - Schema export (`1.json`, `2.json`), `MIGRATION_1_2`, `PRAGMA foreign_keys = ON`, `PRAGMA foreign_key_check`, `PRAGMA integrity_check`, and WAL checkpointing are verified on real native SQLite via `BundledSQLiteDriver` on JVM.
    - Real on-device `libsqlcipher.so` AES-256 encryption/wrong-key rejection remains **`NOT VERIFIED`** until run on Android hardware/emulator (Phase 8 / GitHub instrumentation).
+
+> **Update Addendum (2026-12-24):** The historical Phase 1 verification above was recorded on `2026-12-05` with `net.zetetic:sqlcipher-android:4.6.1` (`docs/PHASE_1_EVIDENCE.md`). On `2026-12-19` (`e448475`), `gradle/libs.versions.toml` was updated to `net.zetetic:sqlcipher-android:4.22.0`. Compile/lint/unit/APK/emulator-smoke/SBOM verification for `4.22.0` passed on `main` commit `95873cd` (Android CI run `51687134533`). On-device SQLCipher runtime encryption and wrong-key rejection remain **`NOT VERIFIED`**.

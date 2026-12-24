@@ -83,7 +83,7 @@
 | I-01 | Dependency versions pinned in version catalog. | CLOSED (static) | Dynamic versions blocked in CI (`ci.yml`). |
 | I-02 | `androidx.exifinterface` pinned at 1.0.0. | CLOSED (CI) | Upgraded to stable `1.4.2` with Robolectric `4.18.1` JPEG/PNG/malformed tests in PR #79 (`65e23e9`). |
 | I-03 | Compose BOM age / compatibility. | OPEN-CODE | Review against current Compose dependencies separately; avoid opportunistic mass upgrades. |
-| I-04 | SQLCipher version mismatch between docs and version catalog. | CLOSED (docs) | Current docs (`PLATFORM_VERIFICATION.md`, `RELEASE_READINESS.md`, `REQUIREMENTS.md`, `ADR-0002`) aligned with `4.22.0`; historical `PHASE_1_EVIDENCE.md` preserved as recorded at Phase 1. |
+| I-04 | SQLCipher version mismatch between docs and version catalog. | CLOSED (docs) | Current docs (`RELEASE_READINESS.md`, `REQUIREMENTS.md`, `DATA_MAP.md`) reference `4.22.0` with CI evidence (`95873cd`, run `51687134533`); dated historical records (`PHASE_1_EVIDENCE.md`, `PLATFORM_VERIFICATION.md`, `ADR-0002`) preserve `4.6.1` with dated `4.22.0` addenda (`e448475`). |
 | I-05 | Gradle/deprecation warnings and future build compatibility. | TO-VERIFY | Capture current CI warning output and classify actionable warnings. |
 | CI-01 | GitHub Actions actions pinned to full commit SHAs. | CLOSED (static) | Verified in `ci.yml` and `codeql.yml`. |
 | CI-02 | Debug/release CI signing uses ephemeral credentials. | CLOSED (CI) | Production signing key remains owner-controlled outside CI/repo. |
