@@ -288,13 +288,42 @@ class BrowserUiViewModel(
       val updatedGrants = withContext(ioDispatcher) {
         synchronized(grantStoreLock) { safTreeGrantStore.readGrants() }
       }
-      if (!updateIfListingCurrent(activeListingGen, activeAccessGen, BrowserAccessMode.SAF_FALLBACK) {
-          it.copy(safGrants = updatedGrants, errorMessage = null)
-        }
+      var committedRequest = adoptCommittedPickIfNeeded(
+        grant = grant,
+        userListingGen = startUserListingGen,
+        removalVersion = startRemoveVersion,
+        listingGen = activeListingGen,
+        accessGen = activeAccessGen,
+      ) ?: return
+      if (!updateIfListingCurrent(
+          committedRequest.first,
+          committedRequest.second,
+          BrowserAccessMode.SAF_FALLBACK,
+        ) { it.copy(safGrants = updatedGrants, errorMessage = null) }
       ) {
-        return
+        committedRequest = adoptCommittedPickIfNeeded(
+          grant = grant,
+          userListingGen = startUserListingGen,
+          removalVersion = startRemoveVersion,
+          listingGen = committedRequest.first,
+          accessGen = committedRequest.second,
+        ) ?: return
+        if (!updateIfListingCurrent(
+            committedRequest.first,
+            committedRequest.second,
+            BrowserAccessMode.SAF_FALLBACK,
+          ) { it.copy(safGrants = updatedGrants, errorMessage = null) }
+        ) return
       }
-      openSafGrantInternal(grant, activeListingGen, activeAccessGen)
+      activeListingGen = committedRequest.first
+      activeAccessGen = committedRequest.second
+      openSafGrantInternal(
+        grant,
+        activeListingGen,
+        activeAccessGen,
+        committedPickUserListingGen = startUserListingGen,
+        committedPickRemovalVersion = startRemoveVersion,
+      )
     } catch (e: CancellationException) {
       updateIfListingCurrent(activeListingGen, activeAccessGen, BrowserAccessMode.SAF_FALLBACK) {
         it.copy(isLoading = false)
@@ -321,8 +350,12 @@ class BrowserUiViewModel(
     grant: SafTreeGrant,
     listingGen: Long,
     accessGen: Long,
+    committedPickUserListingGen: Long? = null,
+    committedPickRemovalVersion: Long? = null,
   ) {
-    if (!updateIfListingCurrent(listingGen, accessGen, BrowserAccessMode.SAF_FALLBACK) {
+    var activeListingGen = listingGen
+    var activeAccessGen = accessGen
+    if (!updateIfListingCurrent(activeListingGen, activeAccessGen, BrowserAccessMode.SAF_FALLBACK) {
         it.copy(isLoading = true, errorMessage = null)
       }
     ) {
@@ -332,9 +365,21 @@ class BrowserUiViewModel(
       val rootDocId = withContext(ioDispatcher) {
         safTreeBrowser.resolveRootDocumentId(grant.treeUriString)
       }
-      if (!isListingCurrent(listingGen, accessGen, BrowserAccessMode.SAF_FALLBACK)) return
+      if (!isListingCurrent(activeListingGen, activeAccessGen, BrowserAccessMode.SAF_FALLBACK)) {
+        val userGen = committedPickUserListingGen ?: return
+        val removalVersion = committedPickRemovalVersion ?: return
+        val adopted = adoptCommittedPickIfNeeded(
+          grant = grant,
+          userListingGen = userGen,
+          removalVersion = removalVersion,
+          listingGen = activeListingGen,
+          accessGen = activeAccessGen,
+        ) ?: return
+        activeListingGen = adopted.first
+        activeAccessGen = adopted.second
+      }
       if (rootDocId.isNullOrBlank()) {
-        updateIfListingCurrent(listingGen, accessGen, BrowserAccessMode.SAF_FALLBACK) {
+        updateIfListingCurrent(activeListingGen, activeAccessGen, BrowserAccessMode.SAF_FALLBACK) {
           it.copy(
             isLoading = false,
             errorMessage = "Unable to resolve SAF root folder.",
@@ -347,16 +392,18 @@ class BrowserUiViewModel(
         treeUriString = grant.treeUriString,
         documentId = rootDocId,
         nextBreadcrumbs = listOf(rootCrumb),
-        existingListingGen = listingGen,
-        existingAccessGen = accessGen,
+        existingListingGen = activeListingGen,
+        existingAccessGen = activeAccessGen,
+        committedPickUserListingGen = committedPickUserListingGen,
+        committedPickRemovalVersion = committedPickRemovalVersion,
       )
     } catch (e: CancellationException) {
-      updateIfListingCurrent(listingGen, accessGen, BrowserAccessMode.SAF_FALLBACK) {
+      updateIfListingCurrent(activeListingGen, activeAccessGen, BrowserAccessMode.SAF_FALLBACK) {
         it.copy(isLoading = false)
       }
       throw e
     } catch (e: Exception) {
-      updateIfListingCurrent(listingGen, accessGen, BrowserAccessMode.SAF_FALLBACK) {
+      updateIfListingCurrent(activeListingGen, activeAccessGen, BrowserAccessMode.SAF_FALLBACK) {
         it.copy(
           isLoading = false,
           errorMessage = e.message ?: "Unable to open SAF folder.",
@@ -564,9 +611,11 @@ class BrowserUiViewModel(
     nextBreadcrumbs: List<BrowserBreadcrumb>,
     existingListingGen: Long? = null,
     existingAccessGen: Long? = null,
+    committedPickUserListingGen: Long? = null,
+    committedPickRemovalVersion: Long? = null,
   ) {
-    val accessGen = existingAccessGen ?: accessGeneration.get()
-    val listingGen = existingListingGen ?: beginListingRequest(treeUriString)
+    var accessGen = existingAccessGen ?: accessGeneration.get()
+    var listingGen = existingListingGen ?: beginListingRequest(treeUriString)
     if (!updateIfListingCurrent(listingGen, accessGen, BrowserAccessMode.SAF_FALLBACK) {
         it.copy(isLoading = true, errorMessage = null)
       }
@@ -579,6 +628,19 @@ class BrowserUiViewModel(
           treeUriString = treeUriString,
           parentDocumentId = documentId,
         )
+      }
+      if (!isListingCurrent(listingGen, accessGen, BrowserAccessMode.SAF_FALLBACK)) {
+        val userGen = committedPickUserListingGen ?: return
+        val removalVersion = committedPickRemovalVersion ?: return
+        val adopted = adoptCommittedPickIfNeeded(
+          grant = SafTreeGrant(treeUriString, nextBreadcrumbs.firstOrNull()?.label.orEmpty(), clockEpochMs()),
+          userListingGen = userGen,
+          removalVersion = removalVersion,
+          listingGen = listingGen,
+          accessGen = accessGen,
+        ) ?: return
+        listingGen = adopted.first
+        accessGen = adopted.second
       }
       updateIfListingCurrent(listingGen, accessGen, BrowserAccessMode.SAF_FALLBACK) { current ->
         current.copy(
@@ -602,6 +664,40 @@ class BrowserUiViewModel(
         )
       }
     }
+  }
+
+  private suspend fun adoptCommittedPickIfNeeded(
+    grant: SafTreeGrant,
+    userListingGen: Long,
+    removalVersion: Long,
+    listingGen: Long,
+    accessGen: Long,
+  ): Pair<Long, Long>? {
+    if (isListingCurrent(listingGen, accessGen, BrowserAccessMode.SAF_FALLBACK)) {
+      return listingGen to accessGen
+    }
+    if (userListingGeneration.get() != userListingGen ||
+      getGrantRemovalVersion(grant.treeUriString) != removalVersion ||
+      resolveAccessMode(allFilesAccessGate.currentStatus()) != BrowserAccessMode.SAF_FALLBACK
+    ) return null
+    val activeTree = activeRequestTreeUri.get()
+    if (activeTree != null && activeTree != grant.treeUriString) return null
+    val stillPermitted = withContext(ioDispatcher) {
+      safTreeBrowser.reconcilePersistedGrantUris(listOf(grant))
+        .any { it.treeUriString == grant.treeUriString }
+    }
+    if (!stillPermitted ||
+      userListingGeneration.get() != userListingGen ||
+      getGrantRemovalVersion(grant.treeUriString) != removalVersion ||
+      resolveAccessMode(allFilesAccessGate.currentStatus()) != BrowserAccessMode.SAF_FALLBACK
+    ) return null
+    val activeTreeAfterCheck = activeRequestTreeUri.get()
+    if (activeTreeAfterCheck != null && activeTreeAfterCheck != grant.treeUriString) return null
+    val nextAccessGen = accessGeneration.get()
+    val nextListingGen = adoptListingRequest(grant.treeUriString)
+    return if (isListingCurrent(nextListingGen, nextAccessGen, BrowserAccessMode.SAF_FALLBACK)) {
+      nextListingGen to nextAccessGen
+    } else null
   }
 
   private fun beginListingRequest(treeUriString: String?): Long {

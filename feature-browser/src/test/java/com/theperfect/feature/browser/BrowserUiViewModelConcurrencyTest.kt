@@ -940,4 +940,49 @@ class BrowserUiViewModelConcurrencyTest {
     assertNull(vm.uiState.value.errorMessage)
   }
 
+
+  @Test
+  fun onSafFolderPicked_refreshDuringRootLookup_stillOpensCommittedSelection() =
+    runTest(timeout = 10.seconds) {
+      val io = ManualQueueDispatcher(testScheduler::runCurrent)
+      val grantsFile = File(tempFolder.newFolder("fb001_p2_refresh_during_root"), "saf_grants.properties")
+      val grantStore = FileSafTreeGrantStore(grantsFile)
+      val treeA = "content://com.android.externalstorage.documents/tree/primary%3ARefreshDuringRoot"
+
+      val vm = BrowserUiViewModel(
+        allFilesAccessGate = AndroidAllFilesAccessGate(sdkIntProvider = { 29 }),
+        storageVolumeProvider = StorageVolumeProvider { emptyList() },
+        directDirectoryBrowser = DirectDirectoryBrowser { _, _ -> emptyList() },
+        safTreeBrowser = object : SafTreeBrowser {
+          override fun resolveRootDocumentId(treeUriString: String): String = "root"
+          override fun resolveTreeLabel(treeUriString: String): String = "RefreshDuringRoot"
+          override fun listChildDocuments(treeUriString: String, parentDocumentId: String): List<BrowserEntry> =
+            listOf(safEntry(treeA, "committed-picked.txt"))
+          override fun reconcilePersistedGrantUris(savedGrants: List<SafTreeGrant>): List<SafTreeGrant> =
+            savedGrants
+        },
+        safTreeGrantStore = grantStore,
+        ioDispatcher = io,
+      )
+
+      val pickJob = launch(start = CoroutineStart.UNDISPATCHED) { vm.onSafFolderPicked(treeA) }
+      assertTrue(io.runNext()) // resolve label
+      assertTrue(io.runNext()) // persist grant
+      assertTrue(io.runNext()) // read grants; root-document lookup is now queued
+
+      val refreshJob = launch(start = CoroutineStart.UNDISPATCHED) { vm.refreshAccessStatus() }
+      assertTrue(io.runLast()) // refresh completes after the committed grant is visible
+      assertTrue(refreshJob.isCompleted)
+      assertEquals(listOf(treeA), vm.uiState.value.safGrants.map { it.treeUriString })
+
+      io.runAll() // root lookup and child listing must re-adopt the committed picker request
+      assertTrue(pickJob.isCompleted)
+      assertEquals(treeA, vm.uiState.value.activeSafTreeUri)
+      assertEquals(listOf("RefreshDuringRoot"), vm.uiState.value.breadcrumbs.map { it.label })
+      assertEquals(listOf("committed-picked.txt"), vm.uiState.value.entries.map { it.displayName })
+      assertFalse(vm.uiState.value.isLoading)
+      assertNull(vm.uiState.value.errorMessage)
+    }
+
+
 }
