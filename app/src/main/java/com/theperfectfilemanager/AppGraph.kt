@@ -142,6 +142,13 @@ class AppGraph(
       },
     )
   }
+
+  internal val vaultBackupExportCoordinator: VaultBackupExportCoordinator by lazy {
+    VaultBackupExportCoordinator(
+      pendingDir = File(appContext.cacheDir, "vault_backup_pending"),
+      exportToStream = { output -> vaultBackupService.exportTo(output) },
+    )
+  }
   val vaultBlobCipher: VaultBlobCipher by lazy { VaultBlobCipher() }
 
   private val vaultLockoutController: PersistedVaultLockoutController by lazy {

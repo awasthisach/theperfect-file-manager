@@ -199,6 +199,12 @@ fun ThePerfectAppShell(
     )
   }
 
+  LaunchedEffect(appGraph) {
+    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+      appGraph.vaultBackupExportCoordinator.discardOrphans()
+    }
+  }
+
   // Idle auto-lock is enforced on resume from background, not only when the Vault tab is shown.
   DisposableEffect(lifecycleOwner, vaultViewModel) {
     val observer = LifecycleEventObserver { _, event ->
@@ -322,17 +328,24 @@ fun ThePerfectAppShell(
           val backupLauncher = rememberLauncherForActivityResult(
             ActivityResultContracts.CreateDocument("application/octet-stream"),
           ) { uri ->
-            if (uri != null) {
-              scope.launch {
-                val ok = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                  runCatching {
-                    context.contentResolver.openOutputStream(uri)?.use { out ->
-                      appGraph.vaultBackupService.exportTo(out)
-                    } ?: error("output unavailable")
-                  }.isSuccess
+            scope.launch {
+              if (uri == null) {
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                  appGraph.vaultBackupExportCoordinator.discardPending()
                 }
-                android.widget.Toast.makeText(context, if (ok) backupSavedText else backupFailedText, android.widget.Toast.LENGTH_LONG).show()
+                return@launch
               }
+              val result = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                appGraph.vaultBackupExportCoordinator.flushPendingTo {
+                  context.contentResolver.openOutputStream(uri)
+                }
+              }
+              val ok = result is VaultBackupExportCoordinator.FlushBackupResult.Saved
+              android.widget.Toast.makeText(
+                context,
+                if (ok) backupSavedText else backupFailedText,
+                android.widget.Toast.LENGTH_LONG,
+              ).show()
             }
           }
           val onRestoreBackup = rememberVaultRestoreTrigger(
@@ -345,7 +358,40 @@ fun ThePerfectAppShell(
             onDeleteEntireIndex = { scope.launch { settingsViewModel.deleteEntireIndex() } },
             onAddExcludedFolder = { path -> scope.launch { settingsViewModel.addExcludedFolder(path) } },
             onRemoveExcludedFolder = { path -> scope.launch { settingsViewModel.removeExcludedFolder(path) } },
-            onCreateBackup = { backupLauncher.launch("the-perfect-backup.bin") },
+            onCreateBackup = {
+              scope.launch {
+                val stageResult = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                  appGraph.vaultBackupExportCoordinator.stageBackup()
+                }
+                when (stageResult) {
+                  VaultBackupExportCoordinator.StageBackupResult.Staged -> {
+                    try {
+                      backupLauncher.launch("the-perfect-backup.bin")
+                    } catch (_: android.content.ActivityNotFoundException) {
+                      kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                        appGraph.vaultBackupExportCoordinator.discardPending()
+                      }
+                      android.widget.Toast.makeText(
+                        context,
+                        backupFailedText,
+                        android.widget.Toast.LENGTH_LONG,
+                      ).show()
+                    }
+                  }
+                  VaultBackupExportCoordinator.StageBackupResult.Busy -> Unit
+                  is VaultBackupExportCoordinator.StageBackupResult.Failed -> {
+                    val message = stageResult.error.message?.takeIf {
+                      stageResult.error is com.theperfect.feature.vault.VaultBackupUnavailableException
+                    } ?: backupFailedText
+                    android.widget.Toast.makeText(
+                      context,
+                      message,
+                      android.widget.Toast.LENGTH_LONG,
+                    ).show()
+                  }
+                }
+              }
+            },
             onRestoreBackup = onRestoreBackup,
             onOpenPrivacy = {
               navController.navigate(AppShellRoutes.PRIVACY) {
