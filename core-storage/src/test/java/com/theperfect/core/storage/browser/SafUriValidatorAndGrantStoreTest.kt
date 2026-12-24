@@ -2,6 +2,7 @@ package com.theperfect.core.storage.browser
 
 import com.theperfect.core.model.browser.SafTreeGrant
 import java.io.File
+import java.io.IOException
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -73,7 +74,56 @@ class SafUriValidatorAndGrantStoreTest {
       """.trimIndent()
     )
 
-    assertTrue(FileSafTreeGrantStore(file).readGrants().isEmpty())
+    val error = runCatching { FileSafTreeGrantStore(file).readGrants() }.exceptionOrNull()
+    assertTrue("Unsupported record counts must fail closed", error is IOException)
+  }
+
+
+  @Test
+  fun fileSafTreeGrantStore_doesNotOverwriteExistingFileWhenPropertiesCannotBeRead() {
+    val file = File(tempFolder.newFolder("saf_store_unreadable"), "saf_grants.properties")
+    val original = """grant.count=1
+grant.0.uri=\uZZZZ
+"""
+    file.writeText(original)
+
+    val error = runCatching {
+      FileSafTreeGrantStore(file).saveGrant(
+        SafTreeGrant(
+          treeUriString = "content://com.android.externalstorage.documents/tree/primary%3APictures",
+          displayLabel = "Pictures",
+          grantedAtEpochMs = 3_000L,
+        )
+      )
+    }.exceptionOrNull()
+
+    assertTrue("Unreadable persisted grants must fail closed with IOException", error is IOException)
+    assertEquals("The original persisted grant data must remain untouched", original, file.readText())
+  }
+
+  @Test
+  fun fileSafTreeGrantStore_rejectsDuplicateUriAndMissingOrInvalidCountWithoutOverwriting() {
+    val duplicateFile = File(tempFolder.newFolder("saf_store_dup"), "saf_grants.properties")
+    val dupContent = """
+      grant.count=2
+      grant.0.uri=content://com.android.externalstorage.documents/tree/primary%3ADocuments
+      grant.0.label=Docs1
+      grant.0.granted_at=1000
+      grant.1.uri=content://com.android.externalstorage.documents/tree/primary%3ADocuments
+      grant.1.label=Docs2
+      grant.1.granted_at=2000
+    """.trimIndent()
+    duplicateFile.writeText(dupContent)
+    assertTrue(runCatching { FileSafTreeGrantStore(duplicateFile).readGrants() }.exceptionOrNull() is IOException)
+    assertEquals(dupContent, duplicateFile.readText())
+
+    val missingCountFile = File(tempFolder.newFolder("saf_store_nocount"), "saf_grants.properties")
+    missingCountFile.writeText("grant.0.uri=content://com.android.externalstorage.documents/tree/primary%3ADocuments\n")
+    assertTrue(runCatching { FileSafTreeGrantStore(missingCountFile).readGrants() }.exceptionOrNull() is IOException)
+
+    val badCountFile = File(tempFolder.newFolder("saf_store_badcount"), "saf_grants.properties")
+    badCountFile.writeText("grant.count=abc\n")
+    assertTrue(runCatching { FileSafTreeGrantStore(badCountFile).readGrants() }.exceptionOrNull() is IOException)
   }
 
 }

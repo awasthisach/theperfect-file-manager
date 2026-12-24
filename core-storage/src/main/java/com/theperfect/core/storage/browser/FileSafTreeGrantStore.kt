@@ -26,14 +26,21 @@ class FileSafTreeGrantStore(
   override fun readGrants(): List<SafTreeGrant> = synchronized(ioLock) {
     if (!file.isFile) return emptyList()
     val properties = loadPropertiesLocked()
-    val count = properties.getProperty(KEY_COUNT)?.toIntOrNull() ?: return emptyList()
-    if (count !in 1..MAX_GRANTS) return emptyList()
+    val rawCount = properties.getProperty(KEY_COUNT)
+      ?: throw IOException("Persisted SAF grants are missing their record count.")
+    val count = rawCount.toIntOrNull()
+      ?: throw IOException("Persisted SAF grants have an invalid record count.")
+    if (count !in 0..MAX_GRANTS) {
+      throw IOException("Persisted SAF grants have an unsupported record count.")
+    }
 
     val result = mutableListOf<SafTreeGrant>()
     val seen = linkedSetOf<String>()
     for (i in 0 until count) {
       val uri = properties.getProperty("grant.$i.uri")?.trim().orEmpty()
-      if (!SafUriValidator.isValidContentUri(uri) || !seen.add(uri)) continue
+      if (!SafUriValidator.isValidContentUri(uri) || !seen.add(uri)) {
+        throw IOException("Persisted SAF grants contain an invalid or duplicate URI.")
+      }
       val label = properties.getProperty("grant.$i.label")?.trim()
         ?.takeIf { it.isNotEmpty() }
         ?: SafUriValidator.deriveFallbackLabel(uri)
@@ -75,10 +82,16 @@ class FileSafTreeGrantStore(
 
   private fun loadPropertiesLocked(): Properties {
     val properties = Properties()
-    runCatching {
+    try {
       FileInputStream(file).use { input ->
         properties.load(input)
       }
+    } catch (e: IOException) {
+      // Never treat an unreadable persisted store as empty: a later save would erase existing grants.
+      throw e
+    } catch (e: IllegalArgumentException) {
+      // Properties.load throws IllegalArgumentException for malformed Unicode escapes.
+      throw IOException("Persisted SAF grants are malformed; refusing to overwrite them.", e)
     }
     return properties
   }
