@@ -26,6 +26,7 @@ import java.io.File
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 import javax.crypto.Cipher
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
@@ -55,12 +56,12 @@ class SessionBoundIndexStoresDelegationTest {
   @Test
   fun sessionBoundStores_delegateQueryAndCountMethodsWithoutFullTableScans_andRejectAfterLock() =
     runBlocking {
-      val (controller, sessions, passphrase) = newPassphraseController("b2_security")
+      val env = newPassphraseController("b2_security")
 
       try {
-        controller.initializeWithPassphraseOnly(passphrase.copyOf(), nowElapsedMs = 10_000L)
-        val session = sessions.single()
-        val stores = sessionBoundIndexStores(controller, session) { it.indexStores }
+        env.controller.initializeWithPassphraseOnly(env.passphrase.copyOf(), nowElapsedMs = env.clock.get())
+        val session = env.sessions.single()
+        val stores = sessionBoundIndexStores(env.controller, session) { it.indexStores }
 
         assertEquals(7, stores.fileInventoryStore.countIndexedFiles())
         assertEquals(1, session.inventoryStore.countCalls)
@@ -93,7 +94,7 @@ class SessionBoundIndexStoresDelegationTest {
         assertEquals(3, stores.embeddingIndexStore.countEmbeddedFiles())
         assertEquals(1, session.embeddingStore.countCalls)
 
-        controller.lock(nowElapsedMs = 10_001L)
+        env.controller.lock(nowElapsedMs = env.clock.incrementAndGet())
 
         assertVaultLocked { stores.fileInventoryStore.countIndexedFiles() }
         assertVaultLocked { stores.fileInventoryStore.getIndexedFilesByPaths(expectedPaths) }
@@ -104,37 +105,37 @@ class SessionBoundIndexStoresDelegationTest {
         assertEquals(1, session.inventoryStore.countCalls)
         assertEquals(1, session.embeddingStore.countCalls)
       } finally {
-        controller.close()
-        passphrase.fill('\u0000')
+        env.controller.close()
+        env.passphrase.fill('\u0000')
       }
     }
 
   @Test
   fun sessionBoundStores_rejectStaleSessionAfterReunlock_withoutTouchingNewSession() =
     runBlocking {
-      val (controller, sessions, passphrase) = newPassphraseController("b2_session_invalidation")
+      val env = newPassphraseController("b2_session_invalidation")
 
       try {
-        controller.initializeWithPassphraseOnly(passphrase.copyOf(), nowElapsedMs = 10_000L)
-        val session1 = sessions[0]
-        val staleStores = sessionBoundIndexStores(controller, session1) { it.indexStores }
+        env.controller.initializeWithPassphraseOnly(env.passphrase.copyOf(), nowElapsedMs = env.clock.get())
+        val session1 = env.sessions[0]
+        val staleStores = sessionBoundIndexStores(env.controller, session1) { it.indexStores }
 
-        controller.lock(nowElapsedMs = 10_001L)
+        env.controller.lock(nowElapsedMs = env.clock.incrementAndGet())
         assertTrue(session1.closed.get())
 
-        val unlockOutcome = controller.unlockWithPassphrase(
-          passphrase.copyOf(),
-          nowElapsedMs = 10_002L,
+        val unlockOutcome = env.controller.unlockWithPassphrase(
+          env.passphrase.copyOf(),
+          nowElapsedMs = env.clock.incrementAndGet(),
         )
         assertTrue(unlockOutcome is VaultUnlockOutcome.Success)
-        val session2 = sessions[1]
-        val activeStores = sessionBoundIndexStores(controller, session2) { it.indexStores }
+        val session2 = env.sessions[1]
+        val activeStores = sessionBoundIndexStores(env.controller, session2) { it.indexStores }
 
-        assertVaultLocked { staleStores.fileInventoryStore.countIndexedFiles() }
-        assertVaultLocked { staleStores.fileInventoryStore.getIndexedFilesByPaths(listOf("/a")) }
-        assertVaultLocked { staleStores.fileInventoryStore.searchByDisplayName("report", 10, "") }
-        assertVaultLocked { staleStores.ocrTextStore.searchReadyByExtractedText("invoice", 10, "") }
-        assertVaultLocked { staleStores.embeddingIndexStore.countEmbeddedFiles() }
+        assertVaultLocked("Vault session changed") { staleStores.fileInventoryStore.countIndexedFiles() }
+        assertVaultLocked("Vault session changed") { staleStores.fileInventoryStore.getIndexedFilesByPaths(listOf("/a")) }
+        assertVaultLocked("Vault session changed") { staleStores.fileInventoryStore.searchByDisplayName("report", 10, "") }
+        assertVaultLocked("Vault session changed") { staleStores.ocrTextStore.searchReadyByExtractedText("invoice", 10, "") }
+        assertVaultLocked("Vault session changed") { staleStores.embeddingIndexStore.countEmbeddedFiles() }
 
         assertEquals(0, session2.inventoryStore.countCalls)
         assertEquals(null, session2.inventoryStore.lastByPathsArg)
@@ -145,24 +146,24 @@ class SessionBoundIndexStoresDelegationTest {
         assertEquals(7, activeStores.fileInventoryStore.countIndexedFiles())
         assertEquals(1, session2.inventoryStore.countCalls)
       } finally {
-        controller.close()
-        passphrase.fill('\u0000')
+        env.controller.close()
+        env.passphrase.fill('\u0000')
       }
     }
 
   @Test
   fun sessionBoundStores_concurrentQueryAndLock_drainsInFlightAndRejectsSubsequentCalls() =
     runBlocking {
-      val (controller, sessions, passphrase) = newPassphraseController("b2_concurrent_lock")
+      val env = newPassphraseController("b2_concurrent_lock")
 
       try {
-        controller.initializeWithPassphraseOnly(passphrase.copyOf(), nowElapsedMs = 10_000L)
-        val session = sessions.single()
-        val stores = sessionBoundIndexStores(controller, session) { it.indexStores }
+        env.controller.initializeWithPassphraseOnly(env.passphrase.copyOf(), nowElapsedMs = env.clock.get())
+        val session = env.sessions.single()
+        val stores = sessionBoundIndexStores(env.controller, session) { it.indexStores }
 
         val queryEntered = CountDownLatch(1)
         val allowQueryFinish = CountDownLatch(1)
-        val generationBeforeLock = controller.sessionGeneration.value
+        val generationBeforeLock = env.controller.sessionGeneration.value
         session.inventoryStore.onCountIndexedFiles = {
           queryEntered.countDown()
           assertTrue(
@@ -181,12 +182,12 @@ class SessionBoundIndexStoresDelegationTest {
 
         val lockFinished = CompletableDeferred<Unit>()
         val lockJob = async(Dispatchers.IO) {
-          controller.lock(nowElapsedMs = 10_001L)
+          env.controller.lock(nowElapsedMs = env.clock.incrementAndGet())
           lockFinished.complete(Unit)
         }
 
         withTimeout(5_000L) {
-          while (controller.sessionGeneration.value == generationBeforeLock) {
+          while (env.controller.sessionGeneration.value == generationBeforeLock) {
             Thread.yield()
           }
         }
@@ -207,15 +208,21 @@ class SessionBoundIndexStoresDelegationTest {
         assertVaultLocked { stores.fileInventoryStore.countIndexedFiles() }
         assertEquals(1, session.inventoryStore.countCalls)
       } finally {
-        controller.close()
-        passphrase.fill('\u0000')
+        env.controller.close()
+        env.passphrase.fill('\u0000')
       }
     }
 
-  private fun newPassphraseController(
-    dirName: String,
-  ): Triple<VaultSessionController<RecordingSession>, MutableList<RecordingSession>, CharArray> {
+  private data class TestEnv(
+    val controller: VaultSessionController<RecordingSession>,
+    val sessions: MutableList<RecordingSession>,
+    val passphrase: CharArray,
+    val clock: AtomicLong,
+  )
+
+  private fun newPassphraseController(dirName: String): TestEnv {
     val securityDir = tempFolder.newFolder(dirName)
+    val clock = AtomicLong(10_000L)
     val keyManager = VaultKeyManager(
       keystoreKekProvider = NoOpKeystoreKekProvider(),
       passphraseKeyWrapper = PassphraseKeyWrapper(),
@@ -230,16 +237,25 @@ class SessionBoundIndexStoresDelegationTest {
       sessionOpener = { _ ->
         RecordingSession().also(sessions::add)
       },
-      monotonicClock = { 10_000L },
+      monotonicClock = { clock.get() },
     )
-    return Triple(controller, sessions, "b2-delegation-test-passphrase".toCharArray())
+    return TestEnv(controller, sessions, "b2-delegation-test-passphrase".toCharArray(), clock)
   }
 
-  private suspend fun assertVaultLocked(block: suspend () -> Unit) {
+  private suspend fun assertVaultLocked(
+    expectedMessageFragment: String? = null,
+    block: suspend () -> Unit,
+  ) {
     try {
       block()
       fail("Expected VaultLockedException after vault lock.")
-    } catch (_: VaultLockedException) {
+    } catch (e: VaultLockedException) {
+      if (expectedMessageFragment != null) {
+        assertTrue(
+          "Expected VaultLockedException containing '$expectedMessageFragment', got '${e.message}'.",
+          e.message.orEmpty().contains(expectedMessageFragment),
+        )
+      }
     }
   }
 
