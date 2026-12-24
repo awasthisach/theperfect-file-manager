@@ -60,7 +60,10 @@ class BrowserUiViewModel(
   val uiState: StateFlow<BrowserUiState> = _uiState.asStateFlow()
   private val accessGeneration = AtomicLong(0L)
   private val listingGeneration = AtomicLong(0L)
+  private val userListingGeneration = AtomicLong(0L)
   private val activeRequestTreeUri = AtomicReference<String?>(null)
+  private val grantStoreLock = Any()
+  private val grantRemovalVersions = HashMap<String, Long>()
 
   suspend fun refreshAccessStatus() {
     val accessGen = accessGeneration.incrementAndGet()
@@ -117,26 +120,35 @@ class BrowserUiViewModel(
 
       BrowserAccessMode.SAF_FALLBACK -> {
         val reconciledGrants = withContext(ioDispatcher) {
-          val saved = safTreeGrantStore.readGrants()
+          val saved = synchronized(grantStoreLock) { safTreeGrantStore.readGrants() }
           val active = safTreeBrowser.reconcilePersistedGrantUris(saved)
           val activeUris = active.map { it.treeUriString }.toSet()
-          saved.filterNot { it.treeUriString in activeUris }.forEach { revoked ->
-            safTreeGrantStore.removeGrant(revoked.treeUriString)
+          synchronized(grantStoreLock) {
+            saved.filterNot { it.treeUriString in activeUris }.forEach { revoked ->
+              bumpGrantRemovalVersionLocked(revoked.treeUriString)
+              safTreeGrantStore.removeGrant(revoked.treeUriString)
+            }
           }
           active
         }
         _uiState.update { current ->
           if (!isAccessCurrent(accessGen, mode)) return@update current
+          val currentTree = current.activeSafTreeUri
+          val treeStillActive = currentTree != null &&
+            reconciledGrants.any { it.treeUriString == currentTree }
           if (current.accessMode == mode && listingGeneration.get() != loadGen) {
+            val clearRevokedActive = currentTree != null && !treeStillActive
             current.copy(
               allFilesAccessStatus = status,
               volumes = emptyList(),
               safGrants = reconciledGrants,
+              activeSafTreeUri = if (clearRevokedActive) null else current.activeSafTreeUri,
+              breadcrumbs = if (clearRevokedActive) emptyList() else current.breadcrumbs,
+              entries = if (clearRevokedActive) emptyList() else current.entries,
+              isLoading = if (clearRevokedActive) false else current.isLoading,
+              errorMessage = if (clearRevokedActive) null else current.errorMessage,
             )
           } else {
-            val currentTree = current.activeSafTreeUri
-            val treeStillActive = currentTree != null &&
-              reconciledGrants.any { it.treeUriString == currentTree }
             current.copy(
               allFilesAccessStatus = status,
               accessMode = mode,
@@ -173,9 +185,12 @@ class BrowserUiViewModel(
       _uiState.update { it.copy(errorMessage = "Selected folder URI is not a valid SAF content URI.") }
       return
     }
-    val accessGen = accessGeneration.get()
-    val listingGen = beginListingRequest(treeUriString)
-    if (!updateIfListingCurrent(listingGen, accessGen, BrowserAccessMode.SAF_FALLBACK) {
+    val startAccessGen = accessGeneration.get()
+    val startRemoveVersion = getGrantRemovalVersion(treeUriString)
+    val startUserListingGen = userListingGeneration.incrementAndGet()
+    var activeAccessGen = startAccessGen
+    var activeListingGen = adoptListingRequest(treeUriString)
+    if (!updateIfListingCurrent(activeListingGen, activeAccessGen, BrowserAccessMode.SAF_FALLBACK) {
         it.copy(isLoading = true, errorMessage = null)
       }
     ) {
@@ -186,28 +201,73 @@ class BrowserUiViewModel(
         displayLabelOverride?.trim()?.takeIf { it.isNotEmpty() }
           ?: safTreeBrowser.resolveTreeLabel(treeUriString)
       }
-      if (!isListingCurrent(listingGen, accessGen, BrowserAccessMode.SAF_FALLBACK)) return
+      if (userListingGeneration.get() != startUserListingGen) return
+      if (getGrantRemovalVersion(treeUriString) != startRemoveVersion) return
+      if (resolveAccessMode(allFilesAccessGate.currentStatus()) != BrowserAccessMode.SAF_FALLBACK) {
+        return
+      }
       val grant = SafTreeGrant(
         treeUriString = treeUriString,
         displayLabel = label,
         grantedAtEpochMs = clockEpochMs(),
       )
-      withContext(ioDispatcher) {
-        safTreeGrantStore.saveGrant(grant)
+      val accessChanged = accessGeneration.get() != startAccessGen
+      if (accessChanged) {
+        // An access refresh ran while resolving the label (e.g., ON_RESUME after picker return).
+        // Verify with the system that the persistable permission is actually held before keeping it.
+        val stillPermitted = withContext(ioDispatcher) {
+          safTreeBrowser.reconcilePersistedGrantUris(listOf(grant))
+            .any { it.treeUriString == treeUriString }
+        }
+        if (!stillPermitted) {
+          updateIfListingCurrent(activeListingGen, activeAccessGen, BrowserAccessMode.SAF_FALLBACK) {
+            it.copy(isLoading = false)
+          }
+          return
+        }
       }
-      if (!isListingCurrent(listingGen, accessGen, BrowserAccessMode.SAF_FALLBACK)) return
-      val updatedGrants = withContext(ioDispatcher) { safTreeGrantStore.readGrants() }
-      if (!updateIfListingCurrent(listingGen, accessGen, BrowserAccessMode.SAF_FALLBACK) {
+      val persisted = withContext(ioDispatcher) {
+        synchronized(grantStoreLock) {
+          if ((grantRemovalVersions[treeUriString] ?: 0L) != startRemoveVersion) {
+            return@synchronized false
+          }
+          if (userListingGeneration.get() != startUserListingGen) {
+            return@synchronized false
+          }
+          if (resolveAccessMode(allFilesAccessGate.currentStatus()) != BrowserAccessMode.SAF_FALLBACK) {
+            return@synchronized false
+          }
+          safTreeGrantStore.saveGrant(grant)
+          true
+        }
+      }
+      if (!persisted) return
+      if (accessChanged && userListingGeneration.get() == startUserListingGen &&
+        getGrantRemovalVersion(treeUriString) == startRemoveVersion
+      ) {
+        activeAccessGen = accessGeneration.get()
+        activeListingGen = adoptListingRequest(treeUriString)
+      }
+      if (!isListingCurrent(activeListingGen, activeAccessGen, BrowserAccessMode.SAF_FALLBACK)) {
+        return
+      }
+      val updatedGrants = withContext(ioDispatcher) {
+        synchronized(grantStoreLock) { safTreeGrantStore.readGrants() }
+      }
+      if (!updateIfListingCurrent(activeListingGen, activeAccessGen, BrowserAccessMode.SAF_FALLBACK) {
           it.copy(safGrants = updatedGrants, errorMessage = null)
         }
       ) {
         return
       }
-      openSafGrantInternal(grant, listingGen, accessGen)
+      openSafGrantInternal(grant, activeListingGen, activeAccessGen)
     } catch (e: CancellationException) {
+      updateIfListingCurrent(activeListingGen, activeAccessGen, BrowserAccessMode.SAF_FALLBACK) {
+        it.copy(isLoading = false)
+      }
       throw e
     } catch (e: Exception) {
-      updateIfListingCurrent(listingGen, accessGen, BrowserAccessMode.SAF_FALLBACK) {
+      updateIfListingCurrent(activeListingGen, activeAccessGen, BrowserAccessMode.SAF_FALLBACK) {
         it.copy(
           isLoading = false,
           errorMessage = e.message ?: "Unable to open selected folder.",
@@ -257,6 +317,9 @@ class BrowserUiViewModel(
         existingAccessGen = accessGen,
       )
     } catch (e: CancellationException) {
+      updateIfListingCurrent(listingGen, accessGen, BrowserAccessMode.SAF_FALLBACK) {
+        it.copy(isLoading = false)
+      }
       throw e
     } catch (e: Exception) {
       updateIfListingCurrent(listingGen, accessGen, BrowserAccessMode.SAF_FALLBACK) {
@@ -272,14 +335,19 @@ class BrowserUiViewModel(
     val removeAccessGen = accessGeneration.get()
     var invalidatedGen: Long? = null
     if (activeRequestTreeUri.get() == treeUriString || _uiState.value.activeSafTreeUri == treeUriString) {
-      invalidatedGen = invalidatePendingListings()
+      invalidatedGen = invalidatePendingListings(isUserAction = true)
     }
     withContext(ioDispatcher) {
-      safTreeGrantStore.removeGrant(treeUriString)
+      synchronized(grantStoreLock) {
+        bumpGrantRemovalVersionLocked(treeUriString)
+        safTreeGrantStore.removeGrant(treeUriString)
+      }
     }
-    val remaining = withContext(ioDispatcher) { safTreeGrantStore.readGrants() }
+    val remaining = withContext(ioDispatcher) {
+      synchronized(grantStoreLock) { safTreeGrantStore.readGrants() }
+    }
     if (activeRequestTreeUri.get() == treeUriString) {
-      invalidatedGen = invalidatePendingListings()
+      invalidatedGen = invalidatePendingListings(isUserAction = true)
     }
     _uiState.update { current ->
       val clearActive = current.activeSafTreeUri == treeUriString ||
@@ -361,7 +429,7 @@ class BrowserUiViewModel(
     val current = _uiState.value
     if (current.breadcrumbs.isEmpty()) return false
     if (current.breadcrumbs.size == 1) {
-      invalidatePendingListings()
+      invalidatePendingListings(isUserAction = true)
       _uiState.update {
         it.copy(
           activeSafTreeUri = null,
@@ -441,6 +509,9 @@ class BrowserUiViewModel(
         )
       }
     } catch (e: CancellationException) {
+      updateIfListingCurrent(listingGen, accessGen, BrowserAccessMode.MANAGE_ALL_FILES) {
+        it.copy(isLoading = false)
+      }
       throw e
     } catch (e: Exception) {
       updateIfListingCurrent(listingGen, accessGen, BrowserAccessMode.MANAGE_ALL_FILES) {
@@ -484,6 +555,9 @@ class BrowserUiViewModel(
         )
       }
     } catch (e: CancellationException) {
+      updateIfListingCurrent(listingGen, accessGen, BrowserAccessMode.SAF_FALLBACK) {
+        it.copy(isLoading = false)
+      }
       throw e
     } catch (e: Exception) {
       updateIfListingCurrent(listingGen, accessGen, BrowserAccessMode.SAF_FALLBACK) {
@@ -496,13 +570,28 @@ class BrowserUiViewModel(
   }
 
   private fun beginListingRequest(treeUriString: String?): Long {
+    userListingGeneration.incrementAndGet()
+    return adoptListingRequest(treeUriString)
+  }
+
+  private fun adoptListingRequest(treeUriString: String?): Long {
     activeRequestTreeUri.set(treeUriString)
     return listingGeneration.incrementAndGet()
   }
 
-  private fun invalidatePendingListings(): Long {
+  private fun invalidatePendingListings(isUserAction: Boolean = false): Long {
+    if (isUserAction) {
+      userListingGeneration.incrementAndGet()
+    }
     activeRequestTreeUri.set(null)
     return listingGeneration.incrementAndGet()
+  }
+
+  private fun getGrantRemovalVersion(treeUriString: String): Long =
+    synchronized(grantStoreLock) { grantRemovalVersions[treeUriString] ?: 0L }
+
+  private fun bumpGrantRemovalVersionLocked(treeUriString: String) {
+    grantRemovalVersions[treeUriString] = (grantRemovalVersions[treeUriString] ?: 0L) + 1L
   }
 
   private fun isAccessCurrent(
