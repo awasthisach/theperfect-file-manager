@@ -93,6 +93,116 @@ jobs:
           KEYSTORE_PATH="$KS" STORE_PASSWORD="$PW" KEY_PASSWORD="$PW" \
             ./gradlew :app:assembleRelease --stacktrace --console=plain
 
+      - name: Verify packaged APK manifests (permissions & exported components)
+        run: |
+          python3 - <<'PY'
+          import glob, os, pathlib, re, subprocess
+
+          sdk_root = os.environ.get("ANDROID_HOME") or os.environ.get("ANDROID_SDK_ROOT") or ""
+          aapt2_candidates = sorted(
+              glob.glob(os.path.join(sdk_root, "build-tools", "*", "aapt2")),
+              key=lambda p: [int(x) if x.isdigit() else 0 for x in re.split(r"[.-]", pathlib.Path(p).parent.name)],
+          )
+          assert aapt2_candidates, f"aapt2 not found under ANDROID_HOME={sdk_root!r}"
+          aapt2 = aapt2_candidates[-1]
+
+          forbidden_perms = {
+              "android.permission.INTERNET",
+              "android.permission.ACCESS_NETWORK_STATE",
+              "android.permission.READ_CONTACTS",
+              "android.permission.ACCESS_FINE_LOCATION",
+              "android.permission.ACCESS_COARSE_LOCATION",
+              "android.permission.CAMERA",
+              "android.permission.RECORD_AUDIO",
+          }
+          allowed_perms = {
+              "android.permission.MANAGE_EXTERNAL_STORAGE",
+              "android.permission.USE_BIOMETRIC",
+              "android.permission.USE_FINGERPRINT",
+              "com.theperfectfilemanager.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION",
+          }
+          allowed_release_exported = {
+              ("activity", "com.theperfectfilemanager.MainActivity"): None,
+              ("receiver", "androidx.profileinstaller.ProfileInstallReceiver"): "android.permission.DUMP",
+          }
+
+          def parse_manifest(apk_path: pathlib.Path):
+              perms_out = subprocess.check_output([aapt2, "dump", "permissions", str(apk_path)], text=True)
+              perms = set(re.findall(r"uses-permission:\s+name='([^']+)'", perms_out))
+              xml = subprocess.check_output([aapt2, "dump", "xmltree", "--file", "AndroidManifest.xml", str(apk_path)], text=True)
+              app_attrs = {}
+              comps = []
+              stack = []
+
+              def finalize(node):
+                  _, tag, attrs = node
+                  if tag in ("activity", "activity-alias", "service", "receiver", "provider"):
+                      comps.append((tag, attrs.get("name", "?"), attrs.get("exported", "unset"), attrs.get("permission", "")))
+
+              for line in xml.splitlines():
+                  stripped = line.lstrip()
+                  indent = len(line) - len(stripped)
+                  while stack and stack[-1][0] >= indent:
+                      finalize(stack.pop())
+                  m_e = re.match(r"E:\s+(\S+)", stripped)
+                  if m_e:
+                      stack.append((indent, m_e.group(1), {}))
+                      continue
+                  m_a = re.match(r"A:\s+(?:http://schemas\.android\.com/apk/res/android:)?(\w+)(?:\([^)]+\))?=(.+)", stripped)
+                  if m_a and stack:
+                      key, val = m_a.group(1), m_a.group(2)
+                      m_q = re.match(r'"([^"]*)"', val)
+                      parsed = m_q.group(1) if m_q else val.split()[0]
+                      stack[-1][2][key] = parsed
+                      if stack[-1][1] == "application":
+                          app_attrs[key] = parsed
+              while stack:
+                  finalize(stack.pop())
+              return perms, app_attrs, comps
+
+          summary_lines = ["### Packaged APK Manifest Verification", f"- Tool: `{aapt2}`"]
+          for variant, pattern in [
+              ("debug", "app/build/outputs/apk/debug/*.apk"),
+              ("release", "app/build/outputs/apk/release/*.apk"),
+          ]:
+              matches = sorted(pathlib.Path(".").glob(pattern))
+              assert len(matches) == 1, f"Expected 1 {variant} APK matching {pattern}, found {matches}"
+              apk = matches[0]
+              perms, app_attrs, comps = parse_manifest(apk)
+              bad = sorted(perms & forbidden_perms)
+              assert not bad, f"{variant} APK contains forbidden permissions: {bad}"
+              unexpected = sorted(perms - allowed_perms)
+              assert not unexpected, f"{variant} APK contains unexpected permissions: {unexpected}"
+              assert app_attrs.get("allowBackup") in ("false", "0x0"), (
+                  f"{variant} APK allowBackup must be false, got {app_attrs.get('allowBackup')!r}"
+              )
+              if variant == "release":
+                  assert app_attrs.get("debuggable") not in ("true", "0xffffffff"), (
+                      f"release APK must not be debuggable, got {app_attrs.get('debuggable')!r}"
+                  )
+              exported = [(t, n, p) for (t, n, e, p) in comps if e in ("true", "0xffffffff")]
+              if variant == "release":
+                  for tag, name, perm in exported:
+                      assert (tag, name) in allowed_release_exported, (
+                          f"release APK has unexpected exported component: {tag} {name} (permission={perm!r})"
+                      )
+                      req_perm = allowed_release_exported[(tag, name)]
+                      if req_perm is not None:
+                          assert perm == req_perm, (
+                              f"release APK exported component {name} must require {req_perm}, got {perm!r}"
+                          )
+              summary_lines.append(f"- `{variant}` (`{apk.name}`): allowBackup=`{app_attrs.get('allowBackup')}`, debuggable=`{app_attrs.get('debuggable', 'false')}`")
+              summary_lines.append(f"  - Permissions: {', '.join(f'`{p}`' for p in sorted(perms))}")
+              summary_lines.append(f"  - Exported: {', '.join(f'`{t}:{n}`' + (f' ({p})' if p else '') for t, n, p in exported)}")
+
+          summary = "\n".join(summary_lines) + "\n"
+          print(summary)
+          summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
+          if summary_path:
+              with open(summary_path, "a", encoding="utf-8") as fh:
+                  fh.write(summary)
+          PY
+
       - name: Generate SBOM (CycloneDX, app runtime dependencies)
         run: ./gradlew :app:cyclonedxBom --console=plain
 
