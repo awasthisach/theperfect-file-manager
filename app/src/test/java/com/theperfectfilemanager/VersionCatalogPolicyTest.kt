@@ -27,6 +27,22 @@ class VersionCatalogPolicyTest {
   }
 
   @Test
+  fun staticCheck_exifinterfaceUsesAtLeastStable142() {
+    val toml = File(repoRoot(), "gradle/libs.versions.toml").readText()
+    val version = Regex("""androidxExifinterface\s*=\s*"([0-9]+)\.([0-9]+)\.([0-9]+)""")
+      .find(toml)
+      ?: error("androidxExifinterface must be a stable numeric version")
+
+    val actual = version.groupValues.drop(1).map(String::toInt)
+    val minimum = listOf(1, 4, 2)
+    val comparison = actual.zip(minimum).firstOrNull { (a, b) -> a != b }
+    assertTrue(
+      "ExifInterface must be at least stable 1.4.2; found ${actual.joinToString(".")}",
+      comparison?.let { it.first > it.second } ?: actual == minimum,
+    )
+  }
+
+  @Test
   fun staticCheck_versionCatalog_hasZeroUnusedAliases() {
     val root = repoRoot()
     val tomlLines = File(root, "gradle/libs.versions.toml").readLines()
