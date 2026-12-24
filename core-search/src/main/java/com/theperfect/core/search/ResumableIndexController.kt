@@ -16,9 +16,14 @@ import com.theperfect.core.model.search.OcrTextStore
 import java.io.File
 import java.io.IOException
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 data class ResumableIndexRunResult(
@@ -64,6 +69,9 @@ class ResumableIndexController(
   private val beforeFileCommitHook: (IndexedFileMetadata) -> Unit = {},
 ) {
   private val userPauseRequested = AtomicBoolean(false)
+  private val indexMutationMutex = Mutex()
+  private val activeRunCheckpointPersisted = AtomicBoolean(false)
+  private val indexMutationGeneration = AtomicLong(0L)
 
   fun requestPause() {
     userPauseRequested.set(true)
@@ -76,31 +84,42 @@ class ResumableIndexController(
   suspend fun addExcludedFolder(
     folderPath: String,
     nowEpochMs: Long,
-  ): Unit = withContext(Dispatchers.IO) {
-    val canonical = canonicalPathOrNull(File(folderPath)) ?: folderPath.trim()
-    require(canonical.isNotBlank()) { "Excluded folder path must not be blank." }
-    indexControlStore.addExcludedFolder(
-      ExcludedFolderRecord(
-        canonicalPath = canonical,
-        addedAtEpochMs = nowEpochMs,
-      )
-    )
-    // Purge any already-indexed files, OCR records, and embeddings inside the newly excluded folder.
-    // Records are canonicalized at index ingestion time, avoiding per-record blocking canonicalPath syscalls.
-    val existing = fileInventoryStore.getAllIndexedFiles()
-    for (record in existing) {
-      currentCoroutineContext().ensureActive()
-      if (isUnderRoot(record.canonicalPath, canonical)) {
-        embeddingIndexStore.deleteByCanonicalPath(record.canonicalPath)
-        ocrTextStore.deleteByCanonicalPath(record.canonicalPath)
-        fileInventoryStore.deleteByCanonicalPath(record.canonicalPath)
+  ): Unit {
+    indexMutationGeneration.incrementAndGet()
+    withContext(Dispatchers.IO) {
+      indexMutationMutex.withLock {
+        val canonical = canonicalPathOrNull(File(folderPath)) ?: folderPath.trim()
+        require(canonical.isNotBlank()) { "Excluded folder path must not be blank." }
+        indexControlStore.addExcludedFolder(
+          ExcludedFolderRecord(
+            canonicalPath = canonical,
+            addedAtEpochMs = nowEpochMs,
+          )
+        )
+        // Once the exclusion is persisted, finish its purge even if the caller is cancelled.
+        // Otherwise excluded records could remain searchable until a manual retry.
+        withContext(NonCancellable) {
+          val existing = fileInventoryStore.getAllIndexedFiles()
+          for (record in existing) {
+            if (isUnderRoot(record.canonicalPath, canonical)) {
+              embeddingIndexStore.deleteByCanonicalPath(record.canonicalPath)
+              ocrTextStore.deleteByCanonicalPath(record.canonicalPath)
+              fileInventoryStore.deleteByCanonicalPath(record.canonicalPath)
+            }
+          }
+        }
       }
     }
   }
 
-  suspend fun removeExcludedFolder(folderPath: String): Unit = withContext(Dispatchers.IO) {
-    val canonical = canonicalPathOrNull(File(folderPath)) ?: folderPath.trim()
-    indexControlStore.removeExcludedFolder(canonical)
+  suspend fun removeExcludedFolder(folderPath: String) {
+    indexMutationGeneration.incrementAndGet()
+    withContext(Dispatchers.IO) {
+      indexMutationMutex.withLock {
+        val canonical = canonicalPathOrNull(File(folderPath)) ?: folderPath.trim()
+        indexControlStore.removeExcludedFolder(canonical)
+      }
+    }
   }
 
   suspend fun getExcludedFolders(): List<ExcludedFolderRecord> =
@@ -116,15 +135,20 @@ class ResumableIndexController(
    * Across multiple stores this cleanup is retry-safe and idempotent rather than atomic: if
    * cancelled mid-sequence, the checkpoint remains until a subsequent call completes the wipe.
    */
-  suspend fun deleteEntireIndex(): Unit = withContext(Dispatchers.IO) {
-    userPauseRequested.set(false)
-    fileInventoryStore.deleteAll()
-    currentCoroutineContext().ensureActive()
-    ocrTextStore.deleteAll()
-    currentCoroutineContext().ensureActive()
-    embeddingIndexStore.deleteAll()
-    currentCoroutineContext().ensureActive()
-    indexControlStore.clearCheckpoint()
+  suspend fun deleteEntireIndex() {
+    indexMutationGeneration.incrementAndGet()
+    withContext(Dispatchers.IO) {
+      indexMutationMutex.withLock {
+        userPauseRequested.set(false)
+        fileInventoryStore.deleteAll()
+        currentCoroutineContext().ensureActive()
+        ocrTextStore.deleteAll()
+        currentCoroutineContext().ensureActive()
+        embeddingIndexStore.deleteAll()
+        currentCoroutineContext().ensureActive()
+        indexControlStore.clearCheckpoint()
+      }
+    }
   }
 
   /**
@@ -134,8 +158,32 @@ class ResumableIndexController(
   suspend fun runOrResume(
     basePolicy: IndexScanPolicy,
     nowEpochMs: Long,
-  ): ResumableIndexRunResult = withContext(Dispatchers.IO) {
-    runOrResumeOnCurrentDispatcher(basePolicy = basePolicy, nowEpochMs = nowEpochMs)
+  ): ResumableIndexRunResult {
+    val requestedMutationGeneration = indexMutationGeneration.get()
+    return withContext(Dispatchers.IO) {
+      indexMutationMutex.withLock {
+        if (indexMutationGeneration.get() != requestedMutationGeneration) {
+          throw CancellationException("Index state changed before indexing started.")
+        }
+        activeRunCheckpointPersisted.set(false)
+        try {
+          runOrResumeOnCurrentDispatcher(basePolicy = basePolicy, nowEpochMs = nowEpochMs)
+      } catch (cancelled: CancellationException) {
+        if (activeRunCheckpointPersisted.get()) withContext(NonCancellable) {
+          indexControlStore.getCheckpoint()?.takeIf { it.status == IndexRunStatus.RUNNING }?.let { checkpoint ->
+            indexControlStore.saveCheckpoint(
+              checkpoint.copy(
+                status = IndexRunStatus.PAUSED,
+                pauseReason = IndexPauseReason.USER_REQUESTED,
+                updatedAtEpochMs = nowEpochMs,
+              )
+            )
+          }
+        }
+          throw cancelled
+        }
+      }
+    }
   }
 
   private suspend fun runOrResumeOnCurrentDispatcher(
@@ -207,6 +255,7 @@ class ResumableIndexController(
     }
 
     // Persist RUNNING checkpoint before entering file loop so an abrupt crash is detectable.
+    activeRunCheckpointPersisted.set(true)
     indexControlStore.saveCheckpoint(
       IndexCheckpointRecord(
         status = IndexRunStatus.RUNNING,

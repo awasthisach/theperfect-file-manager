@@ -168,8 +168,15 @@ class EncryptedDatabasePolicyTest {
 
     override suspend fun getById(folderId: String): FolderEntity? = rows.value[folderId]
 
-    override suspend fun upsert(folder: FolderEntity) {
+    override suspend fun insert(folder: FolderEntity) {
+      check(folder.id !in rows.value) { "Duplicate folder id: ${folder.id}" }
       rows.value = rows.value + (folder.id to folder)
+    }
+
+    override suspend fun update(folder: FolderEntity): Int {
+      if (folder.id !in rows.value) return 0
+      rows.value = rows.value + (folder.id to folder)
+      return 1
     }
 
     override suspend fun deleteById(folderId: String) {

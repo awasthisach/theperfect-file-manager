@@ -189,7 +189,7 @@ class ResumableIndexControllerCleanupCancellationTest {
   )
 
   @Test
-  fun addExcludedFolder_stopsPurgeLoopWhenCancelled_andRetryFinishesRemainingEntries() = runBlocking {
+  fun addExcludedFolder_completesPurgeWhenCallerCancelledAfterPersistence_preservingPrivacy() = runBlocking {
     val dir = tempFolder.newFolder("purge_cancel")
     val first = File(dir, "1.pdf").canonicalPath
     val second = File(dir, "2.pdf").canonicalPath
@@ -205,29 +205,56 @@ class ResumableIndexControllerCleanupCancellationTest {
 
     val ctrl = controller(inventory, ocr, embedding, control)
     val jobRef = AtomicReference<Job?>(null)
-    val sawCancellation = CompletableDeferred<Boolean>()
 
     inventory.onDeleteByPath = {
-      jobRef.get()?.cancel(CancellationException("stop purge loop"))
+      jobRef.get()?.cancel(CancellationException("cancel caller during purge"))
     }
 
     val job = launch {
-      try {
-        ctrl.addExcludedFolder(dir.path, nowEpochMs = 10_000L)
-        sawCancellation.complete(false)
-      } catch (_: CancellationException) {
-        sawCancellation.complete(true)
-      }
+      ctrl.addExcludedFolder(dir.path, nowEpochMs = 10_000L)
     }
     jobRef.set(job)
     job.join()
 
-    assertTrue("addExcludedFolder must stop cooperatively via ensureActive()", sawCancellation.await())
     assertTrue("Exclusion must stay persisted", control.excluded.containsKey(dir.canonicalPath))
-    assertEquals("Second entry must remain unpurged after prompt cancellation", 1, inventory.map.size)
+    assertTrue("FB-002 NonCancellable purge must leave zero excluded inventory entries", inventory.map.isEmpty())
+    assertTrue("FB-002 NonCancellable purge must leave zero excluded OCR entries", ocr.map.isEmpty())
+  }
+
+  @Test
+  fun addExcludedFolder_whenStoreThrowsCancellation_propagatesAndRetryFinishesIdempotently() = runBlocking {
+    val dir = tempFolder.newFolder("purge_store_cancel")
+    val first = File(dir, "1.pdf").canonicalPath
+    val second = File(dir, "2.pdf").canonicalPath
+
+    val inventory = FakeInventoryStore()
+    val ocr = FakeOcrStore()
+    val embedding = FakeEmbeddingStore()
+    val control = FakeControlStore()
+    inventory.upsertFile(metadata(first))
+    inventory.upsertFile(metadata(second))
+    ocr.upsertOcrRecord(ocrRecord(first))
+    ocr.upsertOcrRecord(ocrRecord(second))
+
+    val ctrl = controller(inventory, ocr, embedding, control)
+    var calls = 0
+    inventory.onDeleteByPath = {
+      calls += 1
+      if (calls == 2) throw CancellationException("store cancelled mid-purge")
+    }
+
+    var sawCancellation = false
+    try {
+      ctrl.addExcludedFolder(dir.path, nowEpochMs = 10_000L)
+    } catch (_: CancellationException) {
+      sawCancellation = true
+    }
+
+    assertTrue("Store CancellationException must propagate", sawCancellation)
+    assertTrue("Exclusion must stay persisted", control.excluded.containsKey(dir.canonicalPath))
+    assertEquals(1, inventory.map.size)
     assertTrue(inventory.map.containsKey(second))
 
-    // Retry completes idempotent cleanup.
     inventory.onDeleteByPath = null
     ctrl.addExcludedFolder(dir.path, nowEpochMs = 10_500L)
     assertTrue(inventory.map.isEmpty())
