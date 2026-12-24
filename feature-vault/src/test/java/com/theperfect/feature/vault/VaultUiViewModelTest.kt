@@ -26,7 +26,16 @@ import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
+import java.util.ArrayDeque
+import java.util.concurrent.Executors
+import kotlin.coroutines.CoroutineContext
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Runnable
+import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -388,6 +397,178 @@ class VaultUiViewModelTest {
       assertTrue(p2.all { it == '\u0000' })
     } finally {
       viewModel.close()
+    }
+  }
+
+  private class DeferredResumeDispatcher : CoroutineDispatcher() {
+    @Volatile
+    var holdDispatches: Boolean = false
+    val resumeHeld: CompletableDeferred<Unit> = CompletableDeferred()
+    private val heldTasks = ArrayDeque<Runnable>()
+
+    override fun dispatch(context: CoroutineContext, block: Runnable) {
+      if (holdDispatches) {
+        synchronized(heldTasks) {
+          heldTasks.addLast(block)
+        }
+        resumeHeld.complete(Unit)
+      } else {
+        block.run()
+      }
+    }
+
+    fun releaseAll() {
+      val toRun = synchronized(heldTasks) {
+        ArrayList(heldTasks).also { heldTasks.clear() }
+      }
+      toRun.forEach { it.run() }
+    }
+  }
+
+  @Test
+  fun openItemPreview_whenVaultLocksDuringDeferredPreview_doesNotPublishDecryptedPreview() = runBlocking {
+    val dir = tempFolder.newFolder("vault_preview_lock_race")
+    val securityDir = File(dir, "vault_security")
+    val blobsDir = File(dir, "vault")
+    val catalogRepo = InMemoryVaultCatalogRepository()
+    val ioExecutor = Executors.newSingleThreadExecutor()
+    val ioDispatcher = ioExecutor.asCoroutineDispatcher()
+    val keyManager = VaultKeyManager(
+      keystoreKekProvider = FakeKeystoreKekProvider(),
+      passphraseKeyWrapper = PassphraseKeyWrapper(),
+      envelopeStore = FileVaultKeyEnvelopeStore(File(securityDir, "key_envelopes.properties")),
+      lockoutController = PersistedVaultLockoutController(
+        store = FileLockoutStateStore(File(securityDir, "lockout_state.properties")),
+        monotonicClock = { 50_000L },
+      ),
+    )
+    val controller = VaultSessionController(
+      keyManager = keyManager,
+      sessionOpener = { keyMaterial -> FakeVaultSession(keyMaterial, catalogRepo) },
+      monotonicClock = { 50_000L },
+    )
+    val viewModel = VaultUiViewModel(
+      sessionController = controller,
+      catalogExtractor = { it.catalogRepository },
+      blobCipher = VaultBlobCipher(),
+      vaultBlobsDir = blobsDir,
+      ioDispatcher = ioDispatcher,
+      clockEpochMs = { 1_700_000_000_000L },
+      idGenerator = { "item-race-001" },
+    )
+
+    try {
+      assertTrue(
+        viewModel.setupPassphrase(
+          "cobalt-harbor-92-vault!".toCharArray(),
+          "cobalt-harbor-92-vault!".toCharArray(),
+        ),
+      )
+      val record = checkNotNull(viewModel.addEncryptedNote("Secret Note", "TOP-SECRET-PREVIEW"))
+
+      val callerDispatcher = DeferredResumeDispatcher()
+      callerDispatcher.holdDispatches = true
+      val previewJob = async(callerDispatcher, start = CoroutineStart.UNDISPATCHED) {
+        viewModel.openItemPreview(record)
+      }
+
+      // Wait until previewReader.readOrNull(record) has actually finished decrypting and
+      // is attempting to resume openItemPreview() on callerDispatcher.
+      callerDispatcher.resumeHeld.await()
+
+      // Lock the vault before the deferred preview completion resumes.
+      viewModel.lock()
+      assertTrue(viewModel.uiState.value.vaultState is VaultState.Locked)
+      assertNull(viewModel.uiState.value.decryptedPreview)
+      assertTrue(viewModel.uiState.value.items.isEmpty())
+
+      // Now allow openItemPreview() to resume with the already-decrypted preview.
+      callerDispatcher.holdDispatches = false
+      callerDispatcher.releaseAll()
+      val result = previewJob.await()
+
+      assertNull("openItemPreview must return null when vault locked before completion", result)
+      assertNull(
+        "Decrypted preview must NOT be published into UI state after vault lock",
+        viewModel.uiState.value.decryptedPreview,
+      )
+      assertTrue("Vault must remain locked", viewModel.uiState.value.vaultState is VaultState.Locked)
+      assertTrue("Vault items must remain empty", viewModel.uiState.value.items.isEmpty())
+      assertFalse("isBusy must be false after lock", viewModel.uiState.value.isBusy)
+      assertNull("Explicit lock error state must remain null", viewModel.uiState.value.error)
+    } finally {
+      viewModel.close()
+      ioExecutor.shutdown()
+    }
+  }
+
+  @Test
+  fun openItemPreview_whenVaultLocksAndReunlocksDuringDeferredPreview_doesNotPublishStalePreview() = runBlocking {
+    val dir = tempFolder.newFolder("vault_preview_reunlock_race")
+    val securityDir = File(dir, "vault_security")
+    val blobsDir = File(dir, "vault")
+    val catalogRepo = InMemoryVaultCatalogRepository()
+    val ioExecutor = Executors.newSingleThreadExecutor()
+    val ioDispatcher = ioExecutor.asCoroutineDispatcher()
+    val keyManager = VaultKeyManager(
+      keystoreKekProvider = FakeKeystoreKekProvider(),
+      passphraseKeyWrapper = PassphraseKeyWrapper(),
+      envelopeStore = FileVaultKeyEnvelopeStore(File(securityDir, "key_envelopes.properties")),
+      lockoutController = PersistedVaultLockoutController(
+        store = FileLockoutStateStore(File(securityDir, "lockout_state.properties")),
+        monotonicClock = { 50_000L },
+      ),
+    )
+    val controller = VaultSessionController(
+      keyManager = keyManager,
+      sessionOpener = { keyMaterial -> FakeVaultSession(keyMaterial, catalogRepo) },
+      monotonicClock = { 50_000L },
+    )
+    val viewModel = VaultUiViewModel(
+      sessionController = controller,
+      catalogExtractor = { it.catalogRepository },
+      blobCipher = VaultBlobCipher(),
+      vaultBlobsDir = blobsDir,
+      ioDispatcher = ioDispatcher,
+      clockEpochMs = { 1_700_000_000_000L },
+      idGenerator = { "item-race-002" },
+    )
+
+    try {
+      val passphrase = "cobalt-harbor-92-vault!"
+      assertTrue(viewModel.setupPassphrase(passphrase.toCharArray(), passphrase.toCharArray()))
+      val record = checkNotNull(viewModel.addEncryptedNote("Secret Note", "STALE-SESSION-PREVIEW"))
+
+      val callerDispatcher = DeferredResumeDispatcher()
+      callerDispatcher.holdDispatches = true
+      val previewJob = async(callerDispatcher, start = CoroutineStart.UNDISPATCHED) {
+        viewModel.openItemPreview(record)
+      }
+
+      callerDispatcher.resumeHeld.await()
+
+      // Lock and immediately re-unlock into a new session generation before resume.
+      viewModel.lock()
+      assertEquals(
+        VaultUnlockOutcome.Success(VaultAuthMethod.PASSPHRASE_KDF),
+        viewModel.unlockWithPassphrase(passphrase.toCharArray()),
+      )
+      assertTrue(viewModel.uiState.value.vaultState is VaultState.Unlocked)
+      assertNull(viewModel.uiState.value.decryptedPreview)
+
+      callerDispatcher.holdDispatches = false
+      callerDispatcher.releaseAll()
+      val result = previewJob.await()
+
+      assertNull("Stale preview from prior session generation must return null", result)
+      assertNull(
+        "Stale decrypted preview from prior session generation must NOT be published",
+        viewModel.uiState.value.decryptedPreview,
+      )
+      assertTrue(viewModel.uiState.value.vaultState is VaultState.Unlocked)
+    } finally {
+      viewModel.close()
+      ioExecutor.shutdown()
     }
   }
 }
