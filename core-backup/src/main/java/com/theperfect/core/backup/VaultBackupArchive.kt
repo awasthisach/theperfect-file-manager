@@ -4,6 +4,10 @@ import java.io.File
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
+import java.nio.file.FileAlreadyExistsException
+import java.nio.file.Files
+import java.nio.file.StandardOpenOption
+import java.util.Locale
 import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
@@ -56,7 +60,7 @@ object VaultBackupArchive {
 
   /**
    * Entries को [targetDir] में सुरक्षित रूप से निकालता है। सभी entries (directories सहित)
-   * count होती हैं; path, depth, duplicate और streaming byte limits लागू हैं।
+   * count होती हैं; path, symlink, depth, duplicate और streaming byte limits लागू हैं।
    * विफलता पर केवल इस extraction द्वारा बनाई गई files/directories हटाई जाती हैं।
    */
   fun extract(
@@ -66,7 +70,8 @@ object VaultBackupArchive {
   ): List<File> {
     require(targetDir.isDirectory || targetDir.mkdirs()) { "Could not create extraction directory." }
     val canonicalRoot = targetDir.canonicalFile
-    val rootPrefix = canonicalRoot.path + File.separator
+    val canonicalRootPath = canonicalRoot.toPath().normalize()
+    val rootPrefix = canonicalRoot.canonicalPath + File.separator
     val extractedFiles = mutableListOf<File>()
     val createdDirectories = mutableListOf<File>()
     val seenNormalized = mutableSetOf<String>()
@@ -74,13 +79,31 @@ object VaultBackupArchive {
     var totalBytes = 0L
     val buffer = ByteArray(COPY_BUFFER_BYTES)
 
+    fun rejectSymlinkSegments(segments: List<String>) {
+      var current = canonicalRootPath
+      for (segment in segments) {
+        current = current.resolve(segment)
+        if (Files.isSymbolicLink(current)) {
+          throw IllegalArgumentException("Archive entry traverses a symbolic link.")
+        }
+      }
+    }
+
     fun ensureDirectory(directory: File) {
       val canonical = directory.canonicalFile
-      require(canonical == canonicalRoot || canonical.path.startsWith(rootPrefix)) {
-        "Archive directory escapes target directory."
+      val canonicalPath = canonical.toPath().normalize()
+      if (canonicalPath != canonicalRootPath &&
+        (!canonicalPath.startsWith(canonicalRootPath) || !canonical.canonicalPath.startsWith(rootPrefix))
+      ) {
+        throw IllegalArgumentException("Archive directory escapes target directory.")
+      }
+      if (Files.isSymbolicLink(directory.toPath())) {
+        throw IllegalArgumentException("Archive directory is a symbolic link.")
       }
       if (canonical.exists()) {
-        require(canonical.isDirectory) { "Archive parent is not a directory." }
+        if (!canonical.isDirectory) {
+          throw IllegalArgumentException("Archive parent is not a directory.")
+        }
         return
       }
       val parent = canonical.parentFile ?: throw IOException("Directory has no parent.")
@@ -104,14 +127,31 @@ object VaultBackupArchive {
           } else {
             rawName
           }
-          require(isSafeName(normalizedName)) { "Unsafe entry name." }
+          if (!isSafeName(normalizedName)) {
+            throw IllegalArgumentException("Unsafe entry name.")
+          }
           val segments = normalizedName.split('/')
-          require(segments.size <= limits.maxDepth) { "Entry directory depth exceeds limit." }
-          val normalizedKey = normalizedName.lowercase(java.util.Locale.ROOT)
-          require(seenNormalized.add(normalizedKey)) { "Duplicate archive entry." }
+          if (segments.size > limits.maxDepth) {
+            throw IllegalArgumentException("Entry directory depth exceeds limit.")
+          }
+          val normalizedKey = normalizedName.lowercase(Locale.ROOT)
+          if (!seenNormalized.add(normalizedKey)) {
+            throw IllegalArgumentException("Duplicate archive entry.")
+          }
 
-          val dest = File(canonicalRoot, normalizedName).canonicalFile
-          require(dest.path.startsWith(rootPrefix)) { "Archive entry escapes target directory." }
+          val rawFile = File(canonicalRoot, normalizedName)
+          val normalizedPath = rawFile.toPath().normalize()
+          if (!normalizedPath.startsWith(canonicalRootPath) || normalizedPath == canonicalRootPath) {
+            throw IllegalArgumentException("Archive entry escapes target directory.")
+          }
+          rejectSymlinkSegments(segments)
+
+          val dest = rawFile.canonicalFile
+          if (!dest.toPath().normalize().startsWith(canonicalRootPath) ||
+            !dest.canonicalPath.startsWith(rootPrefix)
+          ) {
+            throw IllegalArgumentException("Archive entry escapes target directory.")
+          }
 
           if (entry.isDirectory) {
             val extraByte = zip.read()
@@ -120,12 +160,22 @@ object VaultBackupArchive {
           } else {
             val parent = dest.parentFile ?: throw IOException("Archive file has no parent.")
             ensureDirectory(parent)
-            require(!dest.exists()) { "Archive entry would overwrite an existing path." }
-            require(dest.createNewFile()) { "Could not create extracted file." }
+            if (Files.isSymbolicLink(dest.toPath())) {
+              throw IllegalArgumentException("Archive entry targets a symbolic link.")
+            }
+            val outputStream = try {
+              Files.newOutputStream(
+                dest.toPath(),
+                StandardOpenOption.CREATE_NEW,
+                StandardOpenOption.WRITE,
+              )
+            } catch (e: FileAlreadyExistsException) {
+              throw IllegalArgumentException("Archive entry would overwrite an existing path.", e)
+            }
             extractedFiles += dest
 
             var entryBytes = 0L
-            dest.outputStream().use { out ->
+            outputStream.use { out ->
               while (true) {
                 val read = zip.read(buffer)
                 if (read == -1) break
@@ -149,9 +199,11 @@ object VaultBackupArchive {
     }
   }
 
-  internal fun isSafeName(name: String): Boolean =
-    name.isNotEmpty() &&
-      !name.startsWith("/") &&
-      !name.contains('\\') &&
-      name.split('/').none { it == ".." || it == "." || it.isEmpty() }
+  internal fun isSafeName(name: String): Boolean {
+    if (name.isEmpty()) return false
+    if (name.startsWith("/") || name.contains('\\')) return false
+    if (name.any { it.code < 0x20 || it == '\u007f' }) return false
+    if (name.length >= 2 && name[1] == ':' && name[0].isLetter()) return false
+    return name.split('/').none { it == ".." || it == "." || it.isEmpty() }
+  }
 }

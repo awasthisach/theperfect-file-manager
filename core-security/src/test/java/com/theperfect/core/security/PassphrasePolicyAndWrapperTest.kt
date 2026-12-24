@@ -169,4 +169,60 @@ class PassphrasePolicyAndWrapperTest {
     }
     assertNotNull("Downgraded PBKDF2 iteration count must be rejected", downgradeEx)
   }
+
+  @Test
+  fun passphraseWrapper_constructorEnforcesLowerAndUpperIterationBounds() {
+    assertEquals(600_000, PassphraseKeyWrapper.MIN_ITERATIONS_FLOOR)
+    assertEquals(1_200_000, PassphraseKeyWrapper.MAX_ITERATIONS_CEILING)
+    // Supported boundary endpoints must be accepted.
+    PassphraseKeyWrapper(iterations = PassphraseKeyWrapper.MIN_ITERATIONS_FLOOR)
+    PassphraseKeyWrapper(iterations = PassphraseKeyWrapper.MAX_ITERATIONS_CEILING)
+
+    val rejectedCounts = listOf(0, -1, -600_000, 10_000, 599_999, 1_200_001, Int.MAX_VALUE)
+    for (count in rejectedCounts) {
+      var thrown: IllegalArgumentException? = null
+      try {
+        PassphraseKeyWrapper(iterations = count)
+      } catch (e: IllegalArgumentException) {
+        thrown = e
+      }
+      assertNotNull("Expected IllegalArgumentException for constructor iterations=$count", thrown)
+    }
+  }
+
+  @Test
+  fun passphraseWrapper_acceptsSupportedMaxBoundAndRoundTripsDek() {
+    val maxWrapper = PassphraseKeyWrapper(iterations = PassphraseKeyWrapper.MAX_ITERATIONS_CEILING)
+    val masterDek = ByteArray(VaultCryptoConstants.MASTER_DEK_BYTES).also { SecureRandom().nextBytes(it) }
+    val wrapped = maxWrapper.wrapDek("max-bound-passphrase-2026!".toCharArray(), masterDek)
+    assertEquals(PassphraseKeyWrapper.MAX_ITERATIONS_CEILING, wrapped.iterations)
+
+    val unwrapPassphrase = "max-bound-passphrase-2026!".toCharArray()
+    val unwrapped = maxWrapper.unwrapDek(unwrapPassphrase, wrapped)
+    assertArrayEquals(masterDek, unwrapped)
+    assertTrue("Caller passphrase buffer must be wiped", unwrapPassphrase.all { it == '\u0000' })
+  }
+
+  @Test
+  fun passphraseWrapper_rejectsOutOfRangeIterationsAndWipesPassphrase() {
+    val wrapper = PassphraseKeyWrapper()
+    val masterDek = ByteArray(VaultCryptoConstants.MASTER_DEK_BYTES).also { SecureRandom().nextBytes(it) }
+    val wrapped = wrapper.wrapDek("bounds-check-passphrase-2026!".toCharArray(), masterDek)
+
+    val rejectedCounts = listOf(0, -1, -600_000, 10_000, 599_999, 1_200_001, Int.MAX_VALUE)
+    for (count in rejectedCounts) {
+      val pass = "bounds-check-passphrase-2026!".toCharArray()
+      val startNanos = System.nanoTime()
+      var thrown: VaultTamperException? = null
+      try {
+        wrapper.unwrapDek(pass, wrapped.copy(iterations = count))
+      } catch (e: VaultTamperException) {
+        thrown = e
+      }
+      val elapsedMs = (System.nanoTime() - startNanos) / 1_000_000L
+      assertNotNull("Expected VaultTamperException for iterations=$count", thrown)
+      assertTrue("Rejection for iterations=$count must happen before PBKDF2 (took ${elapsedMs}ms)", elapsedMs < 500L)
+      assertTrue("Passphrase buffer must be wiped when rejecting iterations=$count", pass.all { it == '\u0000' })
+    }
+  }
 }

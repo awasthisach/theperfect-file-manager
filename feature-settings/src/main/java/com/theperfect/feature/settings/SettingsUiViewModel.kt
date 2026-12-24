@@ -82,6 +82,8 @@ class SettingsUiViewModel(
           errorMessage = null,
         )
       }
+    } catch (e: CancellationException) {
+      throw e
     } catch (e: Exception) {
       _uiState.update {
         it.copy(
@@ -118,6 +120,8 @@ class SettingsUiViewModel(
           errorMessage = null,
         )
       }
+    } catch (e: CancellationException) {
+      throw e
     } catch (e: Exception) {
       _uiState.update {
         it.copy(
@@ -126,6 +130,8 @@ class SettingsUiViewModel(
           errorMessage = e.message ?: "Unable to add excluded folder.",
         )
       }
+    } finally {
+      _uiState.update { it.copy(isIndexBusy = false) }
     }
   }
 
@@ -146,6 +152,8 @@ class SettingsUiViewModel(
           errorMessage = null,
         )
       }
+    } catch (e: CancellationException) {
+      throw e
     } catch (e: Exception) {
       _uiState.update {
         it.copy(
@@ -154,6 +162,8 @@ class SettingsUiViewModel(
           errorMessage = e.message ?: "Unable to remove excluded folder.",
         )
       }
+    } finally {
+      _uiState.update { it.copy(isIndexBusy = false) }
     }
   }
 
@@ -172,6 +182,8 @@ class SettingsUiViewModel(
           errorMessage = null,
         )
       }
+    } catch (e: CancellationException) {
+      throw e
     } catch (e: Exception) {
       _uiState.update {
         it.copy(
@@ -180,6 +192,8 @@ class SettingsUiViewModel(
           errorMessage = e.message ?: "Unable to delete local index.",
         )
       }
+    } finally {
+      _uiState.update { it.copy(isIndexBusy = false) }
     }
   }
 
