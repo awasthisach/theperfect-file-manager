@@ -55,6 +55,13 @@ internal class VaultBackupExporter(
     if (!vaultBlobsDir.isDirectory) return emptyList()
     val canonicalRoot = vaultBlobsDir.canonicalFile.toPath()
     return vaultBlobsDir.walkTopDown()
+      .onEnter { dir ->
+        if (dir == vaultBlobsDir) return@onEnter true
+        val dirPath = dir.toPath()
+        !Files.isSymbolicLink(dirPath) &&
+          runCatching { dir.canonicalFile.toPath().startsWith(canonicalRoot) }
+            .getOrDefault(false)
+      }
       .filter { file ->
         val path = file.toPath()
         !file.name.startsWith(".") &&

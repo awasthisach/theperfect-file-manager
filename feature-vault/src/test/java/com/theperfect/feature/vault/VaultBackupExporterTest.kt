@@ -61,4 +61,48 @@ class VaultBackupExporterTest {
     )
     assertTrue("Ordinary encrypted blob files must remain included.", regularEntryIncluded)
   }
+
+  @Test
+  fun export_skipsSymlinkedDirectoriesNestedLinksBrokenLinksAndLoops() {
+    val root = tmp.newFolder("vault-root-complex")
+    val blobs = File(root, "blobs").apply { mkdirs() }
+    val staging = File(root, "staging").apply { mkdirs() }
+    val outsideDir = File(root, "outside-dir").apply { mkdirs() }
+    File(outsideDir, "secret.bin").writeText("OUTSIDE_DIR_SECRET")
+
+    val nested = File(blobs, "nested").apply { mkdirs() }
+    val validNested = File(nested, "ok.bin").apply { writeText("nested-ok") }
+    Files.createSymbolicLink(File(blobs, "linked-dir").toPath(), outsideDir.toPath())
+    Files.createSymbolicLink(File(nested, "nested-link.bin").toPath(), File(outsideDir, "secret.bin").toPath())
+    Files.createSymbolicLink(File(blobs, "broken.bin").toPath(), File(root, "does-not-exist").toPath())
+    Files.createSymbolicLink(File(blobs, "loop").toPath(), blobs.toPath())
+
+    val archive = ByteArrayOutputStream()
+    VaultBackupExporter(blobs, staging).export(
+      output = archive,
+      passphraseWrappedDek = PassphraseWrappedDek(
+        salt = ByteArray(16) { 4 },
+        iv = ByteArray(12) { 5 },
+        ciphertextWithTag = ByteArray(48) { 6 },
+        iterations = 600_000,
+      ),
+      writeSnapshot = { it.writeText("encrypted-snapshot") },
+    )
+
+    val names = mutableListOf<String>()
+    ZipInputStream(archive.toByteArray().inputStream()).use { zip ->
+      var entry = zip.nextEntry
+      while (entry != null) {
+        names += entry.name
+        zip.closeEntry()
+        entry = zip.nextEntry
+      }
+    }
+
+    assertTrue("Expected valid nested blob ${validNested.name}", names.contains("blobs/nested/ok.bin"))
+    assertFalse("Must not include files from symlinked dir", names.any { it.startsWith("blobs/linked-dir") })
+    assertFalse("Must not include nested symlink target", names.contains("blobs/nested/nested-link.bin"))
+    assertFalse("Must not include broken symlink", names.contains("blobs/broken.bin"))
+    assertFalse("Must not traverse symlink loop", names.any { it.startsWith("blobs/loop") })
+  }
 }
