@@ -422,4 +422,90 @@ class VaultRestoreServiceTest {
     assertEquals(VaultRestoreOutcome.Success(1), outcome)
     assertEquals("BACKUP-DB", liveDb.readText())
   }
+
+  @Test
+  fun corebackup002_confirmRejectsSameSizeDatabaseMutationAfterStage() {
+    val svc = service()
+    assertTrue(svc.stage(ByteArrayInputStream(backupBytes("BACKUP-DB")), passphrase.toCharArray()) is VaultRestoreStageResult.Verified)
+    File(staging, "db/vault_snapshot.db").writeText("TAMPER-DB")
+
+    val outcome = svc.confirmAndSwap(passphrase.toCharArray(), LiveVaultAuth.ReplaceWithoutAuth)
+
+    assertTrue(outcome is VaultRestoreOutcome.FailedRolledBack)
+    assertEquals("LIVE-DB", liveDb.readText())
+    assertEquals(0, sessionClosed)
+    assertFalse(staging.exists())
+  }
+
+  @Test
+  fun corebackup002_confirmRejectsEnvelopeManifestAndBlobMutationsAfterStage() {
+    // Envelope mutated
+    val envSvc = service()
+    assertTrue(envSvc.stage(ByteArrayInputStream(backupBytes()), passphrase.toCharArray()) is VaultRestoreStageResult.Verified)
+    val envFile = File(staging, "keys/key_envelopes.properties")
+    envFile.writeText(envFile.readText() + "\n# tampered\n")
+    assertTrue(envSvc.confirmAndSwap(passphrase.toCharArray(), LiveVaultAuth.ReplaceWithoutAuth) is VaultRestoreOutcome.FailedRolledBack)
+    assertEquals("LIVE-DB", liveDb.readText())
+    assertEquals(0, sessionClosed)
+
+    // Manifest mutated
+    val manifestSvc = service()
+    assertTrue(manifestSvc.stage(ByteArrayInputStream(backupBytes()), passphrase.toCharArray()) is VaultRestoreStageResult.Verified)
+    File(staging, "manifest.txt").writeText("format_version=9\n")
+    assertTrue(manifestSvc.confirmAndSwap(passphrase.toCharArray(), LiveVaultAuth.ReplaceWithoutAuth) is VaultRestoreOutcome.FailedRolledBack)
+    assertEquals("LIVE-DB", liveDb.readText())
+    assertEquals(0, sessionClosed)
+
+    // Blob added
+    val addBlobSvc = service()
+    assertTrue(addBlobSvc.stage(ByteArrayInputStream(backupBytes()), passphrase.toCharArray()) is VaultRestoreStageResult.Verified)
+    File(staging, "blobs/injected.bin").writeText("evil")
+    assertTrue(addBlobSvc.confirmAndSwap(passphrase.toCharArray(), LiveVaultAuth.ReplaceWithoutAuth) is VaultRestoreOutcome.FailedRolledBack)
+    assertEquals("LIVE-DB", liveDb.readText())
+    assertEquals(0, sessionClosed)
+
+    // Blob removed
+    val removeBlobSvc = service()
+    assertTrue(removeBlobSvc.stage(ByteArrayInputStream(backupBytes()), passphrase.toCharArray()) is VaultRestoreStageResult.Verified)
+    File(staging, "blobs/a.bin").delete()
+    assertTrue(removeBlobSvc.confirmAndSwap(passphrase.toCharArray(), LiveVaultAuth.ReplaceWithoutAuth) is VaultRestoreOutcome.FailedRolledBack)
+    assertEquals("LIVE-DB", liveDb.readText())
+    assertEquals(0, sessionClosed)
+
+    // Blob content modified (same byte length)
+    val modifyBlobSvc = service()
+    assertTrue(modifyBlobSvc.stage(ByteArrayInputStream(backupBytes()), passphrase.toCharArray()) is VaultRestoreStageResult.Verified)
+    val blobFile = File(staging, "blobs/a.bin")
+    val originalBytes = blobFile.readBytes()
+    originalBytes[originalBytes.lastIndex] = (originalBytes.last().toInt() xor 0xFF).toByte()
+    blobFile.writeBytes(originalBytes)
+    assertTrue(modifyBlobSvc.confirmAndSwap(passphrase.toCharArray(), LiveVaultAuth.ReplaceWithoutAuth) is VaultRestoreOutcome.FailedRolledBack)
+    assertEquals("LIVE-DB", liveDb.readText())
+    assertEquals(0, sessionClosed)
+  }
+
+  @Test
+  fun restoreCancel_stageRethrowsCancellationExceptionAndClearsStaging() {
+    val svc = VaultRestoreService(
+      liveDbFile = liveDb,
+      liveBlobsDir = liveBlobs,
+      liveEnvelopeFile = liveEnv,
+      stagingDir = staging,
+      lockoutController = PersistedVaultLockoutController(InMemoryLockoutStore(), { 0L }, { 0L }),
+      snapshotPasses = { _, _ -> true },
+      snapshotInspector = { _, _ -> throw kotlinx.coroutines.CancellationException("cancelled during verify") },
+      closeVaultSession = { sessionClosed++ },
+    )
+
+    var cancelled = false
+    try {
+      svc.stage(ByteArrayInputStream(backupBytes()), passphrase.toCharArray())
+    } catch (_: kotlinx.coroutines.CancellationException) {
+      cancelled = true
+    }
+
+    assertTrue("CancellationException must propagate from stage()", cancelled)
+    assertFalse("Staging must be cleared when stage() is cancelled", staging.exists())
+    assertEquals("LIVE-DB", liveDb.readText())
+  }
 }
