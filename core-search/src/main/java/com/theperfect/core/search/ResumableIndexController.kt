@@ -16,7 +16,11 @@ import com.theperfect.core.model.search.OcrTextStore
 import java.io.File
 import java.io.IOException
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 data class ResumableIndexRunResult(
@@ -62,6 +66,7 @@ class ResumableIndexController(
   private val beforeFileCommitHook: (IndexedFileMetadata) -> Unit = {},
 ) {
   private val userPauseRequested = AtomicBoolean(false)
+  private val indexMutationMutex = Mutex()
 
   fun requestPause() {
     userPauseRequested.set(true)
@@ -75,6 +80,7 @@ class ResumableIndexController(
     folderPath: String,
     nowEpochMs: Long,
   ): Unit = withContext(Dispatchers.IO) {
+    indexMutationMutex.withLock {
     val canonical = canonicalPathOrNull(File(folderPath)) ?: folderPath.trim()
     require(canonical.isNotBlank()) { "Excluded folder path must not be blank." }
     indexControlStore.addExcludedFolder(
@@ -93,11 +99,14 @@ class ResumableIndexController(
         fileInventoryStore.deleteByCanonicalPath(record.canonicalPath)
       }
     }
+    }
   }
 
   suspend fun removeExcludedFolder(folderPath: String): Unit = withContext(Dispatchers.IO) {
-    val canonical = canonicalPathOrNull(File(folderPath)) ?: folderPath.trim()
-    indexControlStore.removeExcludedFolder(canonical)
+    indexMutationMutex.withLock {
+      val canonical = canonicalPathOrNull(File(folderPath)) ?: folderPath.trim()
+      indexControlStore.removeExcludedFolder(canonical)
+    }
   }
 
   suspend fun getExcludedFolders(): List<ExcludedFolderRecord> =
@@ -111,12 +120,14 @@ class ResumableIndexController(
    * In SQLite with foreign keys enabled, deleting `indexed_files` cascades to `ocr_text_entries`
    * and `embedding_vectors`; explicit clears also guarantee full cleanup across fake/in-memory stores.
    */
-  suspend fun deleteEntireIndex() {
-    userPauseRequested.set(false)
-    fileInventoryStore.deleteAll()
-    ocrTextStore.deleteAll()
-    embeddingIndexStore.deleteAll()
-    indexControlStore.clearCheckpoint()
+  suspend fun deleteEntireIndex() = withContext(Dispatchers.IO) {
+    indexMutationMutex.withLock {
+      userPauseRequested.set(false)
+      fileInventoryStore.deleteAll()
+      ocrTextStore.deleteAll()
+      embeddingIndexStore.deleteAll()
+      indexControlStore.clearCheckpoint()
+    }
   }
 
   /**
@@ -127,7 +138,24 @@ class ResumableIndexController(
     basePolicy: IndexScanPolicy,
     nowEpochMs: Long,
   ): ResumableIndexRunResult = withContext(Dispatchers.IO) {
-    runOrResumeOnCurrentDispatcher(basePolicy = basePolicy, nowEpochMs = nowEpochMs)
+    indexMutationMutex.withLock {
+      try {
+        runOrResumeOnCurrentDispatcher(basePolicy = basePolicy, nowEpochMs = nowEpochMs)
+      } catch (cancelled: CancellationException) {
+        withContext(NonCancellable) {
+          indexControlStore.getCheckpoint()?.takeIf { it.status == IndexRunStatus.RUNNING }?.let { checkpoint ->
+            indexControlStore.saveCheckpoint(
+              checkpoint.copy(
+                status = IndexRunStatus.PAUSED,
+                pauseReason = IndexPauseReason.USER_REQUESTED,
+                updatedAtEpochMs = nowEpochMs,
+              )
+            )
+          }
+        }
+        throw cancelled
+      }
+    }
   }
 
   private suspend fun runOrResumeOnCurrentDispatcher(
