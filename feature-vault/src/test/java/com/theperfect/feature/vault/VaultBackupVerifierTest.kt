@@ -4,6 +4,7 @@ import com.theperfect.core.backup.BackupEntry
 import com.theperfect.core.backup.VaultBackupArchive
 import com.theperfect.core.data.db.SnapshotBlobRef
 import com.theperfect.core.data.db.SnapshotInspection
+import com.theperfect.core.model.security.VaultTamperException
 import com.theperfect.core.security.FileVaultKeyEnvelopeStore
 import com.theperfect.core.security.PassphraseKeyWrapper
 import com.theperfect.core.security.PassphraseWrappedDek
@@ -17,6 +18,7 @@ import java.io.File
 import java.security.MessageDigest
 import kotlin.io.path.createTempDirectory
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -156,5 +158,27 @@ class VaultBackupVerifierTest {
     val bytes = backupBytes(dir, wrappedDek(), emptyMap())
     VaultBackupVerifier { _, _ -> SnapshotInspection(integrityOk = false) }
       .verify(ByteArrayInputStream(bytes), File(dir, "staging"), passphrase.toCharArray())
+  }
+
+  @Test
+  fun outOfRangeBackupIterations_isRejectedWithVaultTamperBeforeProbeAndWipesPassphrase() {
+    val wrapped = wrappedDek()
+    for (count in listOf(0, -1, 599_999, 1_200_001, Int.MAX_VALUE)) {
+      val dir = createTempDirectory("verifier-iter-$count").toFile()
+      val bytes = backupBytes(dir, wrapped.copy(iterations = count), emptyMap())
+      val pass = passphrase.toCharArray()
+      val startNanos = System.nanoTime()
+      var thrown: VaultTamperException? = null
+      try {
+        VaultBackupVerifier { _, _ -> error("snapshot probe must not run for invalid iterations=$count") }
+          .verify(ByteArrayInputStream(bytes), File(dir, "staging"), pass)
+      } catch (e: VaultTamperException) {
+        thrown = e
+      }
+      val elapsedMs = (System.nanoTime() - startNanos) / 1_000_000L
+      assertNotNull("Expected VaultTamperException for backup iterations=$count", thrown)
+      assertTrue("Rejection for backup iterations=$count must happen before PBKDF2 (took ${elapsedMs}ms)", elapsedMs < 1_000L)
+      assertTrue("Passphrase buffer must be wiped for backup iterations=$count", pass.all { it == '\u0000' })
+    }
   }
 }
