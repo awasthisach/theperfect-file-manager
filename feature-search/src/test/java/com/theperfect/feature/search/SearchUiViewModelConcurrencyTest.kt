@@ -506,6 +506,8 @@ class SearchUiViewModelConcurrencyTest {
   @Test
   fun addExcludedFolder_whenCancelledDuringPurge_invalidatesInFlightSearch() = runTest(timeout = 10.seconds) {
     val inventory = SuspendingInventoryStore()
+    val excludedDoc = doc("/storage/private/diary.txt", "diary.txt")
+    inventory.map[excludedDoc.canonicalPath] = excludedDoc
     val searchGate = CompletableDeferred<List<IndexedFileMetadata>>()
     val purgeEntered = CompletableDeferred<Unit>()
     val purgeGate = CompletableDeferred<List<IndexedFileMetadata>>()
@@ -528,9 +530,10 @@ class SearchUiViewModelConcurrencyTest {
     purgeGate.complete(inventory.map.values.toList())
     exclusionJob.join()
 
-    searchGate.complete(listOf(doc("/storage/private/diary.txt", "diary.txt")))
+    searchGate.complete(listOf(excludedDoc))
     searchJob.join()
 
+    assertTrue(inventory.map.isEmpty())
     assertTrue(vm.uiState.value.results.isEmpty())
     assertFalse(vm.uiState.value.isSearching)
   }
