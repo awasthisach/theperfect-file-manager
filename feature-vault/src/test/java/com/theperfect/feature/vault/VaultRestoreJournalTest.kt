@@ -59,6 +59,37 @@ class VaultRestoreJournalTest {
   }
 
   @Test
+  fun recoverIfNeeded_missingBackupWithExistingTarget_requiresRecoveryAndPreservesEvidence() {
+    val d = tempDir()
+    // A present target is ambiguous: it may be the original file or the replacement.
+    val target = File(d, "vault.db").apply { writeText("POSSIBLY-NEW-DB") }
+    val missingBackup = File(d, "vault.db.restore-bak")
+    val incoming = File(d, "vault.db.restore-in").apply { writeText("NEW-INCOMING") }
+    val journalFile = File(d, "restore_journal.properties")
+    val journal = VaultRestoreJournal(journalFile)
+    journal.write(
+      VaultRestoreJournal.Record(
+        phase = VaultRestoreJournal.Phase.SWAPPING,
+        entries = listOf(
+          VaultRestoreJournal.Entry(
+            target = target,
+            bak = missingBackup,
+            hadTarget = true,
+            incoming = incoming,
+          ),
+        ),
+      ),
+    )
+
+    val result = journal.recoverIfNeeded()
+
+    assertTrue("Missing backup must not be reported as a successful rollback", result is VaultRestoreJournal.RecoveryResult.RecoveryRequired)
+    assertEquals("POSSIBLY-NEW-DB", target.readText())
+    assertTrue("Journal must remain for manual recovery", journalFile.exists())
+    assertTrue("Incoming evidence must remain for manual recovery", incoming.exists())
+  }
+
+  @Test
   fun recoverIfNeeded_corruptJournalMissingRequiredBackup_preservesRecoveryEvidence() {
     val d = tempDir()
     val db = File(d, "vault.db").apply { writeText("NEW-DB") }

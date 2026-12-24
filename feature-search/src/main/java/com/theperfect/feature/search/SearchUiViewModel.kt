@@ -10,6 +10,8 @@ import com.theperfect.core.model.search.IndexScanPolicy
 import com.theperfect.core.model.search.SearchReadinessState
 import com.theperfect.core.search.LocalFileSearchCoordinator
 import com.theperfect.core.search.ResumableIndexController
+import java.util.concurrent.atomic.AtomicLong
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -23,7 +25,7 @@ import kotlinx.coroutines.flow.update
  */
 class SearchUiViewModel(
   private val searchCoordinator: LocalFileSearchCoordinator,
-  private val indexController: ResumableIndexController,
+  val indexController: ResumableIndexController,
   private val indexControlStore: IndexControlStore,
   private val basePolicyProvider: () -> IndexScanPolicy,
   private val clockEpochMs: () -> Long = System::currentTimeMillis,
@@ -38,6 +40,9 @@ class SearchUiViewModel(
     )
   )
   val uiState: StateFlow<SearchUiState> = _uiState.asStateFlow()
+  private val searchGeneration = AtomicLong(0L)
+  private val statusGeneration = AtomicLong(0L)
+  private val indexStateGeneration = AtomicLong(0L)
 
   fun refreshAllFilesAccessStatus(): AllFilesAccessStatus {
     val status = allFilesAccessGate.currentStatus()
@@ -46,7 +51,16 @@ class SearchUiViewModel(
   }
 
   fun onQueryChanged(newQuery: String) {
-    _uiState.update { it.copy(query = newQuery, errorMessage = null) }
+    searchGeneration.incrementAndGet()
+    _uiState.update {
+      it.copy(
+        query = newQuery,
+        results = emptyList(),
+        hasSearched = false,
+        isSearching = false,
+        errorMessage = null,
+      )
+    }
   }
 
   /**
@@ -75,6 +89,8 @@ class SearchUiViewModel(
   }
 
   suspend fun refreshStatus() {
+    val statusGen = statusGeneration.incrementAndGet()
+    val indexGen = indexStateGeneration.get()
     refreshAllFilesAccessStatus()
     try {
       val checkpoint = indexControlStore.getCheckpoint()
@@ -87,6 +103,7 @@ class SearchUiViewModel(
       )
 
       _uiState.update { current ->
+        if (!isStatusCurrent(statusGen, indexGen)) return@update current
         current.copy(
           readinessState = snapshot.readiness,
           modelReadiness = snapshot.modelReadiness,
@@ -103,21 +120,27 @@ class SearchUiViewModel(
           errorMessage = null,
         )
       }
+    } catch (e: CancellationException) {
+      throw e
     } catch (e: Exception) {
-      _uiState.update {
-        it.copy(errorMessage = e.message ?: "Unable to read local index status.")
+      _uiState.update { current ->
+        if (!isStatusCurrent(statusGen, indexGen)) return@update current
+        current.copy(errorMessage = e.message ?: "Unable to read local index status.")
       }
     }
   }
 
   suspend fun submitSearch() {
+    val searchGen = searchGeneration.incrementAndGet()
+    val indexGen = indexStateGeneration.get()
     val current = _uiState.value
     val modelReadiness = searchCoordinator.activeModelReadiness()
     val effectiveSemanticMode = current.useSemanticMode &&
       modelReadiness == EmbeddingModelReadiness.READY
 
-    _uiState.update {
-      it.copy(
+    _uiState.update { state ->
+      if (!isSearchCurrent(searchGen, indexGen)) return@update state
+      state.copy(
         isSearching = true,
         errorMessage = null,
         modelReadiness = modelReadiness,
@@ -136,6 +159,7 @@ class SearchUiViewModel(
       )
 
       _uiState.update { state ->
+        if (!isSearchCurrent(searchGen, indexGen)) return@update state
         state.copy(
           readinessState = snapshot.readiness,
           modelReadiness = snapshot.modelReadiness,
@@ -153,14 +177,22 @@ class SearchUiViewModel(
           errorMessage = null,
         )
       }
+    } catch (e: CancellationException) {
+      throw e
     } catch (e: Exception) {
-      _uiState.update {
-        it.copy(
+      _uiState.update { state ->
+        if (!isSearchCurrent(searchGen, indexGen)) return@update state
+        state.copy(
           isSearching = false,
           hasSearched = true,
           results = emptyList(),
           errorMessage = e.message ?: "Local search failed.",
         )
+      }
+    } finally {
+      _uiState.update { state ->
+        if (searchGeneration.get() != searchGen || indexStateGeneration.get() != indexGen) state
+        else state.copy(isSearching = false)
       }
     }
   }
@@ -169,6 +201,7 @@ class SearchUiViewModel(
     val accessStatus = refreshAllFilesAccessStatus()
     if (accessStatus != AllFilesAccessStatus.GRANTED) return
     if (!isIndexStoreWired) return
+    val indexGen = indexStateGeneration.get()
     indexController.clearPauseRequest()
     _uiState.update {
       it.copy(
@@ -184,8 +217,10 @@ class SearchUiViewModel(
         basePolicy = basePolicyProvider(),
         nowEpochMs = clockEpochMs(),
       )
+      if (indexStateGeneration.get() != indexGen) return
       refreshStatus()
       _uiState.update { state ->
+        if (indexStateGeneration.get() != indexGen) return@update state
         state.copy(
           indexRunStatus = result.status,
           pauseReason = result.pauseReason,
@@ -194,9 +229,20 @@ class SearchUiViewModel(
           skippedFileCount = result.skippedCount,
         )
       }
+    } catch (e: CancellationException) {
+      _uiState.update { state ->
+        if (indexStateGeneration.get() != indexGen) state
+        else state.copy(
+          indexRunStatus = IndexRunStatus.PAUSED,
+          pauseReason = IndexPauseReason.USER_REQUESTED,
+          readinessState = SearchReadinessState.PARTIALLY_READY,
+        )
+      }
+      throw e
     } catch (e: Exception) {
-      _uiState.update {
-        it.copy(
+      _uiState.update { state ->
+        if (indexStateGeneration.get() != indexGen) return@update state
+        state.copy(
           indexRunStatus = IndexRunStatus.FAILED,
           errorMessage = e.message ?: "Indexing interrupted.",
         )
@@ -222,30 +268,39 @@ class SearchUiViewModel(
       _uiState.update { it.copy(errorMessage = "Folder path cannot be empty.") }
       return
     }
+    invalidateIndexConsumers()
     try {
       indexController.addExcludedFolder(folderPath = trimmed, nowEpochMs = clockEpochMs())
       refreshStatus()
+    } catch (e: CancellationException) {
+      throw e
     } catch (e: Exception) {
       _uiState.update { it.copy(errorMessage = e.message ?: "Unable to exclude folder.") }
     }
   }
 
   suspend fun removeExcludedFolder(folderPath: String) {
+    invalidateIndexConsumers()
     try {
       indexController.removeExcludedFolder(folderPath)
       refreshStatus()
+    } catch (e: CancellationException) {
+      throw e
     } catch (e: Exception) {
       _uiState.update { it.copy(errorMessage = e.message ?: "Unable to remove excluded folder.") }
     }
   }
 
   suspend fun deleteEntireIndex() {
+    invalidateIndexConsumers()
     try {
       indexController.deleteEntireIndex()
+      invalidateIndexConsumers()
       _uiState.update { current ->
         current.copy(
           results = emptyList(),
           hasSearched = false,
+          isSearching = false,
           indexedFileCount = 0,
           processedFilesCount = 0,
           totalFilesCount = 0,
@@ -257,10 +312,25 @@ class SearchUiViewModel(
           errorMessage = null,
         )
       }
+    } catch (e: CancellationException) {
+      throw e
     } catch (e: Exception) {
       _uiState.update { it.copy(errorMessage = e.message ?: "Unable to delete local index.") }
     }
   }
+
+  private fun invalidateIndexConsumers() {
+    indexStateGeneration.incrementAndGet()
+    searchGeneration.incrementAndGet()
+    statusGeneration.incrementAndGet()
+    _uiState.update { it.copy(isSearching = false) }
+  }
+
+  private fun isSearchCurrent(searchGen: Long, indexGen: Long): Boolean =
+    searchGeneration.get() == searchGen && indexStateGeneration.get() == indexGen
+
+  private fun isStatusCurrent(statusGen: Long, indexGen: Long): Boolean =
+    statusGeneration.get() == statusGen && indexStateGeneration.get() == indexGen
 
   private fun effectivePolicy(excludedFolders: List<String>): IndexScanPolicy {
     val base = basePolicyProvider()
