@@ -25,7 +25,7 @@ import kotlinx.coroutines.flow.update
  */
 class SearchUiViewModel(
   private val searchCoordinator: LocalFileSearchCoordinator,
-  private val indexController: ResumableIndexController,
+  val indexController: ResumableIndexController,
   private val indexControlStore: IndexControlStore,
   private val basePolicyProvider: () -> IndexScanPolicy,
   private val clockEpochMs: () -> Long = System::currentTimeMillis,

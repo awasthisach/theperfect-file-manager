@@ -142,6 +142,7 @@ fun ThePerfectAppShell(
           val activeSettingsViewModel = appGraph.createSettingsViewModel(
             session = session,
             onIndexMutated = { activeSearchViewModel.refreshStatus() },
+            sharedIndexController = activeSearchViewModel.indexController,
           )
           ActiveIndexViewModels(
             search = activeSearchViewModel,
