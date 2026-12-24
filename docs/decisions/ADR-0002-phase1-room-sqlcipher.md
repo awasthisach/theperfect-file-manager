@@ -12,7 +12,7 @@ Phase 1 requires a local encrypted persistence foundation (`core-data`, `core-mo
 
 ## Decision
 
-1. **Modern SQLCipher (`net.zetetic:sqlcipher-android:4.6.1`) + Room (`2.7.0`)**
+1. **Modern SQLCipher (`net.zetetic:sqlcipher-android:4.22.0`) + Room (`2.7.0`)**
    - Uses `SupportOpenHelperFactory(keyCopy, null, true)` wired via `EncryptedDatabaseFactory`.
    - Rejects empty, `< 32`-byte, or all-zero keys via `DatabaseKeyMaterial.fromBytes(...)`.
    - Single database filename `the_perfect_vault.db`; no legacy plaintext fallback.
