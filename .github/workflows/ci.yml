@@ -96,6 +96,46 @@ jobs:
       - name: Generate SBOM (CycloneDX, app runtime dependencies)
         run: ./gradlew :app:cyclonedxBom --console=plain
 
+      - name: Validate CycloneDX SBOM (JSON & XML)
+        run: |
+          python3 - <<'PY'
+          import hashlib, json, os, pathlib, xml.etree.ElementTree as ET
+          bom_json = pathlib.Path("app/build/reports/cyclonedx/bom.json")
+          bom_xml = pathlib.Path("app/build/reports/cyclonedx/bom.xml")
+          assert bom_json.is_file(), f"Missing {bom_json}"
+          assert bom_xml.is_file(), f"Missing {bom_xml}"
+          data = json.loads(bom_json.read_text(encoding="utf-8"))
+          assert data.get("bomFormat") == "CycloneDX", f"Unexpected bomFormat: {data.get('bomFormat')}"
+          assert data.get("specVersion"), "Missing specVersion in CycloneDX SBOM"
+          components = data.get("components", [])
+          assert isinstance(components, list) and len(components) > 0, "CycloneDX SBOM has zero components"
+          ET.parse(bom_xml)
+          j_sha = hashlib.sha256(bom_json.read_bytes()).hexdigest()
+          x_sha = hashlib.sha256(bom_xml.read_bytes()).hexdigest()
+          summary = (
+              f"### CycloneDX SBOM\n"
+              f"- Commit: `{os.environ.get('GITHUB_SHA', '')}`\n"
+              f"- Spec: `{data.get('specVersion')}` ({len(components)} components)\n"
+              f"- `bom.json` SHA-256: `{j_sha}`\n"
+              f"- `bom.xml` SHA-256: `{x_sha}`\n"
+          )
+          print(summary)
+          summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
+          if summary_path:
+              with open(summary_path, "a", encoding="utf-8") as fh:
+                  fh.write(summary)
+          PY
+
+      - name: Upload CycloneDX SBOM (30 days)
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: cyclonedx-sbom
+          path: |
+            app/build/reports/cyclonedx/bom.json
+            app/build/reports/cyclonedx/bom.xml
+          retention-days: 30
+          if-no-files-found: error
+
       - name: Upload Lint & Test Reports
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -106,9 +146,6 @@ jobs:
             **/build/reports/lint-results-*.xml
             **/build/reports/tests/testDebugUnitTest/**
             **/build/test-results/testDebugUnitTest/*.xml
-            app/build/reports/cyclonedx/bom.json
-            app/build/reports/cyclonedx/bom.xml
-          if-no-files-found: error
 
   instrumented:
     name: Instrumented UI smoke (emulator)
