@@ -791,4 +791,55 @@ class BrowserUiViewModelConcurrencyTest {
       assertFalse(vm.uiState.value.isLoading)
       assertNull(vm.uiState.value.errorMessage)
     }
+
+
+  @Test
+  fun refreshAccessStatus_doesNotDeleteGrantWhenPickerStartsAfterRevocationSnapshot() =
+    runTest(timeout = 10.seconds) {
+      val io = ManualQueueDispatcher(testScheduler::runCurrent)
+      val grantsFile = File(tempFolder.newFolder("fb001_refresh_picker_fence"), "saf_grants.properties")
+      val grantStore = FileSafTreeGrantStore(grantsFile)
+      val treeA = "content://com.android.externalstorage.documents/tree/primary%3ARePickedDuringRefresh"
+      grantStore.saveGrant(SafTreeGrant(treeA, "RePicked", 1_000L))
+      lateinit var vm: BrowserUiViewModel
+      var pickerTriggered = false
+      lateinit var pickJob: kotlinx.coroutines.Job
+
+      vm = BrowserUiViewModel(
+        allFilesAccessGate = AndroidAllFilesAccessGate(sdkIntProvider = { 29 }),
+        storageVolumeProvider = StorageVolumeProvider { emptyList() },
+        directDirectoryBrowser = DirectDirectoryBrowser { _, _ -> emptyList() },
+        safTreeBrowser = object : SafTreeBrowser {
+          override fun resolveRootDocumentId(treeUriString: String): String = "root"
+          override fun resolveTreeLabel(treeUriString: String): String = "RePicked"
+          override fun listChildDocuments(treeUriString: String, parentDocumentId: String): List<BrowserEntry> =
+            listOf(safEntry(treeA, "re-picked.txt"))
+          override fun reconcilePersistedGrantUris(savedGrants: List<SafTreeGrant>): List<SafTreeGrant> {
+            if (!pickerTriggered) {
+              pickerTriggered = true
+              // Simulate picker return after refresh captured its old permission snapshot,
+              // but before refresh applies its stale removal decision.
+              pickJob = launch(start = CoroutineStart.UNDISPATCHED) { vm.onSafFolderPicked(treeA) }
+              return emptyList()
+            }
+            return savedGrants
+          }
+        },
+        safTreeGrantStore = grantStore,
+        ioDispatcher = io,
+      )
+
+      val refreshJob = launch(start = CoroutineStart.UNDISPATCHED) { vm.refreshAccessStatus() }
+      assertTrue(io.runNext()) // refresh snapshot + stale permission reconciliation; starts picker
+      assertTrue(refreshJob.isCompleted)
+      io.runAll() // picker label resolution, revalidation, persistence and listing
+      assertTrue(pickJob.isCompleted)
+
+      assertEquals(listOf(treeA), grantStore.readGrants().map { it.treeUriString })
+      assertEquals(listOf(treeA), vm.uiState.value.safGrants.map { it.treeUriString })
+      assertEquals(treeA, vm.uiState.value.activeSafTreeUri)
+      assertEquals(listOf("re-picked.txt"), vm.uiState.value.entries.map { it.displayName })
+      assertFalse(vm.uiState.value.isLoading)
+      assertNull(vm.uiState.value.errorMessage)
+    }
 }

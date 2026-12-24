@@ -64,6 +64,8 @@ class BrowserUiViewModel(
   private val activeRequestTreeUri = AtomicReference<String?>(null)
   private val grantStoreLock = Any()
   private val grantRemovalVersions = HashMap<String, Long>()
+  // Fences refresh reconciliation against a picker/removal that starts after its snapshot.
+  private val grantMutationVersions = HashMap<String, Long>()
 
   suspend fun refreshAccessStatus() {
     val accessGen = accessGeneration.incrementAndGet()
@@ -120,13 +122,22 @@ class BrowserUiViewModel(
 
       BrowserAccessMode.SAF_FALLBACK -> {
         val reconciledGrants = withContext(ioDispatcher) {
-          val saved = synchronized(grantStoreLock) { safTreeGrantStore.readGrants() }
+          val (saved, mutationSnapshot) = synchronized(grantStoreLock) {
+            val grants = safTreeGrantStore.readGrants()
+            grants to grants.associate { grant ->
+              grant.treeUriString to (grantMutationVersions[grant.treeUriString] ?: 0L)
+            }
+          }
           val active = safTreeBrowser.reconcilePersistedGrantUris(saved)
           val activeUris = active.map { it.treeUriString }.toSet()
           synchronized(grantStoreLock) {
             saved.filterNot { it.treeUriString in activeUris }.forEach { revoked ->
-              bumpGrantRemovalVersionLocked(revoked.treeUriString)
-              safTreeGrantStore.removeGrant(revoked.treeUriString)
+              val uri = revoked.treeUriString
+              // A picker/removal that began after this refresh snapshot owns the newer decision.
+              if ((grantMutationVersions[uri] ?: 0L) == (mutationSnapshot[uri] ?: 0L)) {
+                bumpGrantRemovalVersionLocked(uri)
+                safTreeGrantStore.removeGrant(uri)
+              }
             }
           }
           active
@@ -186,7 +197,10 @@ class BrowserUiViewModel(
       return
     }
     val startAccessGen = accessGeneration.get()
-    val startRemoveVersion = getGrantRemovalVersion(treeUriString)
+    val startRemoveVersion = synchronized(grantStoreLock) {
+      grantMutationVersions[treeUriString] = (grantMutationVersions[treeUriString] ?: 0L) + 1L
+      grantRemovalVersions[treeUriString] ?: 0L
+    }
     val startUserListingGen = userListingGeneration.incrementAndGet()
     var activeAccessGen = startAccessGen
     var activeListingGen = adoptListingRequest(treeUriString)
@@ -339,6 +353,7 @@ class BrowserUiViewModel(
     }
     withContext(ioDispatcher) {
       synchronized(grantStoreLock) {
+        grantMutationVersions[treeUriString] = (grantMutationVersions[treeUriString] ?: 0L) + 1L
         bumpGrantRemovalVersionLocked(treeUriString)
         safTreeGrantStore.removeGrant(treeUriString)
       }
