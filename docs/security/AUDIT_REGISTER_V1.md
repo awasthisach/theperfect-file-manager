@@ -1,8 +1,8 @@
-# Security & Release Audit Register v1.1
+# Security & Release Audit Register v1.2
 
-**Repository:** `awasthisach/theperfect-file-manager`  
-**Register baseline:** `main` at `65e23e9` (post-PR #79)  
-**Updated:** 2026-12-24  
+**Repository:** `awasthisach/theperfect-file-manager`
+**Register baseline:** `main` at `95873cd` (post-PR #89)
+**Updated:** 2026-12-24
 **Scope:** Consolidated engineering register from prior audit evidence, merged PR verification, and live source review. This is not a penetration test, legal approval, or device certification.
 
 ## Status definitions
@@ -15,7 +15,7 @@
 - **TO-VERIFY** — evidence is incomplete; do not infer absence or safety.
 - **NOT-REPRODUCED** — issue could not be reproduced; test evidence attached.
 
-## Merged remediation ledger (`b42771a` → `65e23e9`)
+## Merged remediation ledger (`b42771a` → `95873cd`)
 
 | PR | Commit | Change | Status |
 |---|---|---|---|
@@ -34,6 +34,9 @@
 | #80 | `52ac0f2` | Backup exporter symlink boundary, `onEnter` no-follow & loop/broken-link tests | MERGED (CI + CodeQL green) |
 | #78 | `14fe9e0` | CycloneDX SBOM JSON/XML validation, SHA-256 summary & 30-day upload | MERGED (CI + CodeQL green) |
 | #79 | `65e23e9` | `androidx.exifinterface` `1.4.2` + `robolectric` `4.18.1` + JPEG/PNG/malformed tests | MERGED (CI + CodeQL green) |
+| #77 | `74a9b04` | Security audit register consolidated to v1.1 | MERGED (CI + CodeQL green) |
+| #88 | `c8183d9` | Restore staging SHA-256 digest binding & `CancellationException` rethrow (`COREBACKUP-002`, `RESTORE-CANCEL`) | MERGED (CI + CodeQL green) |
+| #89 | `95873cd` | SQLCipher snapshot key validation, wiped `CharArray`, sanitized attach/export/detach errors, probe key wipe & `SEC-M` contract | MERGED (CI + CodeQL green; Codex review resolved) |
 
 **Test-evidence note:** Earlier PR #76 did not preserve a red-run artifact on its original commit; subsequent failure-injection tests were added and verified in CI on `2fa36f7`.
 
@@ -42,12 +45,12 @@
 | ID | Finding / control | Status | Evidence / next action |
 |---|---|---|---|
 | CODEQL-1 | CodeQL `java/zipslip` (High) in `VaultBackupArchive.kt:101`. | CLOSED (code/CI) | Remediated in PR #87 (`d2d3e71`) with explicit `Path.normalize().startsWith` + `canonicalPath.startsWith(rootPrefix)` guards, NUL/control/drive-prefix checks, symlink segment rejection, and atomic `CREATE_NEW` open. Re-verify alert closed on GitHub Security tab. |
-| COREBACKUP-002 | Staged backup snapshot, envelope, manifest, and blobs are not cryptographically digest-bound between `stage()` and `confirmAndSwap()`. | OPEN-CODE | Confirmed in `VaultRestoreService.kt`. Next P1 remediation: record SHA-256 snapshot digest map at `stage()` and re-verify before copy/swap. |
-| RESTORE-CANCEL | Broad `catch (_: Exception)` blocks in `VaultRestoreService.stage()` / `confirmAndSwap()` could swallow `CancellationException`. | OPEN-CODE | Next P1 remediation: explicitly rethrow `CancellationException` and add cancellation tests. |
-| SQLCIPHER-KEY-LIT | `EncryptedDatabaseFactory.exportEncryptedSnapshot()` interpolates hex key literal into SQL string. | OPEN-CODE | Confirmed at `EncryptedDatabaseFactory.kt:117-119`. Next P2 remediation: sanitize exception messages, wipe temp buffers, and evaluate supported parameter binding with native SQLCipher test. |
+| COREBACKUP-002 | Staged backup snapshot, envelope, manifest, and blobs were not cryptographically digest-bound between `stage()` and `confirmAndSwap()`. | CLOSED (unit/CI) | PR #88 (`c8183d9`) records SHA-256 digests (`StagedSnapshotDigests`), rejects symlinks, and re-verifies with `MessageDigest.isEqual` before envelope read and before session close/swap; mutation tests added. |
+| RESTORE-CANCEL | Broad `catch (_: Exception)` blocks in `VaultRestoreService.stage()` / `confirmAndSwap()` could swallow `CancellationException`. | CLOSED (unit/CI) | PR #88 (`c8183d9`) explicitly rethrows `CancellationException` in `stage()` (clearing staging), `swap()`, and post-swap probe catches, with regression test. |
+| SQLCIPHER-KEY-LIT | `EncryptedDatabaseFactory.exportEncryptedSnapshot()` interpolated raw hex key literal without validation/error sanitization. | CLOSED (code/policy CI) / DEVICE | PR #89 (`95873cd`) validates `>= 32`-byte non-zero key, wipes hex `CharArray` in `finally`, sanitizes attach/export/detach `RuntimeException`s into `IOException`s, preserves primary errors, and wipes `SqlCipherSnapshotProbe` `keyCopy` on factory failure. Native SQLCipher runtime test remains DEVICE. |
 | SEC-A | File-based lockout counter is resettable by clearing app data; app restart alone does not reset it. | OPEN-OWNER | Residual limitation documented under OD-05; evaluate Keystore-bound counter as a separately scoped enhancement. |
 | SEC-B | PBKDF2 600k (bounded 600k–1.2M in `c74c26e`) is not memory-hard. | OPEN-CODE | Documented trade-off; assess Argon2id migration separately with compatibility and recovery plan. |
-| SEC-C | Broad `Throwable`/`Exception` catches across modules may swallow cancellation or fatal conditions. | OPEN-CODE | Selected paths fixed in PRs #74, #86, FB-001, FB-002; remaining restore/core audit open. |
+| SEC-C | Broad `Throwable`/`Exception` catches across modules may swallow cancellation or fatal conditions. | OPEN-CODE | Key paths fixed in PRs #74, #86, #88, FB-001, FB-002; full-repository sweep remains open for non-critical paths. |
 | SEC-D | Plaintext temporary files/cache artifacts across OCR, preview and restore paths. | TO-VERIFY | `decryptFileVerified()` stages plaintext in `.stage.tmp` and cleans on exception; verify no production misuse and orphan-file cleanup on process death. |
 | SEC-E | OCR extracted text persistence and at-rest protection. | DEVICE / TO-VERIFY | SQLCipher factory wiring exists; on-disk encryption and wrong-key rejection require native-device verification. |
 | SEC-F | Sensitive filenames, paths, tokens or secrets in first-party logs. | CLOSED (first-party static source scan) | First-party source uses minimal enum-only warning logging. Does not certify transitive third-party SDKs or runtime log capture. |
@@ -57,7 +60,7 @@
 | SEC-J | Restore journal crash recovery and staging cleanup. | CLOSED (PR #73) / OPEN adversarial tests | PR #73 (`088ce5e`) merged; expand deterministic crash-point tests across all swap/rollback phases. |
 | SEC-K | Search access policy for SAF and privacy documentation consistency. | OPEN-OWNER | SEC-007 scope/wording requires owner decision; do not infer policy. |
 | SEC-L | Vault wipe / key destruction semantics. | OPEN-OWNER | M-1 follow-up and threat-model scope require explicit owner decision. |
-| SEC-M | Streaming decryption output contract. | OPEN-CODE | Legacy V1 `Cipher.update()` can emit plaintext before final tag check; document contract explicitly and guard against direct writes to final destinations. |
+| SEC-M | Streaming decryption output contract. | CLOSED (contract documented) | PR #89 (`95873cd`) explicitly documents `decryptStream` partial-output behavior (legacy V1 `Cipher.update()` and chunked V2) and directs callers to unexposed/temporary sinks or `decryptFileVerified`. |
 | B2 | `SessionBoundIndexStores` omitted 5 delegating overrides. | CLOSED (unit/CI) | PR #85 (`3d4a590`) delegates all 5 methods with lock, stale-session invalidation, and concurrent-lock tests. |
 | B3/SET-001 | Settings cancellation swallowing, stuck busy flag, and wipe cleanup cancellation. | CLOSED (unit/CI) | PR #86 (`625be72`) rethrows cancellation, resets `isIndexBusy` in `finally`, preserves FB-002 `NonCancellable` exclusion purge, and adds `ensureActive()` checkpoints in `deleteEntireIndex()`. |
 
@@ -80,7 +83,7 @@
 | I-01 | Dependency versions pinned in version catalog. | CLOSED (static) | Dynamic versions blocked in CI (`ci.yml`). |
 | I-02 | `androidx.exifinterface` pinned at 1.0.0. | CLOSED (CI) | Upgraded to stable `1.4.2` with Robolectric `4.18.1` JPEG/PNG/malformed tests in PR #79 (`65e23e9`). |
 | I-03 | Compose BOM age / compatibility. | OPEN-CODE | Review against current Compose dependencies separately; avoid opportunistic mass upgrades. |
-| I-04 | SQLCipher version mismatch between docs and version catalog. | OPEN-DOC | Align docs with pinned `4.22.0` catalog version. |
+| I-04 | SQLCipher version mismatch between docs and version catalog. | CLOSED (docs) | Current docs (`RELEASE_READINESS.md`, `REQUIREMENTS.md`, `DATA_MAP.md`) reference `4.22.0` with CI evidence (`95873cd`, run `51687134533`); dated historical records (`PHASE_1_EVIDENCE.md`, `PLATFORM_VERIFICATION.md`, `ADR-0002`) preserve `4.6.1` with dated `4.22.0` addenda (`e448475`). |
 | I-05 | Gradle/deprecation warnings and future build compatibility. | TO-VERIFY | Capture current CI warning output and classify actionable warnings. |
 | CI-01 | GitHub Actions actions pinned to full commit SHAs. | CLOSED (static) | Verified in `ci.yml` and `codeql.yml`. |
 | CI-02 | Debug/release CI signing uses ephemeral credentials. | CLOSED (CI) | Production signing key remains owner-controlled outside CI/repo. |
@@ -88,11 +91,11 @@
 | CI-04 | CI reports artifact. | CLOSED (CI) | `if: always()` upload for lint/unit reports. |
 | CI-05 | Advanced CodeQL workflow (`java-kotlin`). | CLOSED (CI) | Active on `main`, PRs, and weekly schedule (`9f76d9e`). |
 | CI-06 | Default CodeQL disabled / single workflow. | CLOSED (prior audit evidence) | Confirm only intended CodeQL workflow remains active. |
-| CI-07 | Repository ruleset (`protect-main`). | CLOSED (API verified) | Active rules: `pull_request`, `required_status_checks`, `non_fast_forward`, `deletion`. |
+| CI-07 | Repository ruleset (`protect-main`). | CLOSED (API verified) | Active rules: `pull_request`, `required_status_checks`, `non_fast_forward`, `deletion`, `required_review_thread_resolution`. |
 | CI-08 | CodeQL alerts API accessibility. | OPEN-OWNER | Token receives HTTP 403 on alerts endpoints; grant App read permissions for automated alert triage. |
-| CI-09 | Stale Dependabot PRs. | OPEN-CODE | Review individually; do not bulk-merge. |
+| CI-09 | Stale Dependabot PRs. | CLOSED (verified) | Zero open Dependabot PRs on `main` (`95873cd`). |
 | CI-SBOM | CycloneDX SBOM generation, validation & upload. | CLOSED (CI) | PR #78 (`14fe9e0`) validates JSON/XML, records SHA-256 summary, and uploads `cyclonedx-sbom` (30 days, `if-no-files-found: error`). |
-| GOV-01 | Previous open Draft PR queue (#72–#76, #78–#80, #85–#86). | CLOSED | All synced to `main`, CI/CodeQL verified green, and merged cleanly. |
+| GOV-01 | Previous open Draft PR queue (#72–#76, #78–#80, #85–#89). | CLOSED | All synced to `main`, CI/CodeQL verified green, and merged cleanly. |
 | GOV-02 | PR #76 original red-run evidence absent. | CLOSED (noted) | Honestly recorded above; failure-injection coverage added on `2fa36f7`. |
 
 ## Privacy, backup and product claims
