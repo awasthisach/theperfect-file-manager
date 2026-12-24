@@ -149,6 +149,7 @@ class SearchUiViewModelConcurrencyTest {
       InventoryEnumerationResult(emptyList(), emptyList(), setOf("primary"))
     },
     isIndexStoreWired: Boolean = true,
+    onFileIndexed: suspend (IndexedFileMetadata) -> Unit = {},
   ): SearchUiViewModel {
     val ocr = EmptyOcrStore()
     val embeddings = EmptyEmbeddingStore()
@@ -168,6 +169,7 @@ class SearchUiViewModelConcurrencyTest {
         deviceHealthProvider = DeviceHealthProvider {
           DeviceIndexingConditions(batteryPercent = 90, isCharging = true, isThermalThrottled = false)
         },
+        onFileIndexed = onFileIndexed,
       ),
       indexControlStore = control,
       basePolicyProvider = { IndexScanPolicy(vaultRootPaths = setOf("/vault")) },
@@ -541,25 +543,27 @@ class SearchUiViewModelConcurrencyTest {
   @Test
   fun deleteEntireIndex_waitsForActiveIndexRun_andRemainsEmpty() = runTest(timeout = 10.seconds) {
     val inventory = SuspendingInventoryStore()
-    val scanEntered = CompletableDeferred<Unit>()
-    val releaseScan = CompletableDeferred<Unit>()
+    val commitEntered = CompletableDeferred<Unit>()
+    val releaseCommit = CompletableDeferred<Unit>()
     val indexedDoc = doc("/storage/docs/indexed.txt", "indexed.txt")
     val vm = buildVm(
       inventory = inventory,
       enumerator = FileInventoryEnumerator { _, _ ->
-        scanEntered.complete(Unit)
-        releaseScan.await()
         InventoryEnumerationResult(listOf(indexedDoc), emptyList(), setOf("primary"))
+      },
+      onFileIndexed = {
+        commitEntered.complete(Unit)
+        releaseCommit.await()
       },
     )
 
     val indexingJob = launch { vm.startOrResumeIndexing() }
-    scanEntered.await()
+    commitEntered.await()
     val deletionJob = launch { vm.deleteEntireIndex() }
     kotlinx.coroutines.yield()
     assertFalse("Index deletion must wait for the active index transaction", deletionJob.isCompleted)
 
-    releaseScan.complete(Unit)
+    releaseCommit.complete(Unit)
     indexingJob.join()
     deletionJob.join()
 
