@@ -6,6 +6,9 @@ import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.IOException
+import java.nio.file.AtomicMoveNotSupportedException
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import java.util.Properties
 
 /**
@@ -16,6 +19,7 @@ import java.util.Properties
  */
 class FileSafTreeGrantStore(
   private val file: File,
+  private val moveFile: (File, File) -> Unit = Companion::defaultAtomicReplace,
 ) : SafTreeGrantStore {
   private val ioLock = Any()
 
@@ -93,24 +97,38 @@ class FileSafTreeGrantStore(
     }
 
     val tempFile = File(parent ?: file.absoluteFile.parentFile, "${file.name}.tmp")
-    FileOutputStream(tempFile).use { output ->
-      properties.store(output, "The Perfect SAF tree grants")
-      output.fd.sync()
-    }
-    if (!tempFile.renameTo(file)) {
-      if (file.exists() && !file.delete()) {
-        tempFile.delete()
-        throw IOException("Failed to replace SAF grants file.")
+    try {
+      FileOutputStream(tempFile).use { output ->
+        properties.store(output, "The Perfect SAF tree grants")
+        output.fd.sync()
       }
-      if (!tempFile.renameTo(file)) {
-        tempFile.delete()
-        throw IOException("Failed to commit SAF grants file.")
-      }
+      moveFile(tempFile, file)
+    } catch (e: Exception) {
+      tempFile.delete()
+      throw e
     }
   }
 
   companion object {
     private const val KEY_COUNT = "grant.count"
     private const val MAX_GRANTS = 256
+
+    private fun defaultAtomicReplace(tempFile: File, targetFile: File) {
+      try {
+        Files.move(
+          tempFile.toPath(),
+          targetFile.toPath(),
+          StandardCopyOption.ATOMIC_MOVE,
+          StandardCopyOption.REPLACE_EXISTING,
+        )
+      } catch (_: AtomicMoveNotSupportedException) {
+        // Keep the previous store intact if the non-atomic replacement also fails.
+        Files.move(
+          tempFile.toPath(),
+          targetFile.toPath(),
+          StandardCopyOption.REPLACE_EXISTING,
+        )
+      }
+    }
   }
 }
