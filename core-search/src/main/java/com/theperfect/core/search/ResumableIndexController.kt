@@ -67,6 +67,7 @@ class ResumableIndexController(
 ) {
   private val userPauseRequested = AtomicBoolean(false)
   private val indexMutationMutex = Mutex()
+  private val activeRunCheckpointPersisted = AtomicBoolean(false)
 
   fun requestPause() {
     userPauseRequested.set(true)
@@ -139,10 +140,11 @@ class ResumableIndexController(
     nowEpochMs: Long,
   ): ResumableIndexRunResult = withContext(Dispatchers.IO) {
     indexMutationMutex.withLock {
+      activeRunCheckpointPersisted.set(false)
       try {
         runOrResumeOnCurrentDispatcher(basePolicy = basePolicy, nowEpochMs = nowEpochMs)
       } catch (cancelled: CancellationException) {
-        withContext(NonCancellable) {
+        if (activeRunCheckpointPersisted.get()) withContext(NonCancellable) {
           indexControlStore.getCheckpoint()?.takeIf { it.status == IndexRunStatus.RUNNING }?.let { checkpoint ->
             indexControlStore.saveCheckpoint(
               checkpoint.copy(
@@ -227,6 +229,7 @@ class ResumableIndexController(
     }
 
     // Persist RUNNING checkpoint before entering file loop so an abrupt crash is detectable.
+    activeRunCheckpointPersisted.set(true)
     indexControlStore.saveCheckpoint(
       IndexCheckpointRecord(
         status = IndexRunStatus.RUNNING,
