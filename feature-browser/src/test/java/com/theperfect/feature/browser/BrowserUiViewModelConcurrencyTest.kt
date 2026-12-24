@@ -842,4 +842,102 @@ class BrowserUiViewModelConcurrencyTest {
       assertFalse(vm.uiState.value.isLoading)
       assertNull(vm.uiState.value.errorMessage)
     }
+
+
+  @Test
+  fun onSafFolderPicked_whenRefreshStartsAfterAccessCheck_butBeforeSave_reAdoptsCurrentGeneration() =
+    runTest(timeout = 10.seconds) {
+      val io = ManualQueueDispatcher(testScheduler::runCurrent)
+      val grantsFile = File(tempFolder.newFolder("fb001_p2_refresh_after_check"), "saf_grants.properties")
+      val grantStore = FileSafTreeGrantStore(grantsFile)
+      val treeA = "content://com.android.externalstorage.documents/tree/primary%3ARefreshAfterCheck"
+
+      val vm = BrowserUiViewModel(
+        allFilesAccessGate = AndroidAllFilesAccessGate(sdkIntProvider = { 29 }),
+        storageVolumeProvider = StorageVolumeProvider { emptyList() },
+        directDirectoryBrowser = DirectDirectoryBrowser { _, _ -> emptyList() },
+        safTreeBrowser = object : SafTreeBrowser {
+          override fun resolveRootDocumentId(treeUriString: String): String = "root"
+          override fun resolveTreeLabel(treeUriString: String): String = "RefreshAfterCheck"
+          override fun listChildDocuments(treeUriString: String, parentDocumentId: String): List<BrowserEntry> =
+            listOf(safEntry(treeUriString, "picked-after-refresh.txt"))
+          override fun reconcilePersistedGrantUris(savedGrants: List<SafTreeGrant>): List<SafTreeGrant> =
+            savedGrants
+        },
+        safTreeGrantStore = grantStore,
+        ioDispatcher = io,
+      )
+
+      val pickJob = launch(start = CoroutineStart.UNDISPATCHED) { vm.onSafFolderPicked(treeA) }
+      assertTrue(io.runNext()) // label resolution; picker samples accessChanged=false and queues save
+
+      val refreshJob = launch(start = CoroutineStart.UNDISPATCHED) { vm.refreshAccessStatus() }
+      assertTrue(io.runLast()) // refresh snapshots the store before the queued saveGrant
+      assertTrue(refreshJob.isCompleted)
+      assertTrue(grantStore.readGrants().isEmpty())
+
+      io.runAll() // saveGrant completes; picker must detect the newer access generation and re-adopt
+      assertTrue(pickJob.isCompleted)
+      assertEquals(listOf(treeA), grantStore.readGrants().map { it.treeUriString })
+      assertEquals(listOf(treeA), vm.uiState.value.safGrants.map { it.treeUriString })
+      assertEquals(treeA, vm.uiState.value.activeSafTreeUri)
+      assertEquals(listOf("picked-after-refresh.txt"), vm.uiState.value.entries.map { it.displayName })
+      assertFalse(vm.uiState.value.isLoading)
+      assertNull(vm.uiState.value.errorMessage)
+    }
+
+  @Test
+  fun refreshAccessStatus_revokedTreeADoesNotClearNewerTreeBLoadingState() = runTest(timeout = 10.seconds) {
+    val io = ManualQueueDispatcher(testScheduler::runCurrent)
+    val grantsFile = File(tempFolder.newFolder("fb001_p2_preserve_new_loading"), "saf_grants.properties")
+    val grantStore = FileSafTreeGrantStore(grantsFile)
+    val treeA = "content://com.android.externalstorage.documents/tree/primary%3AOldA"
+    val treeB = "content://com.android.externalstorage.documents/tree/primary%3ANewerB"
+    val grantA = SafTreeGrant(treeA, "OldA", 1_000L)
+    val grantB = SafTreeGrant(treeB, "NewerB", 2_000L)
+    grantStore.saveGrant(grantA)
+    grantStore.saveGrant(grantB)
+
+    val vm = BrowserUiViewModel(
+      allFilesAccessGate = AndroidAllFilesAccessGate(sdkIntProvider = { 29 }),
+      storageVolumeProvider = StorageVolumeProvider { emptyList() },
+      directDirectoryBrowser = DirectDirectoryBrowser { _, _ -> emptyList() },
+      safTreeBrowser = object : SafTreeBrowser {
+        override fun resolveRootDocumentId(treeUriString: String): String = "root"
+        override fun resolveTreeLabel(treeUriString: String): String =
+          if (treeUriString == treeA) "OldA" else "NewerB"
+        override fun listChildDocuments(treeUriString: String, parentDocumentId: String): List<BrowserEntry> =
+          listOf(safEntry(treeUriString, "newer-b.txt"))
+        override fun reconcilePersistedGrantUris(savedGrants: List<SafTreeGrant>): List<SafTreeGrant> =
+          savedGrants.filter { it.treeUriString == treeB }
+      },
+      safTreeGrantStore = grantStore,
+      ioDispatcher = io,
+    )
+
+    val initialJob = launch(start = CoroutineStart.UNDISPATCHED) { vm.openSafGrant(grantA) }
+    io.runAll()
+    assertTrue(initialJob.isCompleted)
+    assertEquals(treeA, vm.uiState.value.activeSafTreeUri)
+
+    // Refresh invalidates old requests; B starts after that invalidation but before refresh
+    // reconciliation publishes. A is still the displayed folder while B is loading.
+    val refreshJob = launch(start = CoroutineStart.UNDISPATCHED) { vm.refreshAccessStatus() }
+    val newerListingJob = launch(start = CoroutineStart.UNDISPATCHED) { vm.openSafGrant(grantB) }
+    assertTrue(vm.uiState.value.isLoading)
+
+    assertTrue(io.runNext()) // refresh reconciliation completes first
+    assertTrue(refreshJob.isCompleted)
+    assertTrue("Revoked A's stale folder data must be cleared", vm.uiState.value.entries.isEmpty())
+    assertNull(vm.uiState.value.activeSafTreeUri)
+    assertTrue("Newer B listing must remain loading after refresh clears A", vm.uiState.value.isLoading)
+
+    io.runAll()
+    assertTrue(newerListingJob.isCompleted)
+    assertEquals(treeB, vm.uiState.value.activeSafTreeUri)
+    assertEquals(listOf("newer-b.txt"), vm.uiState.value.entries.map { it.displayName })
+    assertFalse(vm.uiState.value.isLoading)
+    assertNull(vm.uiState.value.errorMessage)
+  }
+
 }

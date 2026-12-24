@@ -156,8 +156,10 @@ class BrowserUiViewModel(
               activeSafTreeUri = if (clearRevokedActive) null else current.activeSafTreeUri,
               breadcrumbs = if (clearRevokedActive) emptyList() else current.breadcrumbs,
               entries = if (clearRevokedActive) emptyList() else current.entries,
-              isLoading = if (clearRevokedActive) false else current.isLoading,
-              errorMessage = if (clearRevokedActive) null else current.errorMessage,
+              // This refresh invalidated only requests that predated it. A newer listing
+              // may have started while reconciliation was suspended; preserve its loading state.
+              isLoading = current.isLoading,
+              errorMessage = current.errorMessage,
             )
           } else {
             current.copy(
@@ -256,11 +258,29 @@ class BrowserUiViewModel(
         }
       }
       if (!persisted) return
-      if (accessChanged && userListingGeneration.get() == startUserListingGen &&
-        getGrantRemovalVersion(treeUriString) == startRemoveVersion
+      // A refresh may start after accessChanged was sampled but before saveGrant completes.
+      // Recheck after the write: if refresh began before the write, its earlier store snapshot
+      // may not contain this grant, so the picker must re-adopt the current access generation.
+      val postPersistAccessGen = accessGeneration.get()
+      if (postPersistAccessGen != activeAccessGen &&
+        userListingGeneration.get() == startUserListingGen &&
+        getGrantRemovalVersion(treeUriString) == startRemoveVersion &&
+        (activeRequestTreeUri.get() == null || activeRequestTreeUri.get() == treeUriString)
       ) {
+        val stillPermitted = withContext(ioDispatcher) {
+          safTreeBrowser.reconcilePersistedGrantUris(listOf(grant))
+            .any { it.treeUriString == treeUriString }
+        }
+        if (!stillPermitted) return
         activeAccessGen = accessGeneration.get()
-        activeListingGen = adoptListingRequest(treeUriString)
+        if (userListingGeneration.get() == startUserListingGen &&
+          getGrantRemovalVersion(treeUriString) == startRemoveVersion &&
+          (activeRequestTreeUri.get() == null || activeRequestTreeUri.get() == treeUriString)
+        ) {
+          activeListingGen = adoptListingRequest(treeUriString)
+        } else {
+          return
+        }
       }
       if (!isListingCurrent(activeListingGen, activeAccessGen, BrowserAccessMode.SAF_FALLBACK)) {
         return
