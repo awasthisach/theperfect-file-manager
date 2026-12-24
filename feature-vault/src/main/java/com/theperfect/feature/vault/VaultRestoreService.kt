@@ -10,9 +10,23 @@ import com.theperfect.core.security.VaultBlobCipher
 import com.theperfect.core.security.VaultKeyEnvelopes
 import com.theperfect.core.security.VaultPassphraseMismatchException
 import java.io.File
+import java.io.FileInputStream
 import java.io.IOException
 import java.io.InputStream
+import java.nio.file.Files
+import java.nio.file.LinkOption
+import java.security.MessageDigest
 import java.util.Arrays
+import java.util.TreeMap
+import kotlinx.coroutines.CancellationException
+
+private data class StagedSnapshotDigests(
+  val attemptId: Long,
+  val snapshotSha256: ByteArray,
+  val envelopeSha256: ByteArray,
+  val manifestSha256: ByteArray?,
+  val blobSha256ByPath: Map<String, ByteArray>,
+)
 
 sealed interface VaultRestoreStageResult {
   data class Verified(val blobCount: Int) : VaultRestoreStageResult
@@ -85,6 +99,8 @@ class VaultRestoreService(
   )
   private var hasVerifiedStaging = false
   private var pendingBlobCount = 0
+  private var nextAttemptId = 0L
+  private var verifiedSnapshotDigests: StagedSnapshotDigests? = null
 
   fun checkLockout(): VaultLockoutStatus = lockoutController.currentStatus()
 
@@ -113,6 +129,9 @@ class VaultRestoreService(
       clearStagingLocked()
       val verified = try {
         verifier.verify(input, stagingDir, passphrase)
+      } catch (e: CancellationException) {
+        clearStagingLocked()
+        throw e
       } catch (_: VaultPassphraseMismatchException) {
         clearStagingLocked()
         val updated = lockoutController.recordFailedAttempt()
@@ -131,8 +150,18 @@ class VaultRestoreService(
         clearStagingLocked()
         return@synchronized VaultRestoreStageResult.Invalid("Backup फ़ाइल पढ़ी नहीं जा सकी।")
       }
+      val digests = try {
+        captureStagedSnapshotDigestsLocked(++nextAttemptId)
+      } catch (e: CancellationException) {
+        clearStagingLocked()
+        throw e
+      } catch (_: Exception) {
+        clearStagingLocked()
+        return@synchronized VaultRestoreStageResult.Invalid("Staged backup की integrity रिकॉर्ड नहीं हो सकी।")
+      }
       hasVerifiedStaging = true
       pendingBlobCount = verified.blobCount
+      verifiedSnapshotDigests = digests
       VaultRestoreStageResult.Verified(verified.blobCount)
     } finally {
       Arrays.fill(passphrase, '\u0000')
@@ -149,7 +178,9 @@ class VaultRestoreService(
         clearStagingLocked()
         return@synchronized VaultRestoreOutcome.LockedOut(lockout)
       }
-      if (!hasVerifiedStaging) {
+      val expectedDigests = verifiedSnapshotDigests
+      if (!hasVerifiedStaging || expectedDigests == null) {
+        clearStagingLocked()
         return@synchronized VaultRestoreOutcome.FailedRolledBack("कोई सत्यापित backup तैयार नहीं है।")
       }
 
@@ -181,13 +212,22 @@ class VaultRestoreService(
 
       val stagedSnapshot = File(stagingDir, "db/vault_snapshot.db")
       val stagedEnvelope = File(stagingDir, "keys/key_envelopes.properties")
-      val stagedBlobs = File(stagingDir, "blobs").apply { mkdirs() }
+      val stagedBlobs = File(stagingDir, "blobs")
+      if (!stagedSnapshot.isFile || !stagedEnvelope.isFile) {
+        clearStagingLocked()
+        return@synchronized VaultRestoreOutcome.FailedRolledBack("Staged backup अधूरा है।")
+      }
+      if (!verifyStagedSnapshotDigestsLocked(expectedDigests)) {
+        clearStagingLocked()
+        return@synchronized VaultRestoreOutcome.FailedRolledBack("Staged backup बदल गया है; restore रोका गया।")
+      }
+
       val wrapped = try {
         FileVaultKeyEnvelopeStore(stagedEnvelope).read()?.passphraseWrappedDek
       } catch (_: CorruptedKeyEnvelopeException) {
         null
       }
-      if (!stagedSnapshot.isFile || wrapped == null) {
+      if (wrapped == null) {
         clearStagingLocked()
         return@synchronized VaultRestoreOutcome.FailedRolledBack("Staged backup अधूरा है।")
       }
@@ -203,6 +243,15 @@ class VaultRestoreService(
         return@synchronized VaultRestoreOutcome.InvalidPassphrase(updated)
       }
       dbKey = key
+
+      // COREBACKUP-002: अंतिम copy/swap से ठीक पहले सभी staged digests फिर से सत्यापित करें।
+      if (!verifyStagedSnapshotDigestsLocked(expectedDigests)) {
+        clearStagingLocked()
+        return@synchronized VaultRestoreOutcome.FailedRolledBack("Staged backup बदल गया है; restore रोका गया।")
+      }
+      if (!stagedBlobs.exists()) {
+        stagedBlobs.mkdirs()
+      }
 
       // सिर्फ़ passphrase वाला envelope लिखा जाता है। Backup में आए किसी भी Keystore wrap को
       // live envelope में नहीं जाने दिया जाता।
@@ -234,6 +283,8 @@ class VaultRestoreService(
 
       val outcome = try {
         VaultRestoreSwap(swapMoveFn).swap(replacements)
+      } catch (e: CancellationException) {
+        throw e
       } catch (rollbackFailed: VaultRollbackFailedException) {
         preserveRecoveryArtifacts = true
         onRestoreStateChanged()
@@ -252,6 +303,8 @@ class VaultRestoreService(
       val probeKey = key.copyOf()
       val liveOk = try {
         snapshotPasses(liveDbFile, probeKey)
+      } catch (e: CancellationException) {
+        throw e
       } catch (_: Exception) {
         false
       } finally {
@@ -310,9 +363,103 @@ class VaultRestoreService(
     return temp
   }
 
+  private fun captureStagedSnapshotDigestsLocked(attemptId: Long): StagedSnapshotDigests {
+    val snapshotFile = File(stagingDir, "db/vault_snapshot.db")
+    val envelopeFile = File(stagingDir, "keys/key_envelopes.properties")
+    val manifestFile = File(stagingDir, "manifest.txt")
+    val blobsDir = File(stagingDir, "blobs")
+
+    if (!Files.isRegularFile(snapshotFile.toPath(), LinkOption.NOFOLLOW_LINKS) ||
+      !Files.isRegularFile(envelopeFile.toPath(), LinkOption.NOFOLLOW_LINKS)
+    ) {
+      throw IOException("Staged snapshot or envelope is not a regular file.")
+    }
+    val manifestDigest = if (manifestFile.exists() || Files.isSymbolicLink(manifestFile.toPath())) {
+      if (!Files.isRegularFile(manifestFile.toPath(), LinkOption.NOFOLLOW_LINKS)) {
+        throw IOException("Staged manifest is not a regular file.")
+      }
+      sha256File(manifestFile)
+    } else {
+      null
+    }
+
+    val blobDigests = TreeMap<String, ByteArray>()
+    if (blobsDir.exists() || Files.isSymbolicLink(blobsDir.toPath())) {
+      if (Files.isSymbolicLink(blobsDir.toPath()) || !blobsDir.isDirectory) {
+        throw IOException("Staged blobs directory is invalid.")
+      }
+      val canonicalBlobsRoot = blobsDir.canonicalFile.toPath()
+      blobsDir.walkTopDown()
+        .onEnter { dir ->
+          if (dir == blobsDir) return@onEnter true
+          if (Files.isSymbolicLink(dir.toPath()) || !dir.canonicalFile.toPath().startsWith(canonicalBlobsRoot)) {
+            throw IOException("Staged blobs directory contains unsafe symlink.")
+          }
+          true
+        }
+        .forEach { file ->
+          if (file == blobsDir) return@forEach
+          val path = file.toPath()
+          if (Files.isSymbolicLink(path)) {
+            throw IOException("Staged blobs directory contains symbolic link.")
+          }
+          if (Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) {
+            val rel = file.relativeTo(blobsDir).invariantSeparatorsPath
+            blobDigests[rel] = sha256File(file)
+          }
+        }
+    }
+
+    return StagedSnapshotDigests(
+      attemptId = attemptId,
+      snapshotSha256 = sha256File(snapshotFile),
+      envelopeSha256 = sha256File(envelopeFile),
+      manifestSha256 = manifestDigest,
+      blobSha256ByPath = blobDigests,
+    )
+  }
+
+  private fun verifyStagedSnapshotDigestsLocked(expected: StagedSnapshotDigests): Boolean {
+    val actual = try {
+      captureStagedSnapshotDigestsLocked(expected.attemptId)
+    } catch (e: CancellationException) {
+      throw e
+    } catch (_: Exception) {
+      return false
+    }
+    if (!MessageDigest.isEqual(expected.snapshotSha256, actual.snapshotSha256)) return false
+    if (!MessageDigest.isEqual(expected.envelopeSha256, actual.envelopeSha256)) return false
+    val expectedManifest = expected.manifestSha256
+    val actualManifest = actual.manifestSha256
+    if ((expectedManifest == null) != (actualManifest == null)) return false
+    if (expectedManifest != null && actualManifest != null && !MessageDigest.isEqual(expectedManifest, actualManifest)) {
+      return false
+    }
+    if (expected.blobSha256ByPath.keys != actual.blobSha256ByPath.keys) return false
+    for ((rel, expectedDigest) in expected.blobSha256ByPath) {
+      val actualDigest = actual.blobSha256ByPath[rel] ?: return false
+      if (!MessageDigest.isEqual(expectedDigest, actualDigest)) return false
+    }
+    return true
+  }
+
+  private fun sha256File(file: File): ByteArray {
+    val digest = MessageDigest.getInstance("SHA-256")
+    val buffer = ByteArray(64 * 1024)
+    FileInputStream(file).use { input ->
+      while (true) {
+        val read = input.read(buffer)
+        if (read == -1) break
+        if (read > 0) digest.update(buffer, 0, read)
+      }
+    }
+    return digest.digest()
+  }
+
   private fun clearStagingLocked() {
     hasVerifiedStaging = false
     pendingBlobCount = 0
+    verifiedSnapshotDigests = null
     if (stagingDir.exists()) {
       stagingDir.deleteRecursively()
     }
