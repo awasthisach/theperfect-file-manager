@@ -51,7 +51,16 @@ class SearchUiViewModel(
   }
 
   fun onQueryChanged(newQuery: String) {
-    _uiState.update { it.copy(query = newQuery, errorMessage = null) }
+    searchGeneration.incrementAndGet()
+    _uiState.update {
+      it.copy(
+        query = newQuery,
+        results = emptyList(),
+        hasSearched = false,
+        isSearching = false,
+        errorMessage = null,
+      )
+    }
   }
 
   /**
@@ -180,6 +189,11 @@ class SearchUiViewModel(
           errorMessage = e.message ?: "Local search failed.",
         )
       }
+    } finally {
+      _uiState.update { state ->
+        if (searchGeneration.get() != searchGen || indexStateGeneration.get() != indexGen) state
+        else state.copy(isSearching = false)
+      }
     }
   }
 
@@ -216,6 +230,14 @@ class SearchUiViewModel(
         )
       }
     } catch (e: CancellationException) {
+      _uiState.update { state ->
+        if (indexStateGeneration.get() != indexGen) state
+        else state.copy(
+          indexRunStatus = IndexRunStatus.PAUSED,
+          pauseReason = IndexPauseReason.USER_REQUESTED,
+          readinessState = SearchReadinessState.PARTIALLY_READY,
+        )
+      }
       throw e
     } catch (e: Exception) {
       _uiState.update { state ->
@@ -246,9 +268,9 @@ class SearchUiViewModel(
       _uiState.update { it.copy(errorMessage = "Folder path cannot be empty.") }
       return
     }
+    invalidateIndexConsumers()
     try {
       indexController.addExcludedFolder(folderPath = trimmed, nowEpochMs = clockEpochMs())
-      invalidateIndexConsumers()
       refreshStatus()
     } catch (e: CancellationException) {
       throw e
@@ -258,9 +280,9 @@ class SearchUiViewModel(
   }
 
   suspend fun removeExcludedFolder(folderPath: String) {
+    invalidateIndexConsumers()
     try {
       indexController.removeExcludedFolder(folderPath)
-      invalidateIndexConsumers()
       refreshStatus()
     } catch (e: CancellationException) {
       throw e
@@ -301,6 +323,7 @@ class SearchUiViewModel(
     indexStateGeneration.incrementAndGet()
     searchGeneration.incrementAndGet()
     statusGeneration.incrementAndGet()
+    _uiState.update { it.copy(isSearching = false) }
   }
 
   private fun isSearchCurrent(searchGen: Long, indexGen: Long): Boolean =
