@@ -82,6 +82,23 @@ private class SessionBoundFileInventoryStore<S : Closeable>(
   override suspend fun getAllIndexedFiles(): List<IndexedFileMetadata> =
     access.runSuspending { it.fileInventoryStore.getAllIndexedFiles() }
 
+  override suspend fun countIndexedFiles(): Int =
+    access.runSuspending { it.fileInventoryStore.countIndexedFiles() }
+
+  override suspend fun getIndexedFilesByPaths(
+    canonicalPaths: Collection<String>,
+  ): List<IndexedFileMetadata> =
+    access.runSuspending { it.fileInventoryStore.getIndexedFilesByPaths(canonicalPaths) }
+
+  override suspend fun searchByDisplayName(
+    query: String,
+    limit: Int,
+    afterCanonicalPath: String,
+  ): List<IndexedFileMetadata> =
+    access.runSuspending {
+      it.fileInventoryStore.searchByDisplayName(query, limit, afterCanonicalPath)
+    }
+
   override suspend fun upsertFile(record: IndexedFileMetadata) {
     access.runSuspending { it.fileInventoryStore.upsertFile(record) }
   }
@@ -106,6 +123,15 @@ private class SessionBoundOcrTextStore<S : Closeable>(
 
   override suspend fun getAllOcrRecords(): List<OcrTextRecord> =
     access.runSuspending { it.ocrTextStore.getAllOcrRecords() }
+
+  override suspend fun searchReadyByExtractedText(
+    query: String,
+    limit: Int,
+    afterCanonicalPath: String,
+  ): List<OcrTextRecord> =
+    access.runSuspending {
+      it.ocrTextStore.searchReadyByExtractedText(query, limit, afterCanonicalPath)
+    }
 
   override suspend fun upsertOcrRecord(record: OcrTextRecord) {
     access.runSuspending { it.ocrTextStore.upsertOcrRecord(record) }
@@ -143,6 +169,9 @@ private class SessionBoundEmbeddingIndexStore<S : Closeable>(
       it.embeddingIndexStore.forEachEmbeddingByModality(modality, visit)
     }
   }
+
+  override suspend fun countEmbeddedFiles(): Int =
+    access.runSuspending { it.embeddingIndexStore.countEmbeddedFiles() }
 
   override suspend fun replaceEmbeddingsForFile(
     canonicalPath: String,

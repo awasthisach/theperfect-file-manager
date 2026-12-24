@@ -165,8 +165,8 @@ class PassphraseKeyWrapper(
   private val secureRandom: SecureRandom = SecureRandom(),
 ) {
   init {
-    require(iterations >= MIN_ITERATIONS_FLOOR) {
-      "PBKDF2 iteration count must be at least $MIN_ITERATIONS_FLOOR."
+    require(iterations in MIN_ITERATIONS_FLOOR..MAX_ITERATIONS_CEILING) {
+      "PBKDF2 iteration count must be in $MIN_ITERATIONS_FLOOR..$MAX_ITERATIONS_CEILING."
     }
   }
 
@@ -211,7 +211,7 @@ class PassphraseKeyWrapper(
       Arrays.fill(passphrase, '\u0000')
       throw VaultTamperException("Unsupported KDF algorithm in passphrase envelope.")
     }
-    if (wrapped.iterations < MIN_ITERATIONS_FLOOR || wrapped.salt.size < SALT_BYTES) {
+    if (wrapped.iterations !in MIN_ITERATIONS_FLOOR..MAX_ITERATIONS_CEILING || wrapped.salt.size < SALT_BYTES) {
       Arrays.fill(passphrase, '\u0000')
       throw VaultTamperException("Invalid KDF parameters in passphrase envelope.")
     }
@@ -263,6 +263,9 @@ class PassphraseKeyWrapper(
     const val KDF_ALGORITHM: String = "PBKDF2WithHmacSHA256"
     const val DEFAULT_ITERATIONS: Int = 600_000
     const val MIN_ITERATIONS_FLOOR: Int = 600_000
+    // Upper bound preventing CPU DoS from attacker-supplied PBKDF2 iteration counts (CORESEC-001).
+    // Set to 2x DEFAULT_ITERATIONS; all historical envelopes and backups created by this app use 600,000.
+    const val MAX_ITERATIONS_CEILING: Int = 1_200_000
     const val SALT_BYTES: Int = 16
     private val PASSPHRASE_WRAP_AAD: ByteArray = "the_perfect_vault_dek_v1|passphrase".toByteArray(Charsets.UTF_8)
   }

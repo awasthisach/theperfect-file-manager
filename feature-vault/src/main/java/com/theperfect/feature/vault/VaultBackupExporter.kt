@@ -7,8 +7,8 @@ import com.theperfect.core.security.PassphraseWrappedDek
 import com.theperfect.core.security.VaultKeyEnvelopes
 import java.io.File
 import java.io.OutputStream
-
 import java.nio.file.Files
+import java.nio.file.LinkOption
 
 /**
  * Vault का encrypted backup archive बनाता है। इसमें जाते हैं: SQLCipher snapshot, vault blobs
@@ -46,10 +46,31 @@ internal class VaultBackupExporter(
     }
   }
 
+  /**
+   * Only regular, non-symlink files canonically contained by the blob root may enter an archive.
+   * NOFOLLOW_LINKS prevents a symlink itself from being classified as a regular file; the
+   * canonical containment check also rejects files reached through symlinked parent directories.
+   */
   private fun blobEntries(): List<BackupEntry> {
     if (!vaultBlobsDir.isDirectory) return emptyList()
+    val canonicalRoot = vaultBlobsDir.canonicalFile.toPath()
     return vaultBlobsDir.walkTopDown()
-      .filter { it.isFile && !it.name.startsWith(".") && !it.name.endsWith(".tmp") }
+      .onEnter { dir ->
+        if (dir == vaultBlobsDir) return@onEnter true
+        val dirPath = dir.toPath()
+        !Files.isSymbolicLink(dirPath) &&
+          runCatching { dir.canonicalFile.toPath().startsWith(canonicalRoot) }
+            .getOrDefault(false)
+      }
+      .filter { file ->
+        val path = file.toPath()
+        !file.name.startsWith(".") &&
+          !file.name.endsWith(".tmp") &&
+          !Files.isSymbolicLink(path) &&
+          Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS) &&
+          runCatching { path.toFile().canonicalFile.toPath().startsWith(canonicalRoot) }
+            .getOrDefault(false)
+      }
       .map { BackupEntry("blobs/" + it.relativeTo(vaultBlobsDir).invariantSeparatorsPath, it) }
       .toList()
   }
