@@ -41,6 +41,12 @@ class VaultSearchSettingsSessionWiringTest {
       appGraph.contains("session?.let(::sessionBoundIndexStores)"),
     )
     assertTrue(
+      "Settings must reuse Search's controller so both operate under one store-scoped mutex",
+      appShell.contains("sharedIndexController = activeSearchViewModel.indexController") &&
+        appGraph.contains("sharedIndexController: ResumableIndexController?") &&
+        appGraph.contains("indexController = sharedIndexController ?: if (allStoresPresent)"),
+    )
+    assertTrue(
       "AppShell must switch to an unwired Search ViewModel when no session is active",
       appShell.contains("createUnwiredSearchViewModel()"),
     )
