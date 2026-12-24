@@ -12,6 +12,7 @@ import com.theperfect.core.model.search.OcrReadinessState
 import com.theperfect.core.model.search.OcrTextRecord
 import com.theperfect.core.model.search.OcrTextStore
 import com.theperfect.core.model.security.VaultLockedException
+import com.theperfect.core.model.security.VaultUnlockOutcome
 import com.theperfect.core.security.FileLockoutStateStore
 import com.theperfect.core.security.FileVaultKeyEnvelopeStore
 import com.theperfect.core.security.KeystoreKekProvider
@@ -22,11 +23,20 @@ import com.theperfect.core.security.VaultKeyManager
 import com.theperfect.feature.vault.VaultSessionController
 import java.io.Closeable
 import java.io.File
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import javax.crypto.Cipher
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Rule
 import org.junit.Test
@@ -35,7 +45,7 @@ import org.junit.rules.TemporaryFolder
 /**
  * Verifies SessionBoundIndexStores delegates all optimized store methods directly to the
  * active session's underlying store (instead of falling through to full-table getAll*() defaults)
- * and enforces VaultLockedException after lock.
+ * and enforces VaultLockedException after lock, session replacement, and concurrent lock.
  */
 class SessionBoundIndexStoresDelegationTest {
 
@@ -45,25 +55,7 @@ class SessionBoundIndexStoresDelegationTest {
   @Test
   fun sessionBoundStores_delegateQueryAndCountMethodsWithoutFullTableScans_andRejectAfterLock() =
     runBlocking {
-      val securityDir = tempFolder.newFolder("b2_security")
-      val keyManager = VaultKeyManager(
-        keystoreKekProvider = NoOpKeystoreKekProvider(),
-        passphraseKeyWrapper = PassphraseKeyWrapper(),
-        envelopeStore = FileVaultKeyEnvelopeStore(File(securityDir, "key_envelopes.properties")),
-        lockoutController = PersistedVaultLockoutController(
-          store = FileLockoutStateStore(File(securityDir, "lockout_state.properties")),
-        ),
-      )
-
-      val sessions = mutableListOf<RecordingSession>()
-      val controller = VaultSessionController(
-        keyManager = keyManager,
-        sessionOpener = { _ ->
-          RecordingSession().also(sessions::add)
-        },
-        monotonicClock = { 10_000L },
-      )
-      val passphrase = "b2-delegation-test-passphrase".toCharArray()
+      val (controller, sessions, passphrase) = newPassphraseController("b2_security")
 
       try {
         controller.initializeWithPassphraseOnly(passphrase.copyOf(), nowElapsedMs = 10_000L)
@@ -117,6 +109,132 @@ class SessionBoundIndexStoresDelegationTest {
       }
     }
 
+  @Test
+  fun sessionBoundStores_rejectStaleSessionAfterReunlock_withoutTouchingNewSession() =
+    runBlocking {
+      val (controller, sessions, passphrase) = newPassphraseController("b2_session_invalidation")
+
+      try {
+        controller.initializeWithPassphraseOnly(passphrase.copyOf(), nowElapsedMs = 10_000L)
+        val session1 = sessions[0]
+        val staleStores = sessionBoundIndexStores(controller, session1) { it.indexStores }
+
+        controller.lock(nowElapsedMs = 10_001L)
+        assertTrue(session1.closed.get())
+
+        val unlockOutcome = controller.unlockWithPassphrase(
+          passphrase.copyOf(),
+          nowElapsedMs = 10_002L,
+        )
+        assertTrue(unlockOutcome is VaultUnlockOutcome.Success)
+        val session2 = sessions[1]
+        val activeStores = sessionBoundIndexStores(controller, session2) { it.indexStores }
+
+        assertVaultLocked { staleStores.fileInventoryStore.countIndexedFiles() }
+        assertVaultLocked { staleStores.fileInventoryStore.getIndexedFilesByPaths(listOf("/a")) }
+        assertVaultLocked { staleStores.fileInventoryStore.searchByDisplayName("report", 10, "") }
+        assertVaultLocked { staleStores.ocrTextStore.searchReadyByExtractedText("invoice", 10, "") }
+        assertVaultLocked { staleStores.embeddingIndexStore.countEmbeddedFiles() }
+
+        assertEquals(0, session2.inventoryStore.countCalls)
+        assertEquals(null, session2.inventoryStore.lastByPathsArg)
+        assertEquals(null, session2.inventoryStore.lastSearchArgs)
+        assertEquals(null, session2.ocrStore.lastSearchArgs)
+        assertEquals(0, session2.embeddingStore.countCalls)
+
+        assertEquals(7, activeStores.fileInventoryStore.countIndexedFiles())
+        assertEquals(1, session2.inventoryStore.countCalls)
+      } finally {
+        controller.close()
+        passphrase.fill('\u0000')
+      }
+    }
+
+  @Test
+  fun sessionBoundStores_concurrentQueryAndLock_drainsInFlightAndRejectsSubsequentCalls() =
+    runBlocking {
+      val (controller, sessions, passphrase) = newPassphraseController("b2_concurrent_lock")
+
+      try {
+        controller.initializeWithPassphraseOnly(passphrase.copyOf(), nowElapsedMs = 10_000L)
+        val session = sessions.single()
+        val stores = sessionBoundIndexStores(controller, session) { it.indexStores }
+
+        val queryEntered = CountDownLatch(1)
+        val allowQueryFinish = CountDownLatch(1)
+        val generationBeforeLock = controller.sessionGeneration.value
+        session.inventoryStore.onCountIndexedFiles = {
+          queryEntered.countDown()
+          assertTrue(
+            "Timed out waiting to release in-flight query.",
+            allowQueryFinish.await(5, TimeUnit.SECONDS),
+          )
+        }
+
+        val inFlightQuery = async(Dispatchers.IO) {
+          stores.fileInventoryStore.countIndexedFiles()
+        }
+        assertTrue(
+          "In-flight query never entered underlying store.",
+          queryEntered.await(5, TimeUnit.SECONDS),
+        )
+
+        val lockFinished = CompletableDeferred<Unit>()
+        val lockJob = async(Dispatchers.IO) {
+          controller.lock(nowElapsedMs = 10_001L)
+          lockFinished.complete(Unit)
+        }
+
+        withTimeout(5_000L) {
+          while (controller.sessionGeneration.value == generationBeforeLock) {
+            Thread.yield()
+          }
+        }
+        assertFalse("Session must not close while in-flight query is running.", session.closed.get())
+        assertFalse("lock() must wait for in-flight query to drain.", lockFinished.isCompleted)
+
+        val subsequentQuery = async(Dispatchers.IO) {
+          assertVaultLocked { stores.fileInventoryStore.searchByDisplayName("report", 10, "") }
+        }
+
+        allowQueryFinish.countDown()
+        assertEquals(7, inFlightQuery.await())
+        lockJob.await()
+        subsequentQuery.await()
+        assertTrue("Session must close after in-flight query drains.", session.closed.get())
+        assertEquals(null, session.inventoryStore.lastSearchArgs)
+
+        assertVaultLocked { stores.fileInventoryStore.countIndexedFiles() }
+        assertEquals(1, session.inventoryStore.countCalls)
+      } finally {
+        controller.close()
+        passphrase.fill('\u0000')
+      }
+    }
+
+  private fun newPassphraseController(
+    dirName: String,
+  ): Triple<VaultSessionController<RecordingSession>, MutableList<RecordingSession>, CharArray> {
+    val securityDir = tempFolder.newFolder(dirName)
+    val keyManager = VaultKeyManager(
+      keystoreKekProvider = NoOpKeystoreKekProvider(),
+      passphraseKeyWrapper = PassphraseKeyWrapper(),
+      envelopeStore = FileVaultKeyEnvelopeStore(File(securityDir, "key_envelopes.properties")),
+      lockoutController = PersistedVaultLockoutController(
+        store = FileLockoutStateStore(File(securityDir, "lockout_state.properties")),
+      ),
+    )
+    val sessions = mutableListOf<RecordingSession>()
+    val controller = VaultSessionController(
+      keyManager = keyManager,
+      sessionOpener = { _ ->
+        RecordingSession().also(sessions::add)
+      },
+      monotonicClock = { 10_000L },
+    )
+    return Triple(controller, sessions, "b2-delegation-test-passphrase".toCharArray())
+  }
+
   private suspend fun assertVaultLocked(block: suspend () -> Unit) {
     try {
       block()
@@ -126,6 +244,7 @@ class SessionBoundIndexStoresDelegationTest {
   }
 
   private class RecordingSession : Closeable {
+    val closed = AtomicBoolean(false)
     val inventoryStore = RecordingFileInventoryStore()
     val ocrStore = RecordingOcrTextStore()
     val embeddingStore = RecordingEmbeddingIndexStore()
@@ -136,11 +255,14 @@ class SessionBoundIndexStoresDelegationTest {
       indexControlStore = NoOpIndexControlStore(),
     )
 
-    override fun close() = Unit
+    override fun close() {
+      closed.set(true)
+    }
   }
 
   private class RecordingFileInventoryStore : FileInventoryStore {
     var countCalls = 0
+    var onCountIndexedFiles: (() -> Unit)? = null
     var lastByPathsArg: Collection<String>? = null
     var lastSearchArgs: Triple<String, Int, String>? = null
 
@@ -165,6 +287,7 @@ class SessionBoundIndexStoresDelegationTest {
 
     override suspend fun countIndexedFiles(): Int {
       countCalls += 1
+      onCountIndexedFiles?.invoke()
       return 7
     }
 
