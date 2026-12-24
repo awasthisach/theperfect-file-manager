@@ -535,6 +535,36 @@ class SearchUiViewModelConcurrencyTest {
   }
 
   @Test
+  fun deleteEntireIndex_waitsForActiveIndexRun_andRemainsEmpty() = runTest(timeout = 10.seconds) {
+    val inventory = SuspendingInventoryStore()
+    val scanEntered = CompletableDeferred<Unit>()
+    val releaseScan = CompletableDeferred<Unit>()
+    val indexedDoc = doc("/storage/docs/indexed.txt", "indexed.txt")
+    val vm = buildVm(
+      inventory = inventory,
+      enumerator = FileInventoryEnumerator { _, _ ->
+        scanEntered.complete(Unit)
+        releaseScan.await()
+        InventoryEnumerationResult(listOf(indexedDoc), emptyList(), setOf("primary"))
+      },
+    )
+
+    val indexingJob = launch { vm.startOrResumeIndexing() }
+    scanEntered.await()
+    val deletionJob = launch { vm.deleteEntireIndex() }
+    kotlinx.coroutines.yield()
+    assertFalse("Index deletion must wait for the active index transaction", deletionJob.isCompleted)
+
+    releaseScan.complete(Unit)
+    indexingJob.join()
+    deletionJob.join()
+
+    assertTrue("Deletion must run after indexing and leave no records", inventory.map.isEmpty())
+    assertEquals(0, vm.uiState.value.indexedFileCount)
+    assertTrue(vm.uiState.value.results.isEmpty())
+  }
+
+  @Test
   fun currentValidSearch_publishesResultsNormally() = runTest(timeout = 10.seconds) {
     val inventory = SuspendingInventoryStore()
     val alphaDoc = doc("/storage/docs/alpha.txt", "alpha.txt")
