@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.sqlite.db.SupportSQLiteDatabase
 import androidx.sqlite.db.SupportSQLiteOpenHelper
 import java.io.File
+import java.util.Arrays
 import net.zetetic.database.sqlcipher.SupportOpenHelperFactory
 
 /** Expected blob metadata read from a verified backup snapshot for AEAD authentication. */
@@ -35,7 +36,13 @@ object SqlCipherSnapshotProbe {
       })
       .noBackupDirectory(true)
       .build()
-    val helper = SupportOpenHelperFactory(keyBytes.copyOf(), null, true).create(config)
+    val keyCopy = keyBytes.copyOf()
+    val helper = try {
+      SupportOpenHelperFactory(keyCopy, null, true).create(config)
+    } catch (t: Throwable) {
+      Arrays.fill(keyCopy, 0.toByte())
+      throw t
+    }
     return try {
       val db = helper.readableDatabase
       val integrityOk = db.query("PRAGMA integrity_check").use { c ->
