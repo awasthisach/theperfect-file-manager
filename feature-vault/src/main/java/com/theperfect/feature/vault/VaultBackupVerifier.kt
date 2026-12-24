@@ -12,15 +12,18 @@ import java.io.File
 import java.io.FileInputStream
 import java.io.InputStream
 import java.io.OutputStream
+import java.nio.file.Files
+import java.nio.file.LinkOption
 import java.security.MessageDigest
 import java.util.Arrays
 import java.util.Locale
+import java.util.Properties
 
 class VaultBackupRestoreException(message: String, cause: Throwable? = null) : IllegalStateException(message, cause)
 
 /**
- * Backup को staging में खोलकर जाँचता है: passphrase से DB/blob keys, snapshot का integrity,
- * और हर expected blob का AEAD authentication + SHA-256 + size सत्यापन।
+ * Backup को staging में खोलकर जाँचता है: manifest format version, passphrase से DB/blob keys,
+ * snapshot का integrity, और हर expected blob का AEAD authentication + SHA-256 + size सत्यापन।
  * live vault, live Keystore और live envelope को नहीं छूता। Passphrase और keys काम के बाद मिटाए जाते हैं।
  */
 internal class VaultBackupVerifier(
@@ -35,9 +38,13 @@ internal class VaultBackupVerifier(
       require(stagingDir.list().isNullOrEmpty()) { "Staging directory must be empty." }
       stagingDir.mkdirs()
       VaultBackupArchive.extract(input, stagingDir)
+      val manifestFile = File(stagingDir, VaultBackupArchive.MANIFEST_NAME)
+      validateManifest(manifestFile)
       val snapshot = File(stagingDir, "db/vault_snapshot.db")
       val envelopeFile = File(stagingDir, "keys/key_envelopes.properties")
-      if (!snapshot.isFile || !envelopeFile.isFile) {
+      if (!Files.isRegularFile(snapshot.toPath(), LinkOption.NOFOLLOW_LINKS) ||
+        !Files.isRegularFile(envelopeFile.toPath(), LinkOption.NOFOLLOW_LINKS)
+      ) {
         throw VaultBackupRestoreException("Backup में ज़रूरी फ़ाइलें नहीं हैं।")
       }
       val wrapped = FileVaultKeyEnvelopeStore(envelopeFile).read()?.passphraseWrappedDek
@@ -60,16 +67,53 @@ internal class VaultBackupVerifier(
     }
   }
 
+  private fun validateManifest(manifestFile: File) {
+    if (!Files.isRegularFile(manifestFile.toPath(), LinkOption.NOFOLLOW_LINKS)) {
+      throw VaultBackupRestoreException("Backup manifest missing or invalid.")
+    }
+    val props = Properties()
+    try {
+      manifestFile.inputStream().use { props.load(it) }
+    } catch (e: Exception) {
+      throw VaultBackupRestoreException("Backup manifest could not be parsed.", e)
+    }
+    val rawVersion = props.getProperty(KEY_FORMAT_VERSION)?.trim()
+    val version = rawVersion?.toIntOrNull()
+    if (version != VaultBackupArchive.FORMAT_VERSION) {
+      throw VaultBackupRestoreException("Unsupported backup format version.")
+    }
+  }
+
   private fun verifyAllBlobs(
     blobsDir: File,
     expectedBlobs: List<SnapshotBlobRef>,
     blobKey: ByteArray,
   ): Int {
-    val actualPaths = if (blobsDir.isDirectory) {
+    val actualPaths = if (blobsDir.exists() || Files.isSymbolicLink(blobsDir.toPath())) {
+      if (Files.isSymbolicLink(blobsDir.toPath()) || !blobsDir.isDirectory) {
+        throw VaultBackupRestoreException("Backup में असुरक्षित blob directory मिला।")
+      }
+      val canonicalRoot = blobsDir.canonicalFile.toPath()
+      val collected = mutableListOf<String>()
       blobsDir.walkTopDown()
-        .filter { it.isFile }
-        .map { it.relativeTo(blobsDir).invariantSeparatorsPath }
-        .toList()
+        .onEnter { dir ->
+          if (dir == blobsDir) return@onEnter true
+          if (Files.isSymbolicLink(dir.toPath()) || !dir.canonicalFile.toPath().startsWith(canonicalRoot)) {
+            throw VaultBackupRestoreException("Backup में असुरक्षित symlink मिला।")
+          }
+          true
+        }
+        .forEach { file ->
+          if (file == blobsDir) return@forEach
+          val path = file.toPath()
+          if (Files.isSymbolicLink(path)) {
+            throw VaultBackupRestoreException("Backup में असुरक्षित symlink मिला।")
+          }
+          if (Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) {
+            collected += file.relativeTo(blobsDir).invariantSeparatorsPath
+          }
+        }
+      collected
     } else {
       emptyList()
     }
@@ -143,5 +187,9 @@ internal class VaultBackupVerifier(
     }
 
     fun sha256Hex(): String = digest.digest().joinToString("") { "%02x".format(it) }
+  }
+
+  private companion object {
+    const val KEY_FORMAT_VERSION = "format_version"
   }
 }

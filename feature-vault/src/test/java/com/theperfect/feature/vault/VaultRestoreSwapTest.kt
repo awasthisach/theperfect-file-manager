@@ -99,4 +99,38 @@ class VaultRestoreSwapTest {
     // Failed backup must remain preserved on disk.
     assertTrue(File(d, "env.properties.restore-bak").exists())
   }
+
+  @Test
+  fun swap_whenIncomingMissing_throwsWithoutTouchingLiveTarget() {
+    val d = dir()
+    val liveDb = File(d, "vault.db").apply { writeText("old-db") }
+    val missingIncoming = File(d, "does-not-exist.db")
+    var thrown = false
+    try {
+      VaultRestoreSwap().swap(listOf(VaultRestoreSwap.Replacement(liveDb, missingIncoming)))
+    } catch (_: IllegalArgumentException) {
+      thrown = true
+    }
+    assertTrue(thrown)
+    assertEquals("old-db", liveDb.readText())
+    assertFalse(File(d, "vault.db.restore-bak").exists())
+  }
+
+  @Test
+  fun swap_whenBackupAlreadyExists_throwsAndPreservesBothFiles() {
+    val d = dir()
+    val liveDb = File(d, "vault.db").apply { writeText("live-db") }
+    val staleBak = File(d, "vault.db.restore-bak").apply { writeText("stale-bak") }
+    val newDb = File(d, "new.db").apply { writeText("new-db") }
+    var thrown = false
+    try {
+      VaultRestoreSwap().swap(listOf(VaultRestoreSwap.Replacement(liveDb, newDb)))
+    } catch (_: VaultRestoreException) {
+      thrown = true
+    }
+    assertTrue(thrown)
+    assertEquals("live-db", liveDb.readText())
+    assertEquals("stale-bak", staleBak.readText())
+    assertTrue(newDb.exists())
+  }
 }

@@ -181,4 +181,73 @@ class VaultBackupVerifierTest {
       assertTrue("Passphrase buffer must be wiped for backup iterations=$count", pass.all { it == '\u0000' })
     }
   }
+
+  @Test(expected = VaultBackupRestoreException::class)
+  fun missingManifest_isRejectedBeforeSnapshotProbe() {
+    val dir = createTempDirectory("verifier-no-manifest").toFile()
+    val env = File(dir, "env.properties")
+    FileVaultKeyEnvelopeStore(env).write(VaultKeyEnvelopes(passphraseWrappedDek = wrappedDek()))
+    val raw = ByteArrayOutputStream().apply {
+      java.util.zip.ZipOutputStream(this).use { zip ->
+        zip.putNextEntry(java.util.zip.ZipEntry("db/vault_snapshot.db"))
+        zip.write("fake-snapshot".toByteArray(Charsets.UTF_8))
+        zip.closeEntry()
+        zip.putNextEntry(java.util.zip.ZipEntry("keys/key_envelopes.properties"))
+        zip.write(env.readBytes())
+        zip.closeEntry()
+      }
+    }.toByteArray()
+    VaultBackupVerifier { _, _ -> error("snapshot probe must not run without manifest") }
+      .verify(ByteArrayInputStream(raw), File(dir, "staging"), passphrase.toCharArray())
+  }
+
+  @Test
+  fun unsupportedOrMalformedManifestVersion_isRejectedBeforeSnapshotProbe() {
+    for (manifestBody in listOf("", "format_version=\n", "format_version=abc\n", "format_version=2\n", "format_version=0\n")) {
+      val dir = createTempDirectory("verifier-bad-manifest").toFile()
+      val env = File(dir, "env.properties")
+      FileVaultKeyEnvelopeStore(env).write(VaultKeyEnvelopes(passphraseWrappedDek = wrappedDek()))
+      val raw = ByteArrayOutputStream().apply {
+        java.util.zip.ZipOutputStream(this).use { zip ->
+          zip.putNextEntry(java.util.zip.ZipEntry("manifest.txt"))
+          zip.write(manifestBody.toByteArray(Charsets.UTF_8))
+          zip.closeEntry()
+          zip.putNextEntry(java.util.zip.ZipEntry("db/vault_snapshot.db"))
+          zip.write("fake-snapshot".toByteArray(Charsets.UTF_8))
+          zip.closeEntry()
+          zip.putNextEntry(java.util.zip.ZipEntry("keys/key_envelopes.properties"))
+          zip.write(env.readBytes())
+          zip.closeEntry()
+        }
+      }.toByteArray()
+      var rejected = false
+      try {
+        VaultBackupVerifier { _, _ -> error("snapshot probe must not run for manifest='$manifestBody'") }
+          .verify(ByteArrayInputStream(raw), File(dir, "staging"), passphrase.toCharArray())
+      } catch (_: VaultBackupRestoreException) {
+        rejected = true
+      }
+      assertTrue("Expected rejection for manifest='$manifestBody'", rejected)
+    }
+  }
+
+  @Test(expected = VaultBackupRestoreException::class)
+  fun missingDatabaseSnapshot_isRejected() {
+    val dir = createTempDirectory("verifier-no-db").toFile()
+    val env = File(dir, "env.properties")
+    FileVaultKeyEnvelopeStore(env).write(VaultKeyEnvelopes(passphraseWrappedDek = wrappedDek()))
+    val bytes = ByteArrayOutputStream().also {
+      VaultBackupArchive.write(it, listOf(BackupEntry("keys/key_envelopes.properties", env)))
+    }.toByteArray()
+    VaultBackupVerifier { _, _ -> error("snapshot probe must not run when DB is missing") }
+      .verify(ByteArrayInputStream(bytes), File(dir, "staging"), passphrase.toCharArray())
+  }
+
+  @Test(expected = VaultBackupRestoreException::class)
+  fun missingKeyEnvelope_isRejected() {
+    val dir = createTempDirectory("verifier-no-env").toFile()
+    val bytes = backupBytes(dir, wrapped = null, blobs = emptyMap())
+    VaultBackupVerifier { _, _ -> error("snapshot probe must not run when envelope is missing") }
+      .verify(ByteArrayInputStream(bytes), File(dir, "staging"), passphrase.toCharArray())
+  }
 }
