@@ -111,16 +111,51 @@ class EncryptedVaultSession internal constructor(
   /**
    * Writes an encrypted, WAL-consistent snapshot of this database to [target] (must not exist).
    * [keyBytes] is the raw SQLCipher key; the caller owns it and must wipe it.
+   *
+   * Security note (SQLCIPHER-KEY-LIT): SQLite `ATTACH DATABASE ... KEY` grammar does not accept a
+   * raw key blob via `?` binding across all SQLCipher builds, so this method validates a non-zero
+   * >= 32-byte key, encodes it from a wiped `CharArray`, and sanitizes any SQLite exception message
+   * so raw key hex can never escape through exception strings, logs, or crash reports.
    */
   fun exportEncryptedSnapshot(target: java.io.File, keyBytes: ByteArray) {
     require(!target.exists()) { "Snapshot target already exists." }
-    val keyLiteral = "x'" + keyBytes.joinToString("") { "%02x".format(it) } + "'"
+    require(keyBytes.size >= DatabaseKeyMaterial.MIN_KEY_BYTES) {
+      "Snapshot encryption key must be at least ${DatabaseKeyMaterial.MIN_KEY_BYTES} bytes."
+    }
+    require(keyBytes.any { it != 0.toByte() }) {
+      "Snapshot encryption key must not be all zeros."
+    }
+    val hexChars = CharArray(keyBytes.size * 2)
     val db = database.openHelper.writableDatabase
-    db.execSQL("ATTACH DATABASE ? AS snapshot KEY " + keyLiteral, arrayOf(target.absolutePath))
+    var attached = false
     try {
-      db.query("SELECT sqlcipher_export('snapshot')").use { it.moveToFirst() }
+      val digits = "0123456789abcdef"
+      for (i in keyBytes.indices) {
+        val v = keyBytes[i].toInt() and 0xFF
+        hexChars[i * 2] = digits[v ushr 4]
+        hexChars[i * 2 + 1] = digits[v and 0x0F]
+      }
+      val keyLiteral = "x'" + String(hexChars) + "'"
+      try {
+        db.execSQL("ATTACH DATABASE ? AS snapshot KEY $keyLiteral", arrayOf(target.absolutePath))
+        attached = true
+      } catch (_: RuntimeException) {
+        throw java.io.IOException("Failed to attach encrypted snapshot database.")
+      }
+      try {
+        db.query("SELECT sqlcipher_export('snapshot')").use { it.moveToFirst() }
+      } catch (_: RuntimeException) {
+        throw java.io.IOException("Failed to export encrypted SQLCipher snapshot.")
+      }
     } finally {
-      db.execSQL("DETACH DATABASE snapshot")
+      Arrays.fill(hexChars, '\u0000')
+      if (attached) {
+        try {
+          db.execSQL("DETACH DATABASE snapshot")
+        } catch (_: RuntimeException) {
+          // Do not mask primary export error or expose internal SQL text.
+        }
+      }
     }
   }
 

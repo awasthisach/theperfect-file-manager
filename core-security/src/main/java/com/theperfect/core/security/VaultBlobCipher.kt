@@ -205,6 +205,15 @@ class VaultBlobCipher(
    * Authenticates and streams plaintext from an encrypted vault blob in [input] to [output].
    * Transparently reads both legacy format `0x01` and streaming format `0x02`.
    * Callers remain responsible for closing [input] and [output].
+   *
+   * **Partial-output contract (SEC-M):** This method is **not** all-or-nothing on [output].
+   * - Legacy `0x01` calls `Cipher.update()` while reading and may write unauthenticated plaintext
+   *   bytes before `doFinal()` verifies the GCM tag.
+   * - Chunked `0x02` authenticates each chunk before writing it, but earlier authenticated chunks
+   *   remain in [output] if a later chunk fails verification or is truncated.
+   * Callers MUST write to an unexposed/temporary sink (or discard/digest stream) and discard it
+   * if [VaultTamperException] or any I/O exception is thrown. Prefer [decryptFileVerified] for
+   * atomic file output.
    */
   fun decryptStream(
     blobKey: ByteArray,

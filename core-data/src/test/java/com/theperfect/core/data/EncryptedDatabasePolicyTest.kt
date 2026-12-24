@@ -111,6 +111,30 @@ class EncryptedDatabasePolicyTest {
       "Production code must never branch on isRobolectric",
       factorySource.contains("isRobolectric", ignoreCase = true),
     )
+    assertTrue(
+      "exportEncryptedSnapshot must reject short keys before constructing SQL",
+      factorySource.contains("DatabaseKeyMaterial.MIN_KEY_BYTES"),
+    )
+    assertTrue(
+      "exportEncryptedSnapshot must wipe temporary hex buffer in finally",
+      factorySource.contains("Arrays.fill(hexChars"),
+    )
+    assertTrue(
+      "exportEncryptedSnapshot must sanitize RuntimeException messages so SQL key literals cannot leak",
+      factorySource.contains("Failed to attach encrypted snapshot database.") &&
+        factorySource.contains("Failed to export encrypted SQLCipher snapshot."),
+    )
+    assertTrue(
+      "exportEncryptedSnapshot must guard DETACH DATABASE snapshot on attached flag",
+      factorySource.contains("if (attached)"),
+    )
+
+    val probeRel = "src/main/java/com/theperfect/core/data/db/SqlCipherSnapshotProbe.kt"
+    val probeSource = (if (File(cwd, probeRel).exists()) File(cwd, probeRel) else File(cwd, "core-data/$probeRel")).readText()
+    assertTrue(
+      "SqlCipherSnapshotProbe must wipe keyCopy if factory creation throws",
+      probeSource.contains("Arrays.fill(keyCopy, 0.toByte())"),
+    )
   }
 
   @Test
