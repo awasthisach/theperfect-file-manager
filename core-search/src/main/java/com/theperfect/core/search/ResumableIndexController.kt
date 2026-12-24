@@ -90,14 +90,16 @@ class ResumableIndexController(
         addedAtEpochMs = nowEpochMs,
       )
     )
-    // Purge any already-indexed files, OCR records, and embeddings inside the newly excluded folder.
-    // Records are canonicalized at index ingestion time, avoiding per-record blocking canonicalPath syscalls.
-    val existing = fileInventoryStore.getAllIndexedFiles()
-    for (record in existing) {
-      if (isUnderRoot(record.canonicalPath, canonical)) {
-        embeddingIndexStore.deleteByCanonicalPath(record.canonicalPath)
-        ocrTextStore.deleteByCanonicalPath(record.canonicalPath)
-        fileInventoryStore.deleteByCanonicalPath(record.canonicalPath)
+    // Once the exclusion is persisted, finish its purge even if the caller is cancelled.
+    // Otherwise excluded records could remain searchable until a manual retry.
+    withContext(NonCancellable) {
+      val existing = fileInventoryStore.getAllIndexedFiles()
+      for (record in existing) {
+        if (isUnderRoot(record.canonicalPath, canonical)) {
+          embeddingIndexStore.deleteByCanonicalPath(record.canonicalPath)
+          ocrTextStore.deleteByCanonicalPath(record.canonicalPath)
+          fileInventoryStore.deleteByCanonicalPath(record.canonicalPath)
+        }
       }
     }
     }
