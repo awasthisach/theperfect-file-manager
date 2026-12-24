@@ -3,6 +3,7 @@ package com.theperfect.core.backup
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.nio.file.Files
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 import org.junit.Assert.assertArrayEquals
@@ -59,6 +60,67 @@ class VaultBackupArchiveTest {
     val out = tmp.newFolder("out")
     assertRejects { VaultBackupArchive.extract(ByteArrayInputStream(raw.toByteArray()), out) }
     assertTrue(!File(out.parentFile, "evil.txt").exists())
+  }
+
+  @Test
+  fun extract_rejectsHostileNamesAndControlCharacters() {
+    val hostileNames = listOf(
+      "/etc/passwd",
+      "blobs\\..\\evil.txt",
+      "C:evil.txt",
+      "C:/evil.txt",
+      "blobs/evil\u0000.bin",
+      "blobs/evil\n.bin",
+      "blobs/./a.bin",
+      "blobs//a.bin",
+      "blobs/..",
+    )
+    for ((idx, name) in hostileNames.withIndex()) {
+      val raw = zipWithEntry(name, byteArrayOf(1))
+      val out = tmp.newFolder("out-hostile-$idx")
+      assertRejects { VaultBackupArchive.extract(ByteArrayInputStream(raw), out) }
+      assertTrue("Hostile entry '$name' must not extract files", out.listFiles().orEmpty().isEmpty())
+    }
+  }
+
+  @Test
+  fun extract_rejectsSiblingPrefixTraversal() {
+    val out = tmp.newFolder("out-prefix")
+    val sibling = tmp.newFolder("out-prefix-evil")
+    val raw = zipWithEntry("../${sibling.name}/pwn.txt", byteArrayOf(42))
+    assertRejects { VaultBackupArchive.extract(ByteArrayInputStream(raw), out) }
+    assertFalse(File(sibling, "pwn.txt").exists())
+  }
+
+  @Test
+  fun extract_rejectsSymlinkDirectoryEscape() {
+    val out = tmp.newFolder("out-sym-dir")
+    val outside = tmp.newFolder("outside-sym-target")
+    Files.createSymbolicLink(File(out, "blobs").toPath(), outside.toPath())
+
+    val raw = zipWithEntry("blobs/escape.bin", byteArrayOf(9))
+    assertRejects { VaultBackupArchive.extract(ByteArrayInputStream(raw), out) }
+    assertFalse(File(outside, "escape.bin").exists())
+  }
+
+  @Test
+  fun extract_rejectsInternalSymlinkOverwrite() {
+    val out = tmp.newFolder("out-sym-file")
+    val existing = File(out, "existing.bin").apply { writeBytes(byteArrayOf(7, 7)) }
+    Files.createSymbolicLink(File(out, "alias.bin").toPath(), existing.toPath())
+
+    val raw = zipWithEntry("alias.bin", byteArrayOf(1, 2, 3))
+    assertRejects { VaultBackupArchive.extract(ByteArrayInputStream(raw), out) }
+    assertArrayEquals(byteArrayOf(7, 7), existing.readBytes())
+  }
+
+  @Test
+  fun extract_rejectsOverwritingExistingFile() {
+    val out = tmp.newFolder("out-overwrite")
+    val existing = File(out, "existing.bin").apply { writeBytes(byteArrayOf(5, 6)) }
+    val raw = zipWithEntry("existing.bin", byteArrayOf(9))
+    assertRejects { VaultBackupArchive.extract(ByteArrayInputStream(raw), out) }
+    assertArrayEquals(byteArrayOf(5, 6), existing.readBytes())
   }
 
   @Test
@@ -181,6 +243,15 @@ class VaultBackupArchiveTest {
     }
     assertTrue(!File(out, "a/b/c/d/file.bin").exists())
   }
+
+  private fun zipWithEntry(name: String, content: ByteArray): ByteArray =
+    ByteArrayOutputStream().also { out ->
+      ZipOutputStream(out).use { z ->
+        z.putNextEntry(ZipEntry(name))
+        z.write(content)
+        z.closeEntry()
+      }
+    }.toByteArray()
 
   private fun assertRejects(block: () -> Unit) {
     try {

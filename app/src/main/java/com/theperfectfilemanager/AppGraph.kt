@@ -142,6 +142,13 @@ class AppGraph(
       },
     )
   }
+
+  internal val vaultBackupExportCoordinator: VaultBackupExportCoordinator by lazy {
+    VaultBackupExportCoordinator(
+      pendingDir = File(appContext.cacheDir, "vault_backup_pending"),
+      exportToStream = { output -> vaultBackupService.exportTo(output) },
+    )
+  }
   val vaultBlobCipher: VaultBlobCipher by lazy { VaultBlobCipher() }
 
   private val vaultLockoutController: PersistedVaultLockoutController by lazy {
@@ -277,14 +284,17 @@ class AppGraph(
   fun createSettingsViewModel(
     session: EncryptedVaultSession? = null,
     onIndexMutated: suspend () -> Unit = {},
+    sharedIndexController: ResumableIndexController? = null,
   ): SettingsUiViewModel = createSettingsViewModel(
     stores = session?.let(::sessionBoundIndexStores),
     onIndexMutated = onIndexMutated,
+    sharedIndexController = sharedIndexController,
   )
 
   fun createSettingsViewModel(
     stores: SearchIndexStores?,
     onIndexMutated: suspend () -> Unit = {},
+    sharedIndexController: ResumableIndexController? = null,
   ): SettingsUiViewModel = createSettingsViewModel(
     preferenceStore = settingsPreferenceStore,
     onApplyVaultIdleTimeoutMs = { newTimeoutMs ->
@@ -299,6 +309,7 @@ class AppGraph(
     clockEpochMs = clockEpochMs,
     onFileIndexed = stores?.let { ocrIndexHook(it.ocrTextStore) } ?: NoOpIndexHook,
     onIndexMutated = onIndexMutated,
+    sharedIndexController = sharedIndexController,
   )
 }
 
@@ -375,6 +386,7 @@ internal fun createSettingsViewModel(
   clockEpochMs: () -> Long = System::currentTimeMillis,
   onFileIndexed: suspend (IndexedFileMetadata) -> Unit = NoOpIndexHook,
   onIndexMutated: suspend () -> Unit = {},
+  sharedIndexController: ResumableIndexController? = null,
 ): SettingsUiViewModel {
   val allStoresPresent =
     fileInventoryStore != null &&
@@ -382,7 +394,7 @@ internal fun createSettingsViewModel(
       embeddingIndexStore != null &&
       indexControlStore != null
 
-  val indexController = if (allStoresPresent) {
+  val indexController = sharedIndexController ?: if (allStoresPresent) {
     ResumableIndexController(
       enumerator = enumerator,
       fileInventoryStore = fileInventoryStore,
