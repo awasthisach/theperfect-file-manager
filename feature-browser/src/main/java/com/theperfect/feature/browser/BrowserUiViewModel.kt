@@ -620,7 +620,25 @@ class BrowserUiViewModel(
         it.copy(isLoading = true, errorMessage = null)
       }
     ) {
-      return
+      val userGen = committedPickUserListingGen ?: return
+      val removalVersion = committedPickRemovalVersion ?: return
+      val adopted = adoptCommittedPickIfNeeded(
+        grant = SafTreeGrant(
+          treeUriString,
+          nextBreadcrumbs.firstOrNull()?.label.orEmpty(),
+          clockEpochMs(),
+        ),
+        userListingGen = userGen,
+        removalVersion = removalVersion,
+        listingGen = listingGen,
+        accessGen = accessGen,
+      ) ?: return
+      listingGen = adopted.first
+      accessGen = adopted.second
+      if (!updateIfListingCurrent(listingGen, accessGen, BrowserAccessMode.SAF_FALLBACK) {
+          it.copy(isLoading = true, errorMessage = null)
+        }
+      ) return
     }
     try {
       val listed = withContext(ioDispatcher) {
