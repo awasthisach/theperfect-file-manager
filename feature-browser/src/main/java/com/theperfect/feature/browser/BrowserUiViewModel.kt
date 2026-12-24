@@ -660,14 +660,33 @@ class BrowserUiViewModel(
         listingGen = adopted.first
         accessGen = adopted.second
       }
-      updateIfListingCurrent(listingGen, accessGen, BrowserAccessMode.SAF_FALLBACK) { current ->
-        current.copy(
-          activeSafTreeUri = treeUriString,
-          breadcrumbs = nextBreadcrumbs,
-          entries = sortEntries(listed, current.sortSpec),
-          isLoading = false,
-          errorMessage = null,
-        )
+      val publishListing = {
+        updateIfListingCurrent(listingGen, accessGen, BrowserAccessMode.SAF_FALLBACK) { current ->
+          current.copy(
+            activeSafTreeUri = treeUriString,
+            breadcrumbs = nextBreadcrumbs,
+            entries = sortEntries(listed, current.sortSpec),
+            isLoading = false,
+            errorMessage = null,
+          )
+        }
+      }
+      val committedRemovalVersion = committedPickRemovalVersion
+      if (committedRemovalVersion == null) {
+        publishListing()
+      } else {
+        // Serialize the final committed-picker publication with grant removal/revocation.
+        // A refresh can re-adopt this listing while its grant is still present, then remove
+        // the grant before the child query completes.
+        synchronized(grantStoreLock) {
+          if ((grantRemovalVersions[treeUriString] ?: 0L) == committedRemovalVersion) {
+            publishListing()
+          } else {
+            updateIfListingCurrent(listingGen, accessGen, BrowserAccessMode.SAF_FALLBACK) {
+              it.copy(isLoading = false)
+            }
+          }
+        }
       }
     } catch (e: CancellationException) {
       updateIfListingCurrent(listingGen, accessGen, BrowserAccessMode.SAF_FALLBACK) {

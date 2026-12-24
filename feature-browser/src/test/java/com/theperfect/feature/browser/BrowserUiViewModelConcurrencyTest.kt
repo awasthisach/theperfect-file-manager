@@ -13,15 +13,20 @@ import com.theperfect.core.storage.browser.FileSafTreeGrantStore
 import com.theperfect.core.storage.permission.AndroidAllFilesAccessGate
 import java.io.File
 import java.util.ArrayDeque
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.coroutines.CoroutineContext
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Runnable
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -984,5 +989,86 @@ class BrowserUiViewModelConcurrencyTest {
       assertNull(vm.uiState.value.errorMessage)
     }
 
+
+
+  @Test
+  fun committedPickerListing_doesNotPublishAfterRefreshRevokesItsGrant() =
+    runTest(timeout = 10.seconds) {
+      val rootLookupEntered = CountDownLatch(1)
+      val allowRootLookupReturn = CountDownLatch(1)
+      val refreshReconcileEntered = CountDownLatch(1)
+      val allowRefreshReconcileReturn = CountDownLatch(1)
+      val childListingEntered = CountDownLatch(1)
+      val allowChildListingReturn = CountDownLatch(1)
+      val reconcileCalls = AtomicInteger(0)
+      val grantsFile = File(tempFolder.newFolder("fb001_committed_pick_revoked"), "saf_grants.properties")
+      val grantStore = FileSafTreeGrantStore(grantsFile)
+      val treeA = "content://com.android.externalstorage.documents/tree/primary%3ACommittedRevoked"
+
+      val vm = BrowserUiViewModel(
+        allFilesAccessGate = AndroidAllFilesAccessGate(sdkIntProvider = { 29 }),
+        storageVolumeProvider = StorageVolumeProvider { emptyList() },
+        directDirectoryBrowser = DirectDirectoryBrowser { _, _ -> emptyList() },
+        safTreeBrowser = object : SafTreeBrowser {
+          override fun resolveTreeLabel(treeUriString: String): String = "CommittedRevoked"
+
+          override fun resolveRootDocumentId(treeUriString: String): String {
+            rootLookupEntered.countDown()
+            check(allowRootLookupReturn.await(5, TimeUnit.SECONDS))
+            return "root"
+          }
+
+          override fun listChildDocuments(
+            treeUriString: String,
+            parentDocumentId: String,
+          ): List<BrowserEntry> {
+            childListingEntered.countDown()
+            check(allowChildListingReturn.await(5, TimeUnit.SECONDS))
+            return listOf(safEntry(treeA, "must-not-publish.txt"))
+          }
+
+          override fun reconcilePersistedGrantUris(savedGrants: List<SafTreeGrant>): List<SafTreeGrant> {
+            return if (reconcileCalls.incrementAndGet() == 1) {
+              // Hold refresh after its snapshot while the picker re-adopts its committed request.
+              refreshReconcileEntered.countDown()
+              check(allowRefreshReconcileReturn.await(5, TimeUnit.SECONDS))
+              emptyList()
+            } else {
+              savedGrants
+            }
+          }
+        },
+        safTreeGrantStore = grantStore,
+        ioDispatcher = Dispatchers.IO,
+      )
+
+      val pickJob = launch(start = CoroutineStart.UNDISPATCHED) {
+        vm.onSafFolderPicked(treeA)
+      }
+      assertTrue(withContext(Dispatchers.IO) { rootLookupEntered.await(5, TimeUnit.SECONDS) })
+
+      val refreshJob = launch(start = CoroutineStart.UNDISPATCHED) {
+        vm.refreshAccessStatus()
+      }
+      assertTrue(withContext(Dispatchers.IO) { refreshReconcileEntered.await(5, TimeUnit.SECONDS) })
+
+      // Refresh invalidated the original request. Root completion makes the committed picker
+      // revalidate and re-adopt while refresh is still holding its stale grant snapshot.
+      allowRootLookupReturn.countDown()
+      assertTrue(withContext(Dispatchers.IO) { childListingEntered.await(5, TimeUnit.SECONDS) })
+
+      // Revoke the persisted grant after re-adoption but before the child listing completes.
+      allowRefreshReconcileReturn.countDown()
+      refreshJob.join()
+      assertTrue(grantStore.readGrants().isEmpty())
+
+      allowChildListingReturn.countDown()
+      pickJob.join()
+
+      assertTrue("Revoked committed picker must not publish child entries", vm.uiState.value.entries.isEmpty())
+      assertNull("Revoked committed picker must not become active", vm.uiState.value.activeSafTreeUri)
+      assertTrue("Revoked committed picker must not publish breadcrumbs", vm.uiState.value.breadcrumbs.isEmpty())
+      assertFalse("Revoked committed picker must clear its loading state", vm.uiState.value.isLoading)
+    }
 
 }
