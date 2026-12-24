@@ -525,6 +525,7 @@ class SearchUiViewModelConcurrencyTest {
     }
     purgeEntered.await()
     exclusionJob.cancel()
+    purgeGate.complete(inventory.map.values.toList())
     exclusionJob.join()
 
     searchGate.complete(listOf(doc("/storage/private/diary.txt", "diary.txt")))
