@@ -20,6 +20,8 @@ import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -129,7 +131,9 @@ class ResumableIndexController(
   /**
    * One-action complete index wipe (Phase S5 + Plan Section 4 & 8).
    * In SQLite with foreign keys enabled, deleting `indexed_files` cascades to `ocr_text_entries`
-   * and `embedding_vectors`; explicit clears also guarantee full cleanup across fake/in-memory stores.
+   * and `embedding_vectors`; explicit clears also ensure cleanup across fake/in-memory stores.
+   * Across multiple stores this cleanup is retry-safe and idempotent rather than atomic: if
+   * cancelled mid-sequence, the checkpoint remains until a subsequent call completes the wipe.
    */
   suspend fun deleteEntireIndex() {
     indexMutationGeneration.incrementAndGet()
@@ -137,8 +141,11 @@ class ResumableIndexController(
       indexMutationMutex.withLock {
         userPauseRequested.set(false)
         fileInventoryStore.deleteAll()
+        currentCoroutineContext().ensureActive()
         ocrTextStore.deleteAll()
+        currentCoroutineContext().ensureActive()
         embeddingIndexStore.deleteAll()
+        currentCoroutineContext().ensureActive()
         indexControlStore.clearCheckpoint()
       }
     }
