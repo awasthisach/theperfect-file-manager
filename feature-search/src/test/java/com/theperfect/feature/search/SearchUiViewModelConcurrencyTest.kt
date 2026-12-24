@@ -470,6 +470,71 @@ class SearchUiViewModelConcurrencyTest {
   }
 
   @Test
+  fun submitSearch_whenQueryChangesWithoutResubmitting_oldResultsAreDiscarded() = runTest(timeout = 10.seconds) {
+    val inventory = SuspendingInventoryStore()
+    val gate = CompletableDeferred<List<IndexedFileMetadata>>()
+    inventory.onGetAll = { gate.await() }
+    val vm = buildVm(inventory = inventory)
+    vm.onQueryChanged("alpha")
+    val searchJob = launch(start = CoroutineStart.UNDISPATCHED) { vm.submitSearch() }
+
+    vm.onQueryChanged("beta")
+    gate.complete(listOf(doc("/alpha.txt", "alpha.txt")))
+    searchJob.join()
+
+    assertTrue(vm.uiState.value.results.isEmpty())
+    assertFalse(vm.uiState.value.isSearching)
+    assertFalse(vm.uiState.value.hasSearched)
+  }
+
+  @Test
+  fun submitSearch_whenCancelled_clearsSearchingState() = runTest(timeout = 10.seconds) {
+    val inventory = SuspendingInventoryStore().apply {
+      onGetAll = { CompletableDeferred<List<IndexedFileMetadata>>().await() }
+    }
+    val vm = buildVm(inventory = inventory)
+    vm.onQueryChanged("alpha")
+    val searchJob = launch(start = CoroutineStart.UNDISPATCHED) { vm.submitSearch() }
+
+    assertTrue(vm.uiState.value.isSearching)
+    searchJob.cancel()
+    searchJob.join()
+
+    assertFalse(vm.uiState.value.isSearching)
+  }
+
+  @Test
+  fun addExcludedFolder_whenCancelledDuringPurge_invalidatesInFlightSearch() = runTest(timeout = 10.seconds) {
+    val inventory = SuspendingInventoryStore()
+    val searchGate = CompletableDeferred<List<IndexedFileMetadata>>()
+    val purgeEntered = CompletableDeferred<Unit>()
+    val purgeGate = CompletableDeferred<List<IndexedFileMetadata>>()
+    var getAllCalls = 0
+    inventory.onGetAll = {
+      getAllCalls += 1
+      if (getAllCalls == 1) searchGate.await() else {
+        purgeEntered.complete(Unit)
+        purgeGate.await()
+      }
+    }
+    val vm = buildVm(inventory = inventory)
+    vm.onQueryChanged("diary")
+    val searchJob = launch(start = CoroutineStart.UNDISPATCHED) { vm.submitSearch() }
+    val exclusionJob = launch(start = CoroutineStart.UNDISPATCHED) {
+      vm.addExcludedFolder("/storage/private")
+    }
+    purgeEntered.await()
+    exclusionJob.cancel()
+    exclusionJob.join()
+
+    searchGate.complete(listOf(doc("/storage/private/diary.txt", "diary.txt")))
+    searchJob.join()
+
+    assertTrue(vm.uiState.value.results.isEmpty())
+    assertFalse(vm.uiState.value.isSearching)
+  }
+
+  @Test
   fun currentValidSearch_publishesResultsNormally() = runTest(timeout = 10.seconds) {
     val inventory = SuspendingInventoryStore()
     val alphaDoc = doc("/storage/docs/alpha.txt", "alpha.txt")
