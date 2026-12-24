@@ -19,6 +19,7 @@ import java.util.Properties
  */
 class FileSafTreeGrantStore(
   private val file: File,
+  private val moveFile: (File, File) -> Unit = Companion::defaultAtomicReplace,
 ) : SafTreeGrantStore {
   private val ioLock = Any()
 
@@ -96,29 +97,38 @@ class FileSafTreeGrantStore(
     }
 
     val tempFile = File(parent ?: file.absoluteFile.parentFile, "${file.name}.tmp")
-    FileOutputStream(tempFile).use { output ->
-      properties.store(output, "The Perfect SAF tree grants")
-      output.fd.sync()
-    }
     try {
-      Files.move(
-        tempFile.toPath(),
-        file.toPath(),
-        StandardCopyOption.ATOMIC_MOVE,
-        StandardCopyOption.REPLACE_EXISTING,
-      )
-    } catch (_: AtomicMoveNotSupportedException) {
-      // Keep the previous store intact if the non-atomic replacement also fails.
-      Files.move(
-        tempFile.toPath(),
-        file.toPath(),
-        StandardCopyOption.REPLACE_EXISTING,
-      )
+      FileOutputStream(tempFile).use { output ->
+        properties.store(output, "The Perfect SAF tree grants")
+        output.fd.sync()
+      }
+      moveFile(tempFile, file)
+    } catch (e: Exception) {
+      tempFile.delete()
+      throw e
     }
   }
 
   companion object {
     private const val KEY_COUNT = "grant.count"
     private const val MAX_GRANTS = 256
+
+    private fun defaultAtomicReplace(tempFile: File, targetFile: File) {
+      try {
+        Files.move(
+          tempFile.toPath(),
+          targetFile.toPath(),
+          StandardCopyOption.ATOMIC_MOVE,
+          StandardCopyOption.REPLACE_EXISTING,
+        )
+      } catch (_: AtomicMoveNotSupportedException) {
+        // Keep the previous store intact if the non-atomic replacement also fails.
+        Files.move(
+          tempFile.toPath(),
+          targetFile.toPath(),
+          StandardCopyOption.REPLACE_EXISTING,
+        )
+      }
+    }
   }
 }
