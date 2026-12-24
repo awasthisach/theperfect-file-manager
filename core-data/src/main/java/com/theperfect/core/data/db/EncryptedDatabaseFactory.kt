@@ -128,6 +128,7 @@ class EncryptedVaultSession internal constructor(
     val hexChars = CharArray(keyBytes.size * 2)
     val db = database.openHelper.writableDatabase
     var attached = false
+    var exportSucceeded = false
     try {
       val digits = "0123456789abcdef"
       for (i in keyBytes.indices) {
@@ -144,6 +145,7 @@ class EncryptedVaultSession internal constructor(
       }
       try {
         db.query("SELECT sqlcipher_export('snapshot')").use { it.moveToFirst() }
+        exportSucceeded = true
       } catch (_: RuntimeException) {
         throw java.io.IOException("Failed to export encrypted SQLCipher snapshot.")
       }
@@ -153,7 +155,10 @@ class EncryptedVaultSession internal constructor(
         try {
           db.execSQL("DETACH DATABASE snapshot")
         } catch (_: RuntimeException) {
-          // Do not mask primary export error or expose internal SQL text.
+          if (exportSucceeded) {
+            throw java.io.IOException("Failed to detach encrypted snapshot database.")
+          }
+          // Preserve earlier attach/export failure without exposing internal SQL text.
         }
       }
     }

@@ -122,11 +122,12 @@ class EncryptedDatabasePolicyTest {
     assertTrue(
       "exportEncryptedSnapshot must sanitize RuntimeException messages so SQL key literals cannot leak",
       factorySource.contains("Failed to attach encrypted snapshot database.") &&
-        factorySource.contains("Failed to export encrypted SQLCipher snapshot."),
+        factorySource.contains("Failed to export encrypted SQLCipher snapshot.") &&
+        factorySource.contains("Failed to detach encrypted snapshot database."),
     )
     assertTrue(
-      "exportEncryptedSnapshot must guard DETACH DATABASE snapshot on attached flag",
-      factorySource.contains("if (attached)"),
+      "exportEncryptedSnapshot must guard DETACH DATABASE snapshot on attached flag and exportSucceeded",
+      factorySource.contains("if (attached)") && factorySource.contains("if (exportSucceeded)"),
     )
 
     val probeRel = "src/main/java/com/theperfect/core/data/db/SqlCipherSnapshotProbe.kt"
