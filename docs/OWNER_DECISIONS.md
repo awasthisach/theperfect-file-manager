@@ -58,7 +58,7 @@
 |---|---|---|---|
 | **OD-05** | Vault KDF | `PBKDF2WithHmacSHA256`, `DEFAULT_ITERATIONS = 600,000`, `MIN_ITERATIONS_FLOOR = 600,000`. This is the implemented portable JCA KDF and meets the documented PBKDF2 work-factor baseline; it is **not memory-hard**. Any Argon2id migration requires versioned envelope support, backward-compatible unlock/migration tests, and Android performance/memory testing. | **IMPLEMENTED; MIGRATION DEFERRED** |
 | **OD-05** | Known Lockout Limitation | Assistant default implementation note: lockout counter is file-based (`FileLockoutStateStore`); clearing app data resets it. | **DOCUMENTED LIMITATION** |
-| **OD-09** | Google Drive Scope | Assistant default: `drive.appdata` as `PROVISIONAL DEFAULT`. | **PENDING WRITTEN OWNER CONFIRMATION** |
+| **OD-09** | Google Drive Scope | No Google Drive integration in v1; any future Drive phase requires a fresh scope/security review. | **DEFERRED — NO V1 IMPLEMENTATION** |
 
 
 ## Delegated v1 engineering defaults (2026-12-26)
