@@ -108,3 +108,11 @@ dependencies {
   androidTestImplementation(libs.androidx.test.runner)
   androidTestImplementation(libs.androidx.room.runtime)
 }
+
+// Scope the CycloneDX SBOM strictly to shipped release runtime dependencies (I-05).
+// Without includeConfigs, cyclonedx-gradle-plugin scans test/lint/UTP host configurations as well.
+tasks.cyclonedxDirectBom {
+  includeConfigs = listOf("releaseRuntimeClasspath")
+  skipConfigs = listOf("(?i).*test.*")
+  testConfigs = emptyList()
+}
