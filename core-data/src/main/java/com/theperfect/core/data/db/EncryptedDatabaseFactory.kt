@@ -153,12 +153,16 @@ class EncryptedVaultSession internal constructor(
       throw t
     }
 
+    val db = try {
+      isolatedHelper.writableDatabase
+    } catch (e: RuntimeException) {
+      isolatedHelper.close()
+      throw java.io.IOException("Failed to open encrypted database for snapshot export.${sanitizedSqliteErrorTag(e)}")
+    }
     val hexChars = CharArray(keyBytes.size * 2)
     var attached = false
     var exportSucceeded = false
-    var db: SupportSQLiteDatabase? = null
     try {
-      db = isolatedHelper.writableDatabase
       val digits = "0123456789abcdef"
       for (i in keyBytes.indices) {
         val v = keyBytes[i].toInt() and 0xFF
@@ -181,7 +185,7 @@ class EncryptedVaultSession internal constructor(
     } finally {
       Arrays.fill(hexChars, '\u0000')
       try {
-        if (attached && db != null) {
+        if (attached) {
           try {
             db.execSQL("DETACH DATABASE snapshot")
           } catch (e: RuntimeException) {
