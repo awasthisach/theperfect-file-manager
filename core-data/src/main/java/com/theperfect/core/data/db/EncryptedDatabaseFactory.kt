@@ -141,7 +141,15 @@ class EncryptedVaultSession internal constructor(
         db.execSQL("ATTACH DATABASE ? AS snapshot KEY $keyLiteral", arrayOf(target.absolutePath))
         attached = true
       } catch (e: RuntimeException) {
-        throw java.io.IOException("Failed to attach encrypted snapshot database.${sanitizedSqliteErrorTag(e)}")
+        val state = runCatching {
+          " open=${db.isOpen} tx=${db.inTransaction()} wal=${db.isWriteAheadLoggingEnabled}"
+        }.getOrElse { " state-err=${it.javaClass.simpleName}" }
+        val frames = e.stackTrace.take(4).joinToString("<-") {
+          "${it.className.substringAfterLast('.')}.${it.methodName}:${it.lineNumber}"
+        }
+        throw java.io.IOException(
+          "Failed to attach encrypted snapshot database.${sanitizedSqliteErrorTag(e, "$state frames=$frames")}",
+        )
       }
       try {
         db.query("SELECT sqlcipher_export('snapshot')").use { it.moveToFirst() }
@@ -164,13 +172,25 @@ class EncryptedVaultSession internal constructor(
     }
   }
 
-  private fun sanitizedSqliteErrorTag(error: RuntimeException): String {
+  private fun sanitizedSqliteErrorTag(error: RuntimeException, extraState: String = ""): String {
+    val msg = error.message.orEmpty().lowercase()
     val code = SQLITE_ERROR_CODE_REGEX.find(error.message.orEmpty())?.groupValues?.get(1)
-    return if (code != null) {
-      " [${error.javaClass.simpleName} code=$code]"
-    } else {
-      " [${error.javaClass.simpleName}]"
+    val reason = when {
+      msg.contains("connection pool has been closed") -> "pool-closed"
+      msg.contains("already-closed") || msg.contains("re-open") -> "already-closed"
+      msg.contains("database is closed") || msg.contains("not open") -> "db-closed"
+      msg.contains("no current transaction") -> "no-tx"
+      msg.contains("in a transaction") || msg.contains("within a transaction") -> "in-tx"
+      msg.contains("write-ahead logging") -> "wal"
+      msg.contains("readonly") || msg.contains("read-only") -> "read-only"
+      msg.contains("locked") || msg.contains("busy") -> "locked"
+      msg.contains("bind") -> "bind"
+      msg.contains("attach") -> "attach"
+      msg.contains("cannot perform this operation") -> "cannot-perform"
+      else -> "other"
     }
+    val codePart = if (code != null) " code=$code" else ""
+    return " [${error.javaClass.simpleName}$codePart reason=$reason$extraState]"
   }
 
   private companion object {
