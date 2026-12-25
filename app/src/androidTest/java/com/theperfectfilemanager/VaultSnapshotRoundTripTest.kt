@@ -4,7 +4,8 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.theperfect.core.data.db.DatabaseKeyMaterial
 import com.theperfect.core.data.db.EncryptedDatabaseFactory
 import com.theperfect.core.data.db.ThePerfectDatabase
-import com.theperfect.core.data.entity.IndexedFileEntity
+import com.theperfect.core.model.search.IndexableMediaType
+import com.theperfect.core.model.search.IndexedFileMetadata
 import com.theperfect.core.model.search.OcrReadinessState
 import com.theperfect.core.model.search.OcrScript
 import com.theperfect.core.model.search.OcrTextRecord
@@ -21,20 +22,30 @@ import org.junit.Test
 class VaultSnapshotRoundTripTest {
   private val context = InstrumentationRegistry.getInstrumentation().targetContext
   private val snapshotFile = File(context.cacheDir, "vault_snapshot_roundtrip.db")
+  private val ocrSnapshotFile = File(context.cacheDir, "vault_ocr_snapshot_roundtrip.db")
   private val rightKey = ByteArray(32) { (it + 1).toByte() }
   private val wrongKey = ByteArray(32) { (it + 101).toByte() }
   private val samplePath = "/storage/emulated/0/Documents/snapshot-check.txt"
 
+  private fun deleteDbWithSidecars(file: File) {
+    file.delete()
+    File("${file.path}-wal").delete()
+    File("${file.path}-shm").delete()
+    File("${file.path}-journal").delete()
+  }
+
   @Before
   fun setUp() {
     context.deleteDatabase(ThePerfectDatabase.DATABASE_NAME)
-    snapshotFile.delete()
+    deleteDbWithSidecars(snapshotFile)
+    deleteDbWithSidecars(ocrSnapshotFile)
   }
 
   @After
   fun tearDown() {
     context.deleteDatabase(ThePerfectDatabase.DATABASE_NAME)
-    snapshotFile.delete()
+    deleteDbWithSidecars(snapshotFile)
+    deleteDbWithSidecars(ocrSnapshotFile)
   }
 
   @Test
@@ -42,23 +53,18 @@ class VaultSnapshotRoundTripTest {
     val factory = EncryptedDatabaseFactory()
 
     factory.openSession(context, DatabaseKeyMaterial.fromBytes(rightKey)).use { session ->
-      val writer = factory.create(context, DatabaseKeyMaterial.fromBytes(rightKey))
-      try {
-        writer.indexedFileDao().upsert(
-          IndexedFileEntity(
-            canonicalPath = samplePath,
-            volumeId = "primary",
-            displayName = "snapshot-check.txt",
-            mimeType = "text/plain",
-            mediaType = "document",
-            sizeBytes = 42L,
-            lastModifiedEpochMs = 1_000L,
-            indexedAtEpochMs = 2_000L,
-          ),
-        )
-      } finally {
-        writer.close()
-      }
+      session.fileInventoryStore.upsertFile(
+        IndexedFileMetadata(
+          canonicalPath = samplePath,
+          volumeId = "primary",
+          displayName = "snapshot-check.txt",
+          mimeType = "text/plain",
+          mediaType = IndexableMediaType.DOCUMENT,
+          sizeBytes = 42L,
+          lastModifiedEpochMs = 1_000L,
+          indexedAtEpochMs = 2_000L,
+        ),
+      )
       session.exportEncryptedSnapshot(snapshotFile, rightKey)
     }
 
@@ -99,23 +105,18 @@ class VaultSnapshotRoundTripTest {
     val expectedScripts = setOf(OcrScript.LATIN, OcrScript.DEVANAGARI)
 
     factory.openSession(context, DatabaseKeyMaterial.fromBytes(rightKey)).use { session ->
-      val writer = factory.create(context, DatabaseKeyMaterial.fromBytes(rightKey))
-      try {
-        writer.indexedFileDao().upsert(
-          IndexedFileEntity(
-            canonicalPath = ocrPath,
-            volumeId = "primary",
-            displayName = "sec-e-ocr-check.pdf",
-            mimeType = "application/pdf",
-            mediaType = "pdf",
-            sizeBytes = 1_024L,
-            lastModifiedEpochMs = 3_000L,
-            indexedAtEpochMs = 4_000L,
-          ),
-        )
-      } finally {
-        writer.close()
-      }
+      session.fileInventoryStore.upsertFile(
+        IndexedFileMetadata(
+          canonicalPath = ocrPath,
+          volumeId = "primary",
+          displayName = "sec-e-ocr-check.pdf",
+          mimeType = "application/pdf",
+          mediaType = IndexableMediaType.PDF,
+          sizeBytes = 1_024L,
+          lastModifiedEpochMs = 3_000L,
+          indexedAtEpochMs = 4_000L,
+        ),
+      )
       session.ocrTextStore.upsertOcrRecord(
         OcrTextRecord(
           canonicalPath = ocrPath,
@@ -130,11 +131,11 @@ class VaultSnapshotRoundTripTest {
           updatedAtEpochMs = 5_000L,
         ),
       )
-      session.exportEncryptedSnapshot(snapshotFile, rightKey)
+      session.exportEncryptedSnapshot(ocrSnapshotFile, rightKey)
     }
 
-    assertTrue("OCR snapshot must exist and be non-empty", snapshotFile.length() > 0)
-    val rawBytes = snapshotFile.readBytes()
+    assertTrue("OCR snapshot must exist and be non-empty", ocrSnapshotFile.length() > 0)
+    val rawBytes = ocrSnapshotFile.readBytes()
     val header = rawBytes.copyOf(16)
     assertFalse(
       "OCR snapshot must not be plaintext SQLite",
@@ -146,7 +147,7 @@ class VaultSnapshotRoundTripTest {
     assertFalse("snapshot must not expose canonical path in plaintext", rawUtf8.contains("sec-e-ocr-check.pdf"))
 
     context.deleteDatabase(ThePerfectDatabase.DATABASE_NAME)
-    snapshotFile.copyTo(context.getDatabasePath(ThePerfectDatabase.DATABASE_NAME), overwrite = true)
+    ocrSnapshotFile.copyTo(context.getDatabasePath(ThePerfectDatabase.DATABASE_NAME), overwrite = true)
 
     factory.openSession(context, DatabaseKeyMaterial.fromBytes(rightKey)).use { session ->
       val record = session.ocrTextStore.getOcrRecord(ocrPath)
