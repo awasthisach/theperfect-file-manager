@@ -1,8 +1,8 @@
 # Security & Release Audit Register v1.6
 
 **Repository:** `awasthisach/theperfect-file-manager`
-**Register baseline:** `main` at `0fa9a31` (post-PR #106)
-**Updated:** 2026-12-25
+**Register baseline:** `main` at `4d7b683` (post-PR #108)
+**Updated:** 2026-12-26
 **Scope:** Consolidated engineering register from prior audit evidence, merged PR verification, packaged APK `aapt2` inspection, `releaseRuntimeClasspath` CycloneDX SBOM analysis, API 34 `x86_64` emulator reports, and live source review. This is not a penetration test, legal approval, or physical-device certification.
 
 ## Status definitions
@@ -16,7 +16,7 @@
 - **TO-VERIFY** — evidence is incomplete; do not infer absence or safety.
 - **NOT-REPRODUCED** — issue could not be reproduced; test evidence attached.
 
-## Merged remediation ledger (`b42771a` → `0fa9a31`)
+## Merged remediation ledger (`b42771a` → `4d7b683`)
 
 | PR | Commit | Change | Status |
 |---|---|---|---|
@@ -54,9 +54,10 @@
 | #103 | `743f501` | Added `SEC-E` encrypted `OcrTextRecord` round-trip, raw-byte plaintext check, search & wrong-key test to `VaultSnapshotRoundTripTest` | MERGED (main CI `51794252575` + CodeQL `51794252648` green) |
 | #104 | `1923277` | Serialized `VaultUiViewModel` preview generation/active ID/`_uiState` under `previewStateLock` for close, supersede & cancel races + 3 tests (§6.2; Codex P2 resolved) | MERGED (main CI `51798141851` + CodeQL `51798141799` green) |
 | #105 | `da525b5` | Switched `VaultSnapshotRoundTripTest` to single session (`fileInventoryStore.upsertFile`) + per-test snapshot files & `-wal`/`-shm`/`-journal` sidecar cleanup | MERGED (PR CI `51798815987` green; exposed real WAL bug fixed in #106) |
-| #106 | `0fa9a31` | Fixed real WAL `ATTACH` `IllegalStateException` (`SQLiteConnectionPool.reconfigure:271`) by exporting SQLCipher snapshots on an isolated non-WAL connection after `PRAGMA wal_checkpoint(FULL)` + sanitized error class/code tags + 5x repeat regression test | MERGED (main CI `51805351203` + CodeQL `51805351204` green; `5/5` emulator) |
+| #106 | `0fa9a31` | Fixed real WAL `ATTACH` `IllegalStateException` (`SQLiteConnectionPool.reconfigure:271`) by exporting SQLCipher snapshots on an isolated non-WAL connection after `PRAGMA wal_checkpoint(FULL)` + sanitized error class/code tags + 5x repeat regression test | MERGED (main CI `51836625807` + CodeQL `51836625769` green; `5/5` emulator) |
 
 **Test-evidence note:** Earlier PR #76 did not preserve a red-run artifact on its original commit; subsequent failure-injection tests were added and verified in CI on `2fa36f7`. PR #91 initially passed cached `:app:testDebugUnitTest`; PR #92 ran `:app:testDebugUnitTest` uncached and exposed the naive `apk/release` substring check in `VersionCatalogPolicyTest`, fixed in PR #93 (`207516f`).
+| #108 | `4d7b683` | Removed unreachable duplicate `CancellationException` catch in `VaultUiViewModel` (no intended behavior change) | MERGED (post-merge Android CI `51836625807` + CodeQL `51836625769` green) |
 
 ## Security and storage
 
@@ -106,7 +107,7 @@
 | CI-01 | GitHub Actions actions pinned to full commit SHAs. | CLOSED (static) | Verified in `ci.yml` and `codeql.yml`. |
 | CI-02 | Debug/release CI signing uses ephemeral credentials. | CLOSED (CI) | Production signing key remains owner-controlled outside CI/repo. |
 | CI-03 | Debug APK artifact workflow. | CLOSED (CI) | 7-day retention internal testing artifact; `VersionCatalogPolicyTest` (PR #93, `207516f`) verifies no `upload-artifact` step uploads `apk/release` and requires exact `apk/debug/*.apk` path. |
-| CI-04 | CI reports artifact. | CLOSED (CI) | `if: always()` upload for lint/unit reports plus `instrumented-reports` (PR #101, `8f71084`). `main` `0fa9a31` (`51805351203`): `362/362` JUnit tests passed (`0` failures/`0` errors/`0` skipped); Lint `0` errors / `0` fatal, `19` warnings (`debug` & `release`); `5/5` emulator tests passed (`0` failures/`0` errors/`0` skipped). |
+| CI-04 | CI reports artifact. | CLOSED (CI) | `if: always()` upload for lint/unit reports plus `instrumented-reports` (PR #101, `8f71084`). `main` `0fa9a31` (`51805351203`): `362/362` JUnit tests passed from `90` JUnit XML files (`0` failures/`0` errors/`0` skipped); Lint `0` errors / `0` fatal, `19` warnings per variant (`38` records total; `18` distinct `(id,message)` / `19` distinct `(id,message,file,line)` signatures) across `28` Lint XML files; `5/5` emulator tests passed from `2` instrumented XML files (`0` failures/`0` errors/`0` skipped). |
 | CI-05 | Advanced CodeQL workflow (`java-kotlin`). | CLOSED (CI) | Active on `main`, PRs, and weekly schedule (`9f76d9e`). |
 | CI-06 | Default CodeQL disabled / single workflow. | CLOSED (prior audit evidence) | Confirm only intended CodeQL workflow remains active. |
 | CI-07 | Repository ruleset (`protect-main`). | CLOSED (API verified) / Governance note | Active rules (`30206497`): `pull_request`, strict `required_status_checks`, `non_fast_forward`, `deletion`, `required_review_thread_resolution`, `dismiss_stale_reviews_on_push`. `required_approving_review_count` is `0` (acceptable for solo-owner repo; raise to `>= 1` once a second reviewer is added). |
@@ -212,3 +213,12 @@ This register is a controlled status ledger, not a declaration of release readin
 4. Resolve OPEN-DOC and OPEN-OWNER items with evidence or explicit owner/legal decisions.
 5. Run the consolidated physical-device verification gate and record device/model/OS, test steps, results and limitations.
 6. Re-audit the exact final `main` SHA; never carry forward a status from an older commit without checking whether the relevant code changed.
+
+
+## Latest main reconciliation (2026-12-26)
+
+- Current `main`: `4d7b68311351836935e4a97b9be33b14a649fb68` (PR #108 merged).
+- Android CI `51836625807` and CodeQL `51836625769`: completed / success.
+- Artifact recount: `90` JUnit XML = `362` tests (`0` failures, `0` errors, `0` skipped); `2` instrumented XML = `5` emulator tests (`0` failures, `0` errors, `0` skipped); `28` Lint XML = `38` warning records, `18` distinct `(id,message)` signatures and `19` distinct `(id,message,file,line)` signatures.
+- CodeQL `java/zipslip` remediation is present and workflow green, but alert closure remains `TO-VERIFY` until GitHub Security UI/API provides direct evidence. Do not treat workflow success as alert closure.
+- Repository-scoped open-PR search returned zero open PRs at reconciliation time.
