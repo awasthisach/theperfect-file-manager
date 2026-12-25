@@ -26,6 +26,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -90,11 +91,14 @@ internal fun rememberVaultRestoreTrigger(
   val lifecycleOwner = LocalLifecycleOwner.current
   val scope = rememberCoroutineScope()
 
-  // Resolve toast templates in Compose scope so configuration changes invalidate strings properly.
-  val lockedOutTemplate = stringResource(SettingsR.string.settings_restore_locked_out)
-  val successTemplate = stringResource(SettingsR.string.settings_restore_success)
   val failedRolledBackText = stringResource(SettingsR.string.settings_restore_failed_rolled_back)
   val recoveryRequiredText = stringResource(SettingsR.string.settings_restore_recovery_required)
+  fun formatLockedOut(status: VaultLockoutStatus): String {
+    val secs = remainingLockoutSeconds(status).coerceIn(0L, Int.MAX_VALUE.toLong()).toInt()
+    return context.resources.getQuantityString(SettingsR.plurals.settings_restore_locked_out, secs, secs)
+  }
+  fun formatSuccess(count: Int): String =
+    context.resources.getQuantityString(SettingsR.plurals.settings_restore_success, count, count)
 
   var dialogState by remember { mutableStateOf<VaultRestoreDialogState>(VaultRestoreDialogState.Idle) }
   var passphraseInput by remember { mutableStateOf("") }
@@ -108,8 +112,7 @@ internal fun rememberVaultRestoreTrigger(
     if (uri != null) {
       val lockout = restoreService.checkLockout()
       if (lockout.isLockedOut) {
-        val message = lockedOutTemplate.format(remainingLockoutSeconds(lockout))
-        Toast.makeText(context, message, Toast.LENGTH_LONG).show()
+        Toast.makeText(context, formatLockedOut(lockout), Toast.LENGTH_LONG).show()
       } else {
         passphraseInput = ""
         livePassphraseInput = ""
@@ -153,11 +156,10 @@ internal fun rememberVaultRestoreTrigger(
       is VaultRestoreOutcome.Success -> {
         dialogState = VaultRestoreDialogState.Idle
         vaultViewModel.refreshState()
-        val message = successTemplate.format(outcome.blobCount)
-        Toast.makeText(context, message, Toast.LENGTH_LONG).show()
+        Toast.makeText(context, formatSuccess(outcome.blobCount), Toast.LENGTH_LONG).show()
       }
       is VaultRestoreOutcome.LockedOut -> {
-        val message = lockedOutTemplate.format(remainingLockoutSeconds(outcome.lockoutStatus))
+        val message = formatLockedOut(outcome.lockoutStatus)
         dialogState = VaultRestoreDialogState.Idle
         Toast.makeText(context, message, Toast.LENGTH_LONG).show()
         vaultViewModel.refreshState()
@@ -249,7 +251,7 @@ internal fun rememberVaultRestoreTrigger(
                 )
               }
               is VaultRestoreStageResult.LockedOut -> {
-                val message = lockedOutTemplate.format(remainingLockoutSeconds(result.lockoutStatus))
+                val message = formatLockedOut(result.lockoutStatus)
                 dialogState = VaultRestoreDialogState.Idle
                 Toast.makeText(context, message, Toast.LENGTH_LONG).show()
                 vaultViewModel.refreshState()
@@ -288,7 +290,7 @@ internal fun rememberVaultRestoreTrigger(
       )
       VaultRestoreFormDialog(
         title = stringResource(SettingsR.string.settings_restore_confirm_title),
-        body = stringResource(SettingsR.string.settings_restore_confirm_body, blobCount),
+        body = pluralStringResource(SettingsR.plurals.settings_restore_confirm_body, blobCount, blobCount),
         fields = listOfNotNull(liveField, backupField),
         confirmLabel = stringResource(SettingsR.string.settings_restore_confirm_action),
         confirmTag = "settings_restore_confirm_button",
@@ -367,8 +369,7 @@ internal fun rememberVaultRestoreTrigger(
   return {
     val lockout = restoreService.checkLockout()
     if (lockout.isLockedOut) {
-      val message = lockedOutTemplate.format(remainingLockoutSeconds(lockout))
-      Toast.makeText(context, message, Toast.LENGTH_LONG).show()
+      Toast.makeText(context, formatLockedOut(lockout), Toast.LENGTH_LONG).show()
     } else {
       openBackupLauncher.launch(arrayOf("application/octet-stream", "application/zip", "*/*"))
     }

@@ -77,9 +77,9 @@ fun VaultScreen(
   onDeleteItem: (VaultItemRecord) -> Unit,
   onClosePreview: () -> Unit,
   onClearError: () -> Unit,
+  modifier: Modifier = Modifier,
   onUnlockWithBiometric: () -> Unit = {},
   onEnableBiometric: () -> Unit = {},
-  modifier: Modifier = Modifier,
 ) {
   Box(
     modifier = modifier

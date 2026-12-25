@@ -1,4 +1,4 @@
-<resources>
+<resources xmlns:tools="http://schemas.android.com/tools">
     <string name="settings_screen_title">सेटिंग्स</string>
     <string name="settings_vault_autolock_title">Vault ऑटो-लॉक समय सीमा</string>
     <string name="settings_vault_autolock_subtitle">निष्क्रियता के बाद Vault अपने-आप लॉक हो जाता है और सक्रिय मेमोरी कुंजियाँ साफ़ हो जाती हैं। समय सीमा घटाने पर, अगर Vault नई सीमा से ज़्यादा समय से निष्क्रिय है, तो वह तुरंत लॉक हो जाता है।</string>
@@ -58,12 +58,21 @@
     <string name="settings_restore_passphrase_label">Backup passphrase</string>
     <string name="settings_restore_verify_action">जाँचें</string>
     <string name="settings_restore_confirm_title">मौजूदा vault बदल जाएगा</string>
-    <string name="settings_restore_confirm_body">पुष्टि करने पर मौजूदा vault बदल जाएगा और इस backup (%1$d encrypted फ़ाइल) से प्रतिस्थापित हो जाएगा। पुष्टि के लिए passphrase दोबारा दर्ज करें।</string>
+    <plurals name="settings_restore_confirm_body">
+        <item quantity="one">पुष्टि करने पर मौजूदा vault बदल जाएगा और इस backup (%1$d encrypted फ़ाइल) से प्रतिस्थापित हो जाएगा। पुष्टि के लिए passphrase दोबारा दर्ज करें।</item>
+        <item quantity="other">पुष्टि करने पर मौजूदा vault बदल जाएगा और इस backup (%1$d encrypted फ़ाइलों) से प्रतिस्थापित हो जाएगा। पुष्टि के लिए passphrase दोबारा दर्ज करें।</item>
+    </plurals>
     <string name="settings_restore_reenter_label">Passphrase दोबारा दर्ज करें</string>
     <string name="settings_restore_confirm_action">Vault बदलें</string>
-    <string name="settings_restore_success">Backup restore हो गया (%1$d फ़ाइल)। अपने backup passphrase से vault खोलें।</string>
-    <string name="settings_restore_wrong_passphrase">गलत passphrase। प्रयास %1$d दर्ज हुआ।</string>
-    <string name="settings_restore_locked_out">Lockout के दौरान restore बंद है। %1$d सेकंड बाद फिर प्रयास करें।</string>
+    <plurals name="settings_restore_success">
+        <item quantity="one">Backup restore हो गया (%1$d फ़ाइल)। अपने backup passphrase से vault खोलें।</item>
+        <item quantity="other">Backup restore हो गया (%1$d फ़ाइलें)। अपने backup passphrase से vault खोलें।</item>
+    </plurals>
+    <string name="settings_restore_wrong_passphrase" tools:ignore="PluralsCandidate">गलत passphrase। प्रयास %1$d दर्ज हुआ।</string>
+    <plurals name="settings_restore_locked_out">
+        <item quantity="one">Lockout के दौरान restore बंद है। %1$d सेकंड बाद फिर प्रयास करें।</item>
+        <item quantity="other">Lockout के दौरान restore बंद है। %1$d सेकंड बाद फिर प्रयास करें।</item>
+    </plurals>
     <string name="settings_restore_corrupted">Backup फ़ाइल अमान्य या खराब है। आपका मौजूदा vault नहीं बदला गया।</string>
     <string name="settings_restore_failed_rolled_back">Restore विफल रहा और बदलाव वापस ले लिए गए। आपका मौजूदा vault सुरक्षित है।</string>
     <string name="settings_restore_recovery_required">Restore विफल रहा और rollback की पुष्टि नहीं हो सकी। Recovery फ़ाइलें सुरक्षित रखी गई हैं। ऐप का डेटा साफ़ न करें।</string>
