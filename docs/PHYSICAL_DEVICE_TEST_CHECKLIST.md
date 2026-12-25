@@ -2,7 +2,7 @@
 
 **Repository:** `awasthisach/theperfect-file-manager`
 **Application ID:** `com.theperfectfilemanager` (`minSdk = 26`)
-**Baseline reference:** `main` at `0fa9a31` (post-PR #106, 2026-12-25; Android CI `51805351203`, CodeQL `51805351204`)
+**Baseline reference:** `main` at `4d7b683` (post-PR #108, 2026-12-25; Android CI `51836625807`, CodeQL `51836625769`)
 **Status:** **NOT VERIFIED** — emulator runs (`API 34 x86_64`) do **not** satisfy physical-device gates.
 
 > **Evidence rule:** For every row executed on real hardware, record:
@@ -30,7 +30,7 @@
 | DEV-01 | Keystore | Initialize Vault on physical device; inspect `KeyInfo.getSecurityLevel()` (no key export). | Auth-bound AES key backed by TEE or StrongBox on supported hardware. | NOT VERIFIED | **NOT VERIFIED** | — |
 | DEV-02 | Keystore invalidation | Enroll/remove a fingerprint or change lock screen credential; reopen Vault. | Keystore invalidation caught cleanly (`KeystoreInvalidated`), recovery passphrase prompt works without crash. | NOT VERIFIED | **NOT VERIFIED** | — |
 | DEV-03 | BiometricPrompt | Unlock Vault via biometric, cancel prompt, fail 5+ times, and test device-credential fallback. | Auth succeeds/fails cleanly; hardware lockout maps to `HardwareBiometricLockout`; no secret leaks. | NOT VERIFIED | **NOT VERIFIED** | — |
-| DEV-04 | SQLCipher at-rest | Add files + Latin/Devanagari OCR text; inspect DB file header & bytes off-device (debuggable test build only) and attempt wrong key. | Non-plaintext SQLite header, no sentinel text in raw bytes, wrong key rejected without leaking key hex. | EMULATOR-PASS (`VaultSnapshotRoundTripTest`, `5/5` emulator suite, CI `51805351203`) | **NOT VERIFIED** | — |
+| DEV-04 | SQLCipher at-rest | Add files + Latin/Devanagari OCR text; inspect DB file header & bytes off-device (debuggable test build only) and attempt wrong key. | Non-plaintext SQLite header, no sentinel text in raw bytes, wrong key rejected without leaking key hex. | EMULATOR-PASS (`VaultSnapshotRoundTripTest`, `5/5` emulator suite, CI `51836625807`) | **NOT VERIFIED** | — |
 | DEV-05 | Vault lock & preview | Open decrypted preview, tap Home / recents (`ON_STOP`), switch tabs mid-decrypt, rapidly lock/unlock. | Preview cleared immediately; stale async preview never appears after lock or tab switch. | Unit-tested (PR #104) | **NOT VERIFIED** | — |
 | DEV-06 | `FLAG_SECURE` | On Vault unlock, passphrase entry, lockout, and preview screens, attempt screenshot, screen recording, and inspect Recents thumbnail. | Screenshots/recording blocked and Recents hides Vault contents. | NOT VERIFIED | **NOT VERIFIED** | — |
 | DEV-07 | Lockout persistence | Trigger 5 wrong passphrases, force-stop app, reopen. Note residual `SEC-A` (clearing app data resets file-based lockout). | Lockout persists across restart/force-stop; residual clear-data limitation acknowledged (`OD-05`). | Unit-tested | **NOT VERIFIED** | — |
@@ -50,5 +50,5 @@ Even after all rows above are completed, public release/sharing still requires:
 - `OD-21` / `LEG-02` Google Play `MANAGE_EXTERNAL_STORAGE` declaration
 - `OD-22` / `LEG-03` Privacy Policy `[DATE]`, `[DEVELOPER NAME]`, contact details, and public URL
 - `OD-12` / `D-03` Semantic Search wording and `S-3` / `D-04` embedding model license
-- Owner decisions on `SEC-A`, `SEC-K`, `SEC-L`, `OD-09`, and `CI-08` (confirming `CODEQL-1` closed in GitHub Security UI)
+- Verify implementation against the documented v1 defaults for `SEC-A`, `SEC-K`, and `SEC-L`; keep any future Drive phase deferred pending fresh scope/security review (`OD-09`); confirm `CODEQL-1` closure in GitHub Security UI (`CI-08`)
 - Owner-controlled production signing key, GitHub Release artifact, signature verification, and SHA-256 provenance

@@ -1,7 +1,7 @@
 # Owner Decisions — The Perfect
 
 > Delegated defaults and final owner decisions for Phase 1 and later phases (owner may override any item later).
-> Items marked **PENDING / STOP** must never be decided by AI Studio; the human owner / legal reviewer must decide.
+> Legal, licensing, public-distribution, and personal-device facts must never be invented. On 2026-12-26 the owner delegated routine v1 engineering scope decisions to the assistant; this delegation does not grant legal approval, authorize public distribution, or certify physical-device results.
 
 ---
 
@@ -41,7 +41,6 @@
 |---|---|---|---|
 | **OD-05** | Vault Auth, Lockout & Recovery (compromised process in scope, auth-bound Keystore key, passphrase option, persisted lockout, no sole PIN; see `docs/VAULT_RECOVERY_POLICY.md`) | **OWNER-DELEGATED INDUSTRY-STANDARD DEFAULTS APPROVED (2026-12-22)** | Implemented in Phase 2 (`:core-security`, `:feature-vault`); real Android Keystore TEE/StrongBox execution remains `NOT VERIFIED` until device test |
 | **OD-07** | Repository `LICENSE` & Legal Review (Proprietary / Apache-2.0 / MIT / GPL; copyleft policy) + **28 binary-only Google SDK entries** *(strictly License/Legal — never OCR)* | **TBD / `PENDING-HUMAN-LEGAL` (STOP — UNAPPROVED)** | Required before any sharing; do not add `LICENSE` or approve SDK entries autonomously |
-| **OD-09** | Google Drive Scope (Phase 6): `drive.appdata` vs `drive.file` vs full Drive | **PENDING WRITTEN OWNER CONFIRMATION (NOT DECIDED)** | Owner must confirm in writing before Phase 6 |
 | **OD-12 / OD-15** | Revision wording for AI/neural search product claims (`OD-12`) & embedding worker (`OD-15`) | **PENDING OWNER REVISION** | Do not rewrite claims wording or display "semantic search" in UI until owner approves new text |
 | **S-3 License** | On-device model license verification & legal sign-off | **NOT VERIFIED / HUMAN-ONLY** | Required before S3 ships in any build and before any sharing |
 | **OD-PRIV / OD-22** | Privacy Policy Contact & Distribution: support email (`TBD`), public Privacy Policy URL (`TBD`), and distribution channel | **DEFERRED (`OD-20` personal use only) / TBD** | Owner must provide real values before any sharing |
@@ -58,4 +57,22 @@
 |---|---|---|---|
 | **OD-05** | Vault KDF | `PBKDF2WithHmacSHA256`, `DEFAULT_ITERATIONS = 600,000`, `MIN_ITERATIONS_FLOOR = 600,000`. This is the implemented portable JCA KDF and meets the documented PBKDF2 work-factor baseline; it is **not memory-hard**. Any Argon2id migration requires versioned envelope support, backward-compatible unlock/migration tests, and Android performance/memory testing. | **IMPLEMENTED; MIGRATION DEFERRED** |
 | **OD-05** | Known Lockout Limitation | Assistant default implementation note: lockout counter is file-based (`FileLockoutStateStore`); clearing app data resets it. | **DOCUMENTED LIMITATION** |
-| **OD-09** | Google Drive Scope | Assistant default: `drive.appdata` as `PROVISIONAL DEFAULT`. | **PENDING WRITTEN OWNER CONFIRMATION** |
+| **OD-09** | Google Drive Scope | No Google Drive integration in v1; any future Drive phase requires a fresh scope/security review. | **DEFERRED — NO V1 IMPLEMENTATION** |
+
+
+## Delegated v1 engineering defaults (2026-12-26)
+
+The owner explicitly delegated routine project decisions and execution. The following defaults are adopted for v1 engineering scope; they do not replace human/legal approval where required:
+
+| Topic | Delegated decision | Boundary |
+|---|---|---|
+| Distribution | Retain the existing **personal-use-only** scope (`OD-20`). | No sharing or Play release until all legal, policy, privacy, and signing gates are satisfied. |
+| Google Drive | Exclude `core-drive` integration from v1; keep the current skeleton isolated. | Any future Drive work is a separate phase and must not be started implicitly. |
+| Semantic search claims | Do not present semantic search as a generally available, verified v1 capability. Use accurate descriptions of implemented filename/metadata/OCR search and honest readiness states. | Existing S-1 direction does not prove licensed model shipment, inference readiness, or device performance. |
+| Embedding worker | No cloud embedding worker, Cloudflare workflow, or cloud indexing in v1 (`OD-15` / `S-5`). | No cloud service credentials or data transfer are authorized. |
+| SEC-A lockout reset | Retain the documented file-based lockout reset-on-app-data-clear limitation for v1; do not silently claim tamper-proof lockout. | A Keystore-bound counter is a separate security enhancement, not part of this documentation-only reconciliation. |
+| SEC-K SAF scope | Search/index only locations the user has explicitly selected and for which valid persisted SAF grants exist; do not infer broader filesystem access. | Any mismatch in implementation must be fixed before claiming this policy is enforced. |
+| SEC-L vault wipe | Do not claim forensic secure erase. Describe wipe as application-level deletion/key invalidation only to the extent implemented and tested. | Physical flash-media sanitization cannot be certified by repository CI; verify exact key-destruction path before making stronger claims. |
+| Main review requirement | Keep `required_approving_review_count = 0` while this is a solo-maintained repository. | Required CI checks, thread resolution, non-fast-forward and deletion protections remain mandatory. Raise to 1 when an independent reviewer is available. |
+
+`OD-07` / `LEG-01` remains **PENDING-HUMAN-LEGAL**: no repository license is selected and no binary-only Google SDK license is approved by this delegation. `OD-21` and `OD-22` remain deferred under personal-use-only scope; real developer identity, support contact, public privacy URL, and Play declaration must not be fabricated. Physical device checklist items remain `NOT VERIFIED` until performed on actual hardware.
