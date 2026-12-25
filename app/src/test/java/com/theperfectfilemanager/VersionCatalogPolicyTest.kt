@@ -183,10 +183,19 @@ class VersionCatalogPolicyTest {
       ".github/workflows/ci.yml must run assembleRelease",
       yaml.contains("assembleRelease"),
     )
-    // Inspect upload-artifact steps specifically so read-only manifest checks on apk/release/*.apk remain allowed.
-    val uploadSteps = yaml
-      .split(Regex("""(?m)^\s*-\s+name:"""))
-      .filter { it.contains("actions/upload-artifact") }
+    // Parse every step list item under `steps:` (including unnamed `- uses:` steps) so no extra
+    // upload-artifact step can merge into the debug APK upload block.
+    val stepIndentMatch = Regex("""(?m)^([ ]*)-\s+""").find(
+      yaml.substringAfter("steps:\n", missingDelimiterValue = ""),
+    )
+    assertTrue(
+      ".github/workflows/ci.yml must define a steps list",
+      stepIndentMatch != null,
+    )
+    val allSteps = yaml
+      .split(Regex("""(?m)^[ ]{${stepIndentMatch!!.groupValues[1].length}}-\s+"""))
+      .drop(1)
+    val uploadSteps = allSteps.filter { it.contains("actions/upload-artifact") }
     assertTrue(
       ".github/workflows/ci.yml must contain at least one actions/upload-artifact step",
       uploadSteps.isNotEmpty(),
@@ -197,13 +206,16 @@ class VersionCatalogPolicyTest {
       releaseUpload,
     )
     val apkUploadSteps = uploadSteps.filter { it.contains(".apk", ignoreCase = true) }
+    val debugApkPathPattern = Regex("""(?m)^\s*path:\s*app/build/outputs/apk/debug/\*\.apk\s*$""")
     assertTrue(
-      ".github/workflows/ci.yml may upload only the debug APK, with 7-day retention",
-      apkUploadSteps.all {
-        it.contains("apk/debug/*.apk") && it.contains("retention-days: 7")
+      ".github/workflows/ci.yml may upload only the debug APK, with exact path and 7-day retention",
+      apkUploadSteps.all { step ->
+        debugApkPathPattern.containsMatchIn(step) &&
+          !Regex("""(?m)^\s*-\s+.*\.apk""", RegexOption.IGNORE_CASE).containsMatchIn(step) &&
+          Regex("""(?m)^\s*retention-days:\s*7\s*$""").containsMatchIn(step)
       },
     )
-    val debugApkUpload = apkUploadSteps.any { it.contains("apk/debug/*.apk") }
+    val debugApkUpload = apkUploadSteps.any { debugApkPathPattern.containsMatchIn(it) }
     assertTrue(
       ".github/workflows/ci.yml must upload only the debug APK artifact",
       debugApkUpload,
