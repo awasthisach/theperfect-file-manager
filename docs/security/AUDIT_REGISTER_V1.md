@@ -55,7 +55,7 @@
 | #104 | `1923277` | Serialized `VaultUiViewModel` preview generation/active ID/`_uiState` under `previewStateLock` for close, supersede & cancel races + 3 tests (§6.2; Codex P2 resolved) | MERGED (main CI `51798141851` + CodeQL `51798141799` green) |
 | #105 | `da525b5` | Switched `VaultSnapshotRoundTripTest` to single session (`fileInventoryStore.upsertFile`) + per-test snapshot files & `-wal`/`-shm`/`-journal` sidecar cleanup | MERGED (PR CI `51798815987` green; exposed real WAL bug fixed in #106) |
 | #106 | `0fa9a31` | Fixed real WAL `ATTACH` `IllegalStateException` (`SQLiteConnectionPool.reconfigure:271`) by exporting SQLCipher snapshots on an isolated non-WAL connection after `PRAGMA wal_checkpoint(FULL)` + sanitized error class/code tags + 5x repeat regression test | MERGED (main CI `51805351203` + CodeQL `51805351204` green; `5/5` emulator) |
-
+| #107 | `a911dd8` | Added the P6 physical-device checklist and reconciled release readiness / audit register v1.6 to the post-#106 baseline | MERGED (documentation-only; Markdown table integrity checked in PR) |
 | #108 | `4d7b683` | Removed unreachable duplicate `CancellationException` catch in `VaultUiViewModel` (no intended behavior change) | MERGED (post-merge Android CI `51836625807` + CodeQL `51836625769` green) |
 
 **Test-evidence note:** Earlier PR #76 did not preserve a red-run artifact on its original commit; subsequent failure-injection tests were added and verified in CI on `2fa36f7`. PR #91 initially passed cached `:app:testDebugUnitTest`; PR #92 ran `:app:testDebugUnitTest` uncached and exposed the naive `apk/release` substring check in `VersionCatalogPolicyTest`, fixed in PR #93 (`207516f`).
