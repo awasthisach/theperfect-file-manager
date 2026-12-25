@@ -71,9 +71,28 @@ internal class VaultBackupVerifier(
     if (!Files.isRegularFile(manifestFile.toPath(), LinkOption.NOFOLLOW_LINKS)) {
       throw VaultBackupRestoreException("Backup manifest missing or invalid.")
     }
+    val bytes = try {
+      manifestFile.inputStream().use { input ->
+        val buffer = ByteArray(MAX_MANIFEST_BYTES + 1)
+        var total = 0
+        while (total < buffer.size) {
+          val read = input.read(buffer, total, buffer.size - total)
+          if (read == -1) break
+          total += read
+        }
+        if (total > MAX_MANIFEST_BYTES) {
+          throw VaultBackupRestoreException("Backup manifest exceeds maximum allowed size.")
+        }
+        buffer.copyOf(total)
+      }
+    } catch (e: VaultBackupRestoreException) {
+      throw e
+    } catch (e: Exception) {
+      throw VaultBackupRestoreException("Backup manifest could not be parsed.", e)
+    }
     val props = Properties()
     try {
-      manifestFile.inputStream().use { props.load(it) }
+      bytes.inputStream().use { props.load(it) }
     } catch (e: Exception) {
       throw VaultBackupRestoreException("Backup manifest could not be parsed.", e)
     }
@@ -191,5 +210,6 @@ internal class VaultBackupVerifier(
 
   private companion object {
     const val KEY_FORMAT_VERSION = "format_version"
+    const val MAX_MANIFEST_BYTES = 4 * 1024
   }
 }

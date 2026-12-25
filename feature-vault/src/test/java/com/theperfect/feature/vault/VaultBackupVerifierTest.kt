@@ -250,4 +250,27 @@ class VaultBackupVerifierTest {
     VaultBackupVerifier { _, _ -> error("snapshot probe must not run when envelope is missing") }
       .verify(ByteArrayInputStream(bytes), File(dir, "staging"), passphrase.toCharArray())
   }
+
+  @Test(expected = VaultBackupRestoreException::class)
+  fun oversizedManifest_isRejectedBeforeSnapshotProbe() {
+    val dir = createTempDirectory("verifier-huge-manifest").toFile()
+    val env = File(dir, "env.properties")
+    FileVaultKeyEnvelopeStore(env).write(VaultKeyEnvelopes(passphraseWrappedDek = wrappedDek()))
+    val oversizedManifest = "format_version=1\n# " + "A".repeat(4096) + "\n"
+    val raw = ByteArrayOutputStream().apply {
+      java.util.zip.ZipOutputStream(this).use { zip ->
+        zip.putNextEntry(java.util.zip.ZipEntry("manifest.txt"))
+        zip.write(oversizedManifest.toByteArray(Charsets.UTF_8))
+        zip.closeEntry()
+        zip.putNextEntry(java.util.zip.ZipEntry("db/vault_snapshot.db"))
+        zip.write("fake-snapshot".toByteArray(Charsets.UTF_8))
+        zip.closeEntry()
+        zip.putNextEntry(java.util.zip.ZipEntry("keys/key_envelopes.properties"))
+        zip.write(env.readBytes())
+        zip.closeEntry()
+      }
+    }.toByteArray()
+    VaultBackupVerifier { _, _ -> error("snapshot probe must not run for oversized manifest") }
+      .verify(ByteArrayInputStream(raw), File(dir, "staging"), passphrase.toCharArray())
+  }
 }
