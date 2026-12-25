@@ -180,19 +180,20 @@ class VaultSnapshotRoundTripTest {
   }
 
   @Test
-  fun temp_reproAttachIllegalState() = runBlocking {
+  fun exportedSnapshot_repeatedAfterWrites_succeedsWithoutWalReconfigureFailure() = runBlocking {
     val factory = EncryptedDatabaseFactory()
-    for (i in 1..8) {
-      val f = File(context.cacheDir, "repro_snap_$i.db")
-      deleteDbWithSidecars(f)
+    for (i in 1..5) {
+      val snapshotOut = File(context.cacheDir, "vault_repeat_snapshot_$i.db")
+      deleteDbWithSidecars(snapshotOut)
       context.deleteDatabase(ThePerfectDatabase.DATABASE_NAME)
       try {
+        val docPath = "/storage/emulated/0/Documents/repeat-$i.pdf"
         factory.openSession(context, DatabaseKeyMaterial.fromBytes(rightKey)).use { session ->
           session.fileInventoryStore.upsertFile(
             IndexedFileMetadata(
-              canonicalPath = "/storage/emulated/0/Documents/repro-$i.pdf",
+              canonicalPath = docPath,
               volumeId = "primary",
-              displayName = "repro-$i.pdf",
+              displayName = "repeat-$i.pdf",
               mimeType = "application/pdf",
               mediaType = IndexableMediaType.PDF,
               sizeBytes = 128L,
@@ -202,11 +203,11 @@ class VaultSnapshotRoundTripTest {
           )
           session.ocrTextStore.upsertOcrRecord(
             OcrTextRecord(
-              canonicalPath = "/storage/emulated/0/Documents/repro-$i.pdf",
+              canonicalPath = docPath,
               sourceSizeBytes = 128L,
               sourceLastModifiedEpochMs = 1_000L,
               status = OcrReadinessState.READY,
-              extractedText = "REPRO_$i",
+              extractedText = "REPEAT_$i",
               detectedScripts = setOf(OcrScript.LATIN),
               pagesProcessed = 1,
               pagesTotal = 1,
@@ -214,12 +215,11 @@ class VaultSnapshotRoundTripTest {
               updatedAtEpochMs = 3_000L,
             ),
           )
-          session.exportEncryptedSnapshot(f, rightKey)
+          session.exportEncryptedSnapshot(snapshotOut, rightKey)
         }
-      } catch (e: Exception) {
-        throw AssertionError("Reproduced on iteration $i: ${e.message}", e)
+        assertTrue("Iteration $i snapshot must be non-empty", snapshotOut.length() > 0)
       } finally {
-        deleteDbWithSidecars(f)
+        deleteDbWithSidecars(snapshotOut)
       }
     }
   }
