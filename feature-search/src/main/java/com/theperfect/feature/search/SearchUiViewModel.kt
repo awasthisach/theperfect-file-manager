@@ -46,7 +46,30 @@ class SearchUiViewModel(
 
   fun refreshAllFilesAccessStatus(): AllFilesAccessStatus {
     val status = allFilesAccessGate.currentStatus()
-    _uiState.update { it.copy(allFilesAccessStatus = status) }
+    if (status != AllFilesAccessStatus.GRANTED) {
+      // Permission revocation invalidates every in-flight consumer before any stale path can publish.
+      searchGeneration.incrementAndGet()
+      statusGeneration.incrementAndGet()
+      indexStateGeneration.incrementAndGet()
+      indexController.requestPause()
+      _uiState.update {
+        it.copy(
+          allFilesAccessStatus = status,
+          results = emptyList(),
+          hasSearched = false,
+          isSearching = false,
+          indexedFileCount = 0,
+          processedFilesCount = 0,
+          totalFilesCount = 0,
+          skippedFileCount = 0,
+          embeddedFileCount = 0,
+          excludedFolders = emptyList(),
+          errorMessage = null,
+        )
+      }
+    } else {
+      _uiState.update { it.copy(allFilesAccessStatus = status) }
+    }
     return status
   }
 
@@ -91,7 +114,7 @@ class SearchUiViewModel(
   suspend fun refreshStatus() {
     val statusGen = statusGeneration.incrementAndGet()
     val indexGen = indexStateGeneration.get()
-    refreshAllFilesAccessStatus()
+    if (refreshAllFilesAccessStatus() != AllFilesAccessStatus.GRANTED) return
     try {
       val checkpoint = indexControlStore.getCheckpoint()
       val excluded = indexControlStore.getExcludedFolders().map { it.canonicalPath }
@@ -131,6 +154,7 @@ class SearchUiViewModel(
   }
 
   suspend fun submitSearch() {
+    if (refreshAllFilesAccessStatus() != AllFilesAccessStatus.GRANTED) return
     val searchGen = searchGeneration.incrementAndGet()
     val indexGen = indexStateGeneration.get()
     val current = _uiState.value
@@ -157,6 +181,7 @@ class SearchUiViewModel(
         useSemanticMode = effectiveSemanticMode,
         checkpoint = checkpoint,
       )
+      if (refreshAllFilesAccessStatus() != AllFilesAccessStatus.GRANTED) return
 
       _uiState.update { state ->
         if (!isSearchCurrent(searchGen, indexGen)) return@update state
