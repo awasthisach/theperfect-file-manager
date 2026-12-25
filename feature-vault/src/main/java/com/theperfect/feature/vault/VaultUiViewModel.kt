@@ -1253,8 +1253,6 @@ class VaultUiViewModel<S : Closeable>(
         }
       } catch (cancelled: CancellationException) {
         throw cancelled
-      } catch (e: CancellationException) {
-        throw e
       } catch (_: Exception) {
         if (sessionController.state.value !is VaultState.Unlocked) {
           _uiState.update { it.copy(items = emptyList(), decryptedPreview = null) }
