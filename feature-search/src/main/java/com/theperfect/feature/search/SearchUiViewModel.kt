@@ -323,7 +323,13 @@ class SearchUiViewModel(
     indexStateGeneration.incrementAndGet()
     searchGeneration.incrementAndGet()
     statusGeneration.incrementAndGet()
-    _uiState.update { it.copy(isSearching = false) }
+    _uiState.update {
+      it.copy(
+        results = emptyList(),
+        hasSearched = false,
+        isSearching = false,
+      )
+    }
   }
 
   private fun isSearchCurrent(searchGen: Long, indexGen: Long): Boolean =

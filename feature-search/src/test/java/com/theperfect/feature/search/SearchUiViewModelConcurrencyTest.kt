@@ -587,4 +587,30 @@ class SearchUiViewModelConcurrencyTest {
     assertFalse(vm.uiState.value.isSearching)
     assertNull(vm.uiState.value.errorMessage)
   }
+
+  @Test
+  fun addExcludedFolder_clearsPreviouslyDisplayedResultsEvenIfRefreshFails() = runTest(timeout = 10.seconds) {
+    val inventory = SuspendingInventoryStore()
+    val privateDoc = doc("/storage/private/diary.txt", "diary.txt")
+    inventory.map[privateDoc.canonicalPath] = privateDoc
+    val control = SuspendingControlStore()
+    var failCheckpointRead = false
+    control.onGetCheckpoint = {
+      if (failCheckpointRead) throw IllegalStateException("transient status read error")
+      control.checkpoint
+    }
+
+    val vm = buildVm(inventory = inventory, control = control)
+    vm.onQueryChanged("diary")
+    vm.submitSearch()
+    assertEquals(listOf("diary.txt"), vm.uiState.value.results.map { it.displayName })
+    assertTrue(vm.uiState.value.hasSearched)
+
+    failCheckpointRead = true
+    vm.addExcludedFolder("/storage/private")
+
+    assertTrue("Already-displayed excluded result must be cleared immediately", vm.uiState.value.results.isEmpty())
+    assertFalse(vm.uiState.value.hasSearched)
+    assertFalse(vm.uiState.value.isSearching)
+  }
 }
