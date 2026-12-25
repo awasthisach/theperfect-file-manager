@@ -8,11 +8,11 @@ Every Android permission declared in `AndroidManifest.xml` must be listed here w
 |---|---|---|---|---|
 | `android.permission.USE_BIOMETRIC` | Normal (install-time, API 28+) | Merged via `androidx.biometric:biometric:1.4.0` (`:app`) | Required for hardware-backed `BiometricPrompt` vault unlock (`OD-05`, Item U2). Strictly on-device; zero network calls. | REAL (Unit-tested via fakes; hardware runtime `NOT VERIFIED on device`) |
 | `android.permission.USE_FINGERPRINT` | Normal (install-time, API 26–27 compat) | Merged via `androidx.biometric:biometric:1.4.0` (`:app`) | Backward-compatibility biometric permission for API 26–27 under `minSdk = 26` (`OD-16`, `OD-05`). Strictly on-device. | REAL (Unit-tested via fakes; hardware runtime `NOT VERIFIED on device`) |
-| `android.permission.MANAGE_EXTERNAL_STORAGE` | Special App Access (All-Files Access) | Yes, `app/src/main/AndroidManifest.xml` | Used on API 30+ when granted by both `LocalDirectDirectoryBrowser` (folder browser) and `AndroidStorageVolumeProvider` / on-device search indexing (`SearchScreen`). Not used by vault encryption, backup, or restore paths. Declared as a personal-use exception to `OD-04` (`S-2`, `OD-20`). Play Console declaration is deferred until any distribution (`OD-21`). | REAL (declared); Play declaration `OWNER ACTION PENDING (OD-21)` |
+| `android.permission.MANAGE_EXTERNAL_STORAGE` | Special App Access (All-Files Access) | Yes, `app/src/main/AndroidManifest.xml` | Optional and declinable on API 30+. When granted, used by `LocalDirectDirectoryBrowser` (direct folder browsing) and `AndroidStorageVolumeProvider` / on-device search indexing (`SearchScreen`). When declined, the browser falls back to user-selected SAF folders and volume-wide direct search indexing is unavailable for ungranted folders. Not used by vault encryption, backup, or restore paths. Declared as a personal-use exception to `OD-04` (`S-2`, `OD-20`). Play Console declaration is deferred until any distribution (`OD-21`). | REAL (declared); Play declaration `OWNER ACTION PENDING (OD-21)` |
 
 Notes on the current manifest:
 - The Phase 0 skeleton declared zero permissions (`ManifestSecurityPolicyTest`, `docs/PHASE_0_EVIDENCE.md`). The rows above are the permissions that are now in the merged build.
-- `INTERNET` and `ACCESS_NETWORK_STATE` are **not** declared. The app makes no network calls. Backup and restore are local-only (see below).
+- `INTERNET` and `ACCESS_NETWORK_STATE` are **not** declared. Automated `aapt2` checks in `.github/workflows/ci.yml` (PR #91, `a03cebb`; `main` run `51693502917`) confirm both packaged `debug` and `release` APKs exclude `INTERNET` and `ACCESS_NETWORK_STATE`, and that `release` exports only `MainActivity` and `ProfileInstallReceiver` (protected by `android.permission.DUMP`). Runtime network behavior remains unverified on physical hardware. Backup and restore are local-only (see below).
 
 ## Backup and Restore File Access (AUD-14)
 
@@ -26,8 +26,8 @@ Notes on the current manifest:
 
 | Permission | Target Phase | Protection Level | Justification | Owner Decision Dependency |
 |---|---|---|---|---|
-| `android.permission.INTERNET` | Future Drive phase (`core-drive`) | Normal (install-time) | Would be required **only** if the owner later approves optional Google Drive backup/sync. Not in v1. Not declared, so the app stays offline-only. | `OD-08` (Drive is out of v1) |
-| `android.permission.ACCESS_NETWORK_STATE` | Future Drive phase (`core-drive`) | Normal (install-time) | Would check connectivity before any Drive upload. Not in v1. | `OD-08` (Drive is out of v1) |
+| `android.permission.INTERNET` | Future Drive phase (`core-drive`) | Normal (install-time) | Would be required **only** if the owner later approves optional Google Drive backup/sync. Not in v1. Not declared, so the app stays offline-only. | `OD-09` / `OD-13` (Drive is out of v1; scheduled backup disabled per `OD-14`) |
+| `android.permission.ACCESS_NETWORK_STATE` | Future Drive phase (`core-drive`) | Normal (install-time) | Would check connectivity before any Drive upload. Not in v1. | `OD-09` / `OD-13` (Drive is out of v1; scheduled backup disabled per `OD-14`) |
 | `android.permission.POST_NOTIFICATIONS` | Optional | Dangerous (runtime, API 33+) | Optional progress notification for long-running backup/OCR jobs; only declared if foreground work notifications are implemented. | — |
 
 ## Explicitly Prohibited Permissions
@@ -43,4 +43,4 @@ Assistant default, decided per industry standard and recorded here for review:
 - Because there are no ads and no purchases, no advertising-ID permission (`com.google.android.gms.permission.AD_ID`) is needed and none is declared.
 - Any future change to ads or paid features requires a new permissions review and a Play Data safety update before release.
 
-Owner actions that this document does not decide: the privacy policy legal text and the Play Console `MANAGE_EXTERNAL_STORAGE` declaration (`OD-06`).
+Owner actions that this document does not decide: the privacy policy legal text (`OD-22`) and the Play Console `MANAGE_EXTERNAL_STORAGE` declaration (`OD-21` / `OD-11`).

@@ -2,16 +2,16 @@
 
 ## Scope & Security Posture
 
-The Perfect (previously Phase 0 working name "Trims") is a privacy-focused, offline-first Android file manager with an encrypted local vault, on-device OCR, local search, local backup/restore, and optional least-privilege Google Drive backup.
+The Perfect is a privacy-focused, offline-first Android file manager with an encrypted local vault, on-device OCR, local search, and local backup/restore. Optional Google Drive backup is **excluded from v1** (`OD-09` / `OD-13`; scheduled cloud backup is disabled per `OD-14`).
 
 ### Trust Boundaries
 1. **TB-1: Untrusted External Storage / SAF / Incoming Files** → App-private sandbox (`core-storage`, `core-ocr`).
 2. **TB-2: App Process & UI Layer** → Android Keystore / TEE / StrongBox (`core-security`).
 3. **TB-3: App-Private Encrypted Storage** → Local Backup Archive & Restore Staging (`core-backup`).
-4. **TB-4: Device Local Storage** → Google OAuth & Google Drive API over TLS (`core-drive`, only when user explicitly opts in).
+4. **TB-4 (Deferred / Not in v1): Device Local Storage** → Google OAuth & Google Drive API over TLS (`core-drive` is an unwired skeleton).
 5. **TB-5: App Sandbox** → Android OS Services (Auto Backup, Logcat, Recents screenshots, Clipboard, Intent sharing).
 
-> Note: Whether **live process compromise / rooted device memory extraction** is in scope is tracked under `OD-05` in `docs/OWNER_DECISIONS.md` (delegated default: in scope, requiring auth-bound Keystore keys — **PENDING WRITTEN OWNER CONFIRMATION before Phase 2**).
+> Note: Owner-delegated industry-standard defaults under `OD-05` were approved on `2026-12-22` (live process compromise in scope; auth-bound Keystore keys, passphrase KDF, persisted lockout, no sole PIN). Real Android Keystore TEE/StrongBox hardware execution remains `DEVICE` / `NOT VERIFIED`.
 
 ---
 
@@ -21,12 +21,12 @@ The Perfect (previously Phase 0 working name "Trims") is a privacy-focused, offl
 
 | Threat Category | Specific Threat | Planned Mitigation & Verification Control |
 |---|---|---|
-| **Spoofing** | Unauthorized person with unlocked phone accesses vault using weak 4–6 digit PIN brute force. | Reject sole 4–6 digit PIN as cryptographic gate; require BiometricPrompt/DeviceCredential or strong passphrase + KDF (Argon2id/PBKDF2 per `OD-05`) with persisted exponential lockout. Unit test must fail if lockout is removed. |
-| **Tampering** | Attacker modifies encrypted vault blobs or DB pages on disk to corrupt or alter content. | Authenticated encryption (AEAD AES-256-GCM for file blobs; SQLCipher HMAC page verification for DB). Tampered ciphertext must fail decryption with zero partial output. |
+| **Spoofing** | Unauthorized person with unlocked phone accesses vault using weak 4–6 digit PIN brute force. | Reject sole 4–6 digit PIN as cryptographic gate; require BiometricPrompt/DeviceCredential or strong passphrase + KDF (PBKDF2 600k–1.2M bounded; Argon2id evaluation deferred per `SEC-B`) with persisted exponential lockout. **Residual (`SEC-A`):** file-based lockout counter (`FileLockoutStateStore`) resets if app data is cleared. |
+| **Tampering** | Attacker modifies encrypted vault blobs or DB pages on disk to corrupt or alter content. | Authenticated encryption (AEAD AES-256-GCM for file blobs; SQLCipher HMAC page verification for DB). Tampered ciphertext must fail decryption with zero partial output (`decryptStream` contract documented under `SEC-M`). |
 | **Repudiation** | Ambiguous audit state after failed unlock attempts or vault lock events. | Local-only structured security event counters (failed attempts, lockout timestamps) without PII; no unverified security claims in UI. |
-| **Information Disclosure** | Vault DB or files leaked via Android Auto Backup, Recents thumbnail, Logcat, or plaintext fallback DB. | `android:allowBackup="false"` + strict exclude rules (verified in Phase 0 test); `FLAG_SECURE` on vault screens; zero legacy plaintext DB fallback; never log file names, paths, keys, or tokens. |
+| **Information Disclosure** | Vault DB or files leaked via Android Auto Backup, Recents thumbnail, Logcat, or plaintext fallback DB. | `android:allowBackup="false"` + strict exclude rules (verified statically and via `aapt2` in CI; OS-level enforcement remains `DEVICE`); `FLAG_SECURE` on vault screens (`DEVICE`); zero legacy plaintext DB fallback; never log file names, paths, keys, or tokens. |
 | **Denial of Service** | Lockout loop or Keystore key invalidation permanently bricks app without clear recovery UX. | Handle `KeyPermanentlyInvalidatedException` explicitly with honest user-facing recovery/restore guidance; bounded lockout timing per `OD-05`. |
-| **Elevation of Privilege** | Bypassing vault lock state via deep link, activity recreation, or direct component export. | Single exported launcher activity only; all secondary routes check vault lock state inside repository/domain layer, not only UI navigation. |
+| **Elevation of Privilege** | Bypassing vault lock state via deep link, activity recreation, or direct component export. | Single exported launcher activity only (`MainActivity`, plus `ProfileInstallReceiver` guarded by `android.permission.DUMP` verified via `aapt2` on release APK); all secondary routes check vault lock state inside repository/domain layer, not only UI navigation. |
 
 ---
 
@@ -37,9 +37,9 @@ The Perfect (previously Phase 0 working name "Trims") is a privacy-focused, offl
 | **Spoofing** | Malicious app supplies a spoofed destination URI or swaps backup target. | User selects destination explicitly via SAF `CreateDocument`; write to temp stream/staging before finalizing. |
 | **Tampering** | Torn snapshot (DB captured mid-write without WAL) produces silently corrupted backup. | Acquire exclusive write barrier, checkpoint WAL (`PRAGMA wal_checkpoint(TRUNCATE)`), bundle DB + manifest + cryptographic checksums/MAC inside encrypted backup format. |
 | **Repudiation** | User believes backup succeeded when write was truncated or skipped. | Verify written byte count + manifest digest before reporting success; no false "Scheduled cloud backup is live" claims. |
-| **Information Disclosure** | Plaintext metadata or unencrypted temp snapshot left in cache/shared storage. | Encrypt backup payload with user-controlled/key-wrapped archive encryption; clean up staging files in `finally` blocks and on startup sweep. |
+| **Information Disclosure** | Plaintext metadata or unencrypted temp snapshot left in cache/shared storage; outer archive metadata exposure. | Encrypt backup payload with user-controlled/key-wrapped archive encryption; clean up staging files in `finally` blocks and on startup sweep. **Residual (`P-03`):** the outer ZIP container itself is not encrypted, so archive entry names and `manifest.txt` remain visible even though the DB snapshot, blobs, and key envelope payloads are individually encrypted. |
 | **Denial of Service** | Low disk space during snapshot leaves orphaned gigabytes in app cache. | Pre-flight space check where available + bounded streaming copy + automatic stale staging cleanup. |
-| **Elevation of Privilege** | Backup process accesses files outside app-private vault + user-selected SAF URI. | Strict path canonicalization and confine backup inputs to app-private vault directory + DB files. |
+| **Elevation of Privilege** | Backup process accesses files outside app-private vault + user-selected SAF URI. | Strict path canonicalization, `onEnter` no-follow symlink checks (PR #80), and confine backup inputs to app-private vault directory + DB files. |
 
 ---
 
@@ -84,7 +84,9 @@ The Perfect (previously Phase 0 working name "Trims") is a privacy-focused, offl
 
 ---
 
-### 6. Google Drive Integration (`core-drive`)
+### 6. Google Drive Integration (`core-drive` — Not in v1)
+
+> Status: Google Drive backup/sync is **excluded from v1** (`OD-09` / `OD-13`; scheduled cloud backup disabled per `OD-14`). `core-drive` is an unwired skeleton with zero network permissions in the packaged APK.
 
 | Threat Category | Specific Threat | Planned Mitigation & Verification Control |
 |---|---|---|
