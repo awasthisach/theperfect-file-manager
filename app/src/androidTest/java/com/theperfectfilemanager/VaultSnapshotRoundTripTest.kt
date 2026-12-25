@@ -178,4 +178,49 @@ class VaultSnapshotRoundTripTest {
     }
     assertTrue("OCR snapshot must not open with a wrong key", wrongKeyRejected)
   }
+
+  @Test
+  fun temp_reproAttachIllegalState() = runBlocking {
+    val factory = EncryptedDatabaseFactory()
+    for (i in 1..8) {
+      val f = File(context.cacheDir, "repro_snap_$i.db")
+      deleteDbWithSidecars(f)
+      context.deleteDatabase(ThePerfectDatabase.DATABASE_NAME)
+      try {
+        factory.openSession(context, DatabaseKeyMaterial.fromBytes(rightKey)).use { session ->
+          session.fileInventoryStore.upsertFile(
+            IndexedFileMetadata(
+              canonicalPath = "/storage/emulated/0/Documents/repro-$i.pdf",
+              volumeId = "primary",
+              displayName = "repro-$i.pdf",
+              mimeType = "application/pdf",
+              mediaType = IndexableMediaType.PDF,
+              sizeBytes = 128L,
+              lastModifiedEpochMs = 1_000L,
+              indexedAtEpochMs = 2_000L,
+            ),
+          )
+          session.ocrTextStore.upsertOcrRecord(
+            OcrTextRecord(
+              canonicalPath = "/storage/emulated/0/Documents/repro-$i.pdf",
+              sourceSizeBytes = 128L,
+              sourceLastModifiedEpochMs = 1_000L,
+              status = OcrReadinessState.READY,
+              extractedText = "REPRO_$i",
+              detectedScripts = setOf(OcrScript.LATIN),
+              pagesProcessed = 1,
+              pagesTotal = 1,
+              errorCode = null,
+              updatedAtEpochMs = 3_000L,
+            ),
+          )
+          session.exportEncryptedSnapshot(f, rightKey)
+        }
+      } catch (e: Exception) {
+        throw AssertionError("Reproduced on iteration $i: ${e.message}", e)
+      } finally {
+        deleteDbWithSidecars(f)
+      }
+    }
+  }
 }
