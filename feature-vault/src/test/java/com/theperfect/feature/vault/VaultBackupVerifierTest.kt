@@ -251,7 +251,7 @@ class VaultBackupVerifierTest {
       .verify(ByteArrayInputStream(bytes), File(dir, "staging"), passphrase.toCharArray())
   }
 
-  @Test(expected = VaultBackupRestoreException::class)
+  @Test
   fun oversizedManifest_isRejectedBeforeSnapshotProbe() {
     val dir = createTempDirectory("verifier-huge-manifest").toFile()
     val env = File(dir, "env.properties")
@@ -270,7 +270,15 @@ class VaultBackupVerifierTest {
         zip.closeEntry()
       }
     }.toByteArray()
-    VaultBackupVerifier { _, _ -> error("snapshot probe must not run for oversized manifest") }
-      .verify(ByteArrayInputStream(raw), File(dir, "staging"), passphrase.toCharArray())
+    val staging = File(dir, "staging")
+    var rejected = false
+    try {
+      VaultBackupVerifier { _, _ -> error("snapshot probe must not run for oversized manifest") }
+        .verify(ByteArrayInputStream(raw), staging, passphrase.toCharArray())
+    } catch (_: IllegalArgumentException) {
+      rejected = true
+    }
+    assertTrue("Expected extraction-time IllegalArgumentException for oversized manifest", rejected)
+    assertTrue("Staging directory must remain empty after rejection", staging.listFiles().orEmpty().isEmpty())
   }
 }
