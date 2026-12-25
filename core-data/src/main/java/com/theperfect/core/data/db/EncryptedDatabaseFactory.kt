@@ -140,28 +140,41 @@ class EncryptedVaultSession internal constructor(
       try {
         db.execSQL("ATTACH DATABASE ? AS snapshot KEY $keyLiteral", arrayOf(target.absolutePath))
         attached = true
-      } catch (_: RuntimeException) {
-        throw java.io.IOException("Failed to attach encrypted snapshot database.")
+      } catch (e: RuntimeException) {
+        throw java.io.IOException("Failed to attach encrypted snapshot database.${sanitizedSqliteErrorTag(e)}")
       }
       try {
         db.query("SELECT sqlcipher_export('snapshot')").use { it.moveToFirst() }
         exportSucceeded = true
-      } catch (_: RuntimeException) {
-        throw java.io.IOException("Failed to export encrypted SQLCipher snapshot.")
+      } catch (e: RuntimeException) {
+        throw java.io.IOException("Failed to export encrypted SQLCipher snapshot.${sanitizedSqliteErrorTag(e)}")
       }
     } finally {
       Arrays.fill(hexChars, '\u0000')
       if (attached) {
         try {
           db.execSQL("DETACH DATABASE snapshot")
-        } catch (_: RuntimeException) {
+        } catch (e: RuntimeException) {
           if (exportSucceeded) {
-            throw java.io.IOException("Failed to detach encrypted snapshot database.")
+            throw java.io.IOException("Failed to detach encrypted snapshot database.${sanitizedSqliteErrorTag(e)}")
           }
           // Preserve earlier attach/export failure without exposing internal SQL text.
         }
       }
     }
+  }
+
+  private fun sanitizedSqliteErrorTag(error: RuntimeException): String {
+    val code = SQLITE_ERROR_CODE_REGEX.find(error.message.orEmpty())?.groupValues?.get(1)
+    return if (code != null) {
+      " [${error.javaClass.simpleName} code=$code]"
+    } else {
+      " [${error.javaClass.simpleName}]"
+    }
+  }
+
+  private companion object {
+    val SQLITE_ERROR_CODE_REGEX = Regex("""\(code\s+(\d+)\)""")
   }
 
   override fun close() {
