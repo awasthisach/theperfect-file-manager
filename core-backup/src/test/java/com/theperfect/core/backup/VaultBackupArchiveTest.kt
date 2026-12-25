@@ -244,6 +244,17 @@ class VaultBackupArchiveTest {
     assertTrue(!File(out, "a/b/c/d/file.bin").exists())
   }
 
+  @Test
+  fun extract_rejectsOversizedManifestAndCleansUp() {
+    for ((idx, name) in listOf(VaultBackupArchive.MANIFEST_NAME, "Manifest.txt").withIndex()) {
+      val payload = ("format_version=1\n# " + "A".repeat(4096)).toByteArray(Charsets.UTF_8)
+      val raw = zipWithEntry(name, payload)
+      val out = tmp.newFolder("out-manifest-$idx")
+      assertRejects { VaultBackupArchive.extract(ByteArrayInputStream(raw), out) }
+      assertTrue("Oversized $name must be cleaned up on rejection", out.listFiles().orEmpty().isEmpty())
+    }
+  }
+
   private fun zipWithEntry(name: String, content: ByteArray): ByteArray =
     ByteArrayOutputStream().also { out ->
       ZipOutputStream(out).use { z ->
