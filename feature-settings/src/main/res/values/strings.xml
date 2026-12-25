@@ -1,4 +1,4 @@
-<resources>
+<resources xmlns:tools="http://schemas.android.com/tools">
     <string name="settings_screen_title">Settings</string>
     <string name="settings_vault_autolock_title">Vault Auto-Lock Timeout</string>
     <string name="settings_vault_autolock_subtitle">Automatically locks the vault after inactivity and clears active in-memory keys. Lowering the timeout locks immediately if your vault has already been idle longer than the new limit.</string>
@@ -58,12 +58,21 @@
     <string name="settings_restore_passphrase_label">Backup passphrase</string>
     <string name="settings_restore_verify_action">Verify</string>
     <string name="settings_restore_confirm_title">Replace existing vault?</string>
-    <string name="settings_restore_confirm_body">The existing vault will be replaced with this backup (%1$d encrypted file(s)). Re-enter the backup passphrase to confirm.</string>
+    <plurals name="settings_restore_confirm_body">
+        <item quantity="one">The existing vault will be replaced with this backup (%1$d encrypted file). Re-enter the backup passphrase to confirm.</item>
+        <item quantity="other">The existing vault will be replaced with this backup (%1$d encrypted files). Re-enter the backup passphrase to confirm.</item>
+    </plurals>
     <string name="settings_restore_reenter_label">Re-enter passphrase</string>
     <string name="settings_restore_confirm_action">Replace vault</string>
-    <string name="settings_restore_success">Backup restored (%1$d file(s)). Unlock the vault with your backup passphrase.</string>
-    <string name="settings_restore_wrong_passphrase">Incorrect passphrase. Attempt %1$d recorded.</string>
-    <string name="settings_restore_locked_out">Restore blocked while locked out. Try again in %1$d second(s).</string>
+    <plurals name="settings_restore_success">
+        <item quantity="one">Backup restored (%1$d file). Unlock the vault with your backup passphrase.</item>
+        <item quantity="other">Backup restored (%1$d files). Unlock the vault with your backup passphrase.</item>
+    </plurals>
+    <string name="settings_restore_wrong_passphrase" tools:ignore="PluralsCandidate">Incorrect passphrase. Attempt %1$d recorded.</string>
+    <plurals name="settings_restore_locked_out">
+        <item quantity="one">Restore blocked while locked out. Try again in %1$d second.</item>
+        <item quantity="other">Restore blocked while locked out. Try again in %1$d seconds.</item>
+    </plurals>
     <string name="settings_restore_corrupted">Backup file is invalid or corrupted. Your existing vault was not changed.</string>
     <string name="settings_restore_failed_rolled_back">Restore failed and changes were rolled back. Your existing vault was kept.</string>
     <string name="settings_restore_recovery_required">Restore failed and rollback could not be confirmed. Recovery files were preserved. Do not clear app data.</string>

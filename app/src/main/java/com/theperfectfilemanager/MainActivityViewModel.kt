@@ -13,6 +13,5 @@ class MainActivityViewModel(application: Application) : AndroidViewModel(applica
 
   override fun onCleared() {
     vaultViewModel.close()
-    super.onCleared()
   }
 }
