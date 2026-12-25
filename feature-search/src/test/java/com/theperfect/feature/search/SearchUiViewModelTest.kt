@@ -518,6 +518,42 @@ class SearchUiViewModelTest {
   }
 
   @Test
+  fun permissionRevocation_clearsPreviouslyVisibleResultsAndBlocksFurtherSearch() = runTest {
+    var gateStatus = AllFilesAccessStatus.GRANTED
+    val inventory = FakeInventoryStore()
+    val file = IndexedFileMetadata(
+      canonicalPath = "/storage/emulated/0/Documents/private-report.pdf",
+      volumeId = "primary",
+      displayName = "private-report.pdf",
+      mimeType = "application/pdf",
+      mediaType = IndexableMediaType.PDF,
+      sizeBytes = 1024,
+      lastModifiedEpochMs = 1000,
+      indexedAtEpochMs = 2000,
+    )
+    inventory.upsertFile(file)
+    val vm = buildHarness(
+      inventory = inventory,
+      allFilesAccessGate = AllFilesAccessGate { gateStatus },
+    )
+
+    vm.onQueryChanged("private")
+    vm.submitSearch()
+    assertEquals(1, vm.uiState.value.results.size)
+    assertTrue(vm.uiState.value.hasSearched)
+
+    gateStatus = AllFilesAccessStatus.REQUIRED
+    vm.refreshAllFilesAccessStatus()
+    assertTrue("Revoking access must immediately clear visible indexed paths", vm.uiState.value.results.isEmpty())
+    assertFalse("Revoking access must invalidate the previous search state", vm.uiState.value.hasSearched)
+
+    vm.submitSearch()
+    assertTrue("Search must not read retained index data without All-Files Access", vm.uiState.value.results.isEmpty())
+    assertFalse(vm.uiState.value.hasSearched)
+    assertFalse(vm.uiState.value.isSearching)
+  }
+
+  @Test
   fun staticCheck_featureSearchStringsAndUi_containNoProhibitedOd12Claims() {
     val cwd = File(System.getProperty("user.dir") ?: ".")
     val root = if (File(cwd, "settings.gradle.kts").exists()) cwd else cwd.parentFile
