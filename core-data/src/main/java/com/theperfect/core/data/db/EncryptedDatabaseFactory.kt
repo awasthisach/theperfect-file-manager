@@ -85,6 +85,7 @@ object ForeignKeyEnforcementCallback : RoomDatabase.Callback() {
  */
 class EncryptedVaultSession internal constructor(
   private val database: ThePerfectDatabase,
+  private val appContext: Context,
 ) : Closeable {
   val catalogRepository: VaultCatalogRepository = RoomVaultCatalogRepository(
     folderDao = database.folderDao(),
@@ -112,10 +113,14 @@ class EncryptedVaultSession internal constructor(
    * Writes an encrypted, WAL-consistent snapshot of this database to [target] (must not exist).
    * [keyBytes] is the raw SQLCipher key; the caller owns it and must wipe it.
    *
-   * Security note (SQLCIPHER-KEY-LIT): SQLite `ATTACH DATABASE ... KEY` grammar does not accept a
-   * raw key blob via `?` binding across all SQLCipher builds, so this method validates a non-zero
-   * >= 32-byte key, encodes it from a wiped `CharArray`, and sanitizes any SQLite exception message
-   * so raw key hex can never escape through exception strings, logs, or crash reports.
+   * Security & concurrency notes:
+   * - SQLite `ATTACH DATABASE ... KEY` grammar does not accept a raw key blob via `?` binding
+   *   across all SQLCipher builds, so this method validates a non-zero >= 32-byte key, encodes it
+   *   from a wiped `CharArray`, and sanitizes any exception message so raw key hex can never escape.
+   * - Executes `ATTACH` / `sqlcipher_export` / `DETACH` on an isolated non-WAL connection after
+   *   checkpointing the live WAL pool so Android/SQLCipher never calls `disableWriteAheadLogging()`
+   *   on Room's active connection pool (which caused `IllegalStateException` inside
+   *   `SQLiteConnectionPool.reconfigure` during concurrent `InvalidationTracker` activity).
    */
   fun exportEncryptedSnapshot(target: java.io.File, keyBytes: ByteArray) {
     require(!target.exists()) { "Snapshot target already exists." }
@@ -125,8 +130,36 @@ class EncryptedVaultSession internal constructor(
     require(keyBytes.any { it != 0.toByte() }) {
       "Snapshot encryption key must not be all zeros."
     }
+    val liveDb = database.openHelper.writableDatabase
+    val livePath = requireNotNull(liveDb.path) { "Live encrypted database path is unavailable." }
+    val dbVersion = liveDb.version.coerceAtLeast(1)
+    // Flush committed WAL frames into the main DB file while keeping Room's WAL pool active.
+    liveDb.query("PRAGMA wal_checkpoint(FULL)").use { it.moveToFirst() }
+
+    val sourceConfig = SupportSQLiteOpenHelper.Configuration.builder(appContext)
+      .name(livePath)
+      .callback(object : SupportSQLiteOpenHelper.Callback(dbVersion) {
+        override fun onCreate(db: SupportSQLiteDatabase) = Unit
+        override fun onUpgrade(db: SupportSQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+        override fun onDowngrade(db: SupportSQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+      })
+      .noBackupDirectory(true)
+      .build()
+    val sourceKeyCopy = keyBytes.copyOf()
+    val isolatedHelper = try {
+      SupportOpenHelperFactory(sourceKeyCopy, null, true).create(sourceConfig)
+    } catch (t: Throwable) {
+      Arrays.fill(sourceKeyCopy, 0.toByte())
+      throw t
+    }
+
+    val db = try {
+      isolatedHelper.writableDatabase
+    } catch (e: RuntimeException) {
+      isolatedHelper.close()
+      throw java.io.IOException("Failed to open encrypted database for snapshot export.${sanitizedSqliteErrorTag(e)}")
+    }
     val hexChars = CharArray(keyBytes.size * 2)
-    val db = database.openHelper.writableDatabase
     var attached = false
     var exportSucceeded = false
     try {
@@ -140,28 +173,45 @@ class EncryptedVaultSession internal constructor(
       try {
         db.execSQL("ATTACH DATABASE ? AS snapshot KEY $keyLiteral", arrayOf(target.absolutePath))
         attached = true
-      } catch (_: RuntimeException) {
-        throw java.io.IOException("Failed to attach encrypted snapshot database.")
+      } catch (e: RuntimeException) {
+        throw java.io.IOException("Failed to attach encrypted snapshot database.${sanitizedSqliteErrorTag(e)}")
       }
       try {
         db.query("SELECT sqlcipher_export('snapshot')").use { it.moveToFirst() }
         exportSucceeded = true
-      } catch (_: RuntimeException) {
-        throw java.io.IOException("Failed to export encrypted SQLCipher snapshot.")
+      } catch (e: RuntimeException) {
+        throw java.io.IOException("Failed to export encrypted SQLCipher snapshot.${sanitizedSqliteErrorTag(e)}")
       }
     } finally {
       Arrays.fill(hexChars, '\u0000')
-      if (attached) {
-        try {
-          db.execSQL("DETACH DATABASE snapshot")
-        } catch (_: RuntimeException) {
-          if (exportSucceeded) {
-            throw java.io.IOException("Failed to detach encrypted snapshot database.")
+      try {
+        if (attached) {
+          try {
+            db.execSQL("DETACH DATABASE snapshot")
+          } catch (e: RuntimeException) {
+            if (exportSucceeded) {
+              throw java.io.IOException("Failed to detach encrypted snapshot database.${sanitizedSqliteErrorTag(e)}")
+            }
+            // Preserve earlier attach/export failure without exposing internal SQL text.
           }
-          // Preserve earlier attach/export failure without exposing internal SQL text.
         }
+      } finally {
+        isolatedHelper.close()
       }
     }
+  }
+
+  private fun sanitizedSqliteErrorTag(error: RuntimeException): String {
+    val code = SQLITE_ERROR_CODE_REGEX.find(error.message.orEmpty())?.groupValues?.get(1)
+    return if (code != null) {
+      " [${error.javaClass.simpleName} code=$code]"
+    } else {
+      " [${error.javaClass.simpleName}]"
+    }
+  }
+
+  private companion object {
+    val SQLITE_ERROR_CODE_REGEX = Regex("""\(code\s+(\d+)\)""")
   }
 
   override fun close() {
@@ -203,5 +253,11 @@ class EncryptedDatabaseFactory(
   fun openSession(
     context: Context,
     keyMaterial: DatabaseKeyMaterial,
-  ): EncryptedVaultSession = EncryptedVaultSession(create(context, keyMaterial))
+  ): EncryptedVaultSession {
+    val appContext = context.applicationContext
+    return EncryptedVaultSession(
+      database = create(appContext, keyMaterial),
+      appContext = appContext,
+    )
+  }
 }

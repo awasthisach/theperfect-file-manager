@@ -178,4 +178,49 @@ class VaultSnapshotRoundTripTest {
     }
     assertTrue("OCR snapshot must not open with a wrong key", wrongKeyRejected)
   }
+
+  @Test
+  fun exportedSnapshot_repeatedAfterWrites_succeedsWithoutWalReconfigureFailure() = runBlocking {
+    val factory = EncryptedDatabaseFactory()
+    for (i in 1..5) {
+      val snapshotOut = File(context.cacheDir, "vault_repeat_snapshot_$i.db")
+      deleteDbWithSidecars(snapshotOut)
+      context.deleteDatabase(ThePerfectDatabase.DATABASE_NAME)
+      try {
+        val docPath = "/storage/emulated/0/Documents/repeat-$i.pdf"
+        factory.openSession(context, DatabaseKeyMaterial.fromBytes(rightKey)).use { session ->
+          session.fileInventoryStore.upsertFile(
+            IndexedFileMetadata(
+              canonicalPath = docPath,
+              volumeId = "primary",
+              displayName = "repeat-$i.pdf",
+              mimeType = "application/pdf",
+              mediaType = IndexableMediaType.PDF,
+              sizeBytes = 128L,
+              lastModifiedEpochMs = 1_000L,
+              indexedAtEpochMs = 2_000L,
+            ),
+          )
+          session.ocrTextStore.upsertOcrRecord(
+            OcrTextRecord(
+              canonicalPath = docPath,
+              sourceSizeBytes = 128L,
+              sourceLastModifiedEpochMs = 1_000L,
+              status = OcrReadinessState.READY,
+              extractedText = "REPEAT_$i",
+              detectedScripts = setOf(OcrScript.LATIN),
+              pagesProcessed = 1,
+              pagesTotal = 1,
+              errorCode = null,
+              updatedAtEpochMs = 3_000L,
+            ),
+          )
+          session.exportEncryptedSnapshot(snapshotOut, rightKey)
+        }
+        assertTrue("Iteration $i snapshot must be non-empty", snapshotOut.length() > 0)
+      } finally {
+        deleteDbWithSidecars(snapshotOut)
+      }
+    }
+  }
 }
