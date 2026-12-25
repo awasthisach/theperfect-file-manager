@@ -1,7 +1,7 @@
-# Security & Release Audit Register v1.5
+# Security & Release Audit Register v1.6
 
 **Repository:** `awasthisach/theperfect-file-manager`
-**Register baseline:** `main` at `8f71084` (post-PR #101)
+**Register baseline:** `main` at `0fa9a31` (post-PR #106)
 **Updated:** 2026-12-25
 **Scope:** Consolidated engineering register from prior audit evidence, merged PR verification, packaged APK `aapt2` inspection, `releaseRuntimeClasspath` CycloneDX SBOM analysis, API 34 `x86_64` emulator reports, and live source review. This is not a penetration test, legal approval, or physical-device certification.
 
@@ -16,7 +16,7 @@
 - **TO-VERIFY** — evidence is incomplete; do not infer absence or safety.
 - **NOT-REPRODUCED** — issue could not be reproduced; test evidence attached.
 
-## Merged remediation ledger (`b42771a` → `8f71084`)
+## Merged remediation ledger (`b42771a` → `0fa9a31`)
 
 | PR | Commit | Change | Status |
 |---|---|---|---|
@@ -50,6 +50,11 @@
 | #99 | `d88e3f0` | `SEC-B`/`I-03` technical assessments (`TECHNICAL_ASSESSMENTS_SEC_B_AND_I_03.md`) & audit register v1.4 | MERGED (CI `51699879967` + CodeQL `51699879940` green) |
 | #100 | `a104643` | Resolved 7 non-policy Lint warnings (`24` → `19` warnings, `0` errors) & recorded OSV scan (`0/162` advisories) | MERGED (CI `51701556854` + CodeQL `51701556782` green) |
 | #101 | `8f71084` | Added `:core-ocr:connectedDebugAndroidTest` (`MlKitDeviceOcrTest`) to CI emulator job & `instrumented-reports` upload (`3/3` emulator tests green) | MERGED (main CI `51711559416` + CodeQL `51711559369` green) |
+| #102 | `9dd7116` | Reconciled `RELEASE_READINESS.md` (3-tier status) and audit register v1.5 (Codex P2 resolved) | MERGED (main CI `51712998611` + CodeQL `51712998571` green) |
+| #103 | `743f501` | Added `SEC-E` encrypted `OcrTextRecord` round-trip, raw-byte plaintext check, search & wrong-key test to `VaultSnapshotRoundTripTest` | MERGED (main CI `51794252575` + CodeQL `51794252648` green) |
+| #104 | `1923277` | Serialized `VaultUiViewModel` preview generation/active ID/`_uiState` under `previewStateLock` for close, supersede & cancel races + 3 tests (§6.2; Codex P2 resolved) | MERGED (main CI `51798141851` + CodeQL `51798141799` green) |
+| #105 | `da525b5` | Switched `VaultSnapshotRoundTripTest` to single session (`fileInventoryStore.upsertFile`) + per-test snapshot files & `-wal`/`-shm`/`-journal` sidecar cleanup | MERGED (PR CI `51798815987` green; exposed real WAL bug fixed in #106) |
+| #106 | `0fa9a31` | Fixed real WAL `ATTACH` `IllegalStateException` (`SQLiteConnectionPool.reconfigure:271`) by exporting SQLCipher snapshots on an isolated non-WAL connection after `PRAGMA wal_checkpoint(FULL)` + sanitized error class/code tags + 5x repeat regression test | MERGED (main CI `51805351203` + CodeQL `51805351204` green; `5/5` emulator) |
 
 **Test-evidence note:** Earlier PR #76 did not preserve a red-run artifact on its original commit; subsequent failure-injection tests were added and verified in CI on `2fa36f7`. PR #91 initially passed cached `:app:testDebugUnitTest`; PR #92 ran `:app:testDebugUnitTest` uncached and exposed the naive `apk/release` substring check in `VersionCatalogPolicyTest`, fixed in PR #93 (`207516f`).
 
@@ -60,12 +65,12 @@
 | CODEQL-1 | CodeQL `java/zipslip` (High) in `VaultBackupArchive.kt:101`. | CLOSED (code/CI) | Remediated in PR #87 (`d2d3e71`) with explicit `Path.normalize().startsWith` + `canonicalPath.startsWith(rootPrefix)` guards, NUL/control/drive-prefix checks, symlink segment rejection, and atomic `CREATE_NEW` open. Re-verify alert closed on GitHub Security tab. |
 | COREBACKUP-002 | Staged backup snapshot, envelope, manifest, and blobs were not cryptographically digest-bound between `stage()` and `confirmAndSwap()`. | CLOSED (unit/CI) | PR #88 (`c8183d9`) records SHA-256 digests (`StagedSnapshotDigests`), rejects symlinks, and re-verifies with `MessageDigest.isEqual` before envelope read and before session close/swap; mutation tests added. |
 | RESTORE-CANCEL | Broad `catch (_: Exception)` blocks in `VaultRestoreService.stage()` / `confirmAndSwap()` could swallow `CancellationException`. | CLOSED (unit/CI) | PR #88 (`c8183d9`) explicitly rethrows `CancellationException` in `stage()` (clearing staging), `swap()`, and post-swap probe catches, with regression test. |
-| SQLCIPHER-KEY-LIT | `EncryptedDatabaseFactory.exportEncryptedSnapshot()` interpolated raw hex key literal without validation/error sanitization. | CLOSED (code/policy CI) / EMULATOR-PASS / DEVICE | PR #89 (`95873cd`) validates `>= 32`-byte non-zero key, wipes hex `CharArray` in `finally`, sanitizes attach/export/detach `RuntimeException`s into `IOException`s, preserves primary errors, and wipes `SqlCipherSnapshotProbe` `keyCopy` on factory failure. `VaultSnapshotRoundTripTest` passes on API 34 `x86_64` emulator (`instrumented-reports`, PR #101 `51705122227`); physical hardware remains DEVICE. |
+| SQLCIPHER-KEY-LIT | `EncryptedDatabaseFactory.exportEncryptedSnapshot()` interpolated raw hex key literal without validation/error sanitization and hit WAL `ATTACH` `IllegalStateException`. | CLOSED (code/CI) / EMULATOR-PASS / DEVICE | PR #89 (`95873cd`) validates `>= 32`-byte non-zero key, wipes hex `CharArray` in `finally`, sanitizes errors, and wipes `SqlCipherSnapshotProbe` `keyCopy`. PR #106 (`0fa9a31`) exports snapshots on an isolated non-WAL connection after `PRAGMA wal_checkpoint(FULL)` (eliminating `SQLiteConnectionPool.reconfigure:271` `IllegalStateException`) and appends safe `[ClassName code=N]` tags. `VaultSnapshotRoundTripTest` passes `3/3` (`main` CI `51805351203`); physical hardware remains DEVICE. |
 | SEC-A | File-based lockout counter is resettable by clearing app data; app restart alone does not reset it. | OPEN-OWNER | Residual limitation documented in `THREAT_MODEL.md` and `OWNER_DECISIONS.md` under OD-05; evaluate Keystore-bound counter as a separately scoped enhancement. |
 | SEC-B | PBKDF2 600k (bounded 600k–1.2M in `c74c26e`) is not memory-hard. | OPEN-CODE (assessed) | Migration design, parameter targets, license gate (`OD-07`), and compatibility plan documented in `docs/security/TECHNICAL_ASSESSMENTS_SEC_B_AND_I_03.md`. |
-| SEC-C | Broad `Throwable`/`Exception` catches across modules may swallow cancellation or fatal conditions. | CLOSED (critical paths) / TO-VERIFY non-critical | Repo-wide `git grep` audit completed across core/feature/app modules: critical paths rethrow `CancellationException` and preserve primary errors (PRs #74, #86, #88, #89, #94, FB-001, FB-002). |
+| SEC-C | Broad `Throwable`/`Exception` catches across modules may swallow cancellation or fatal conditions. | CLOSED (critical paths) / TO-VERIFY non-critical | Repo-wide `git grep` audit completed across core/feature/app modules: critical paths rethrow `CancellationException` and preserve primary errors (PRs #74, #86, #88, #89, #94, #104, FB-001, FB-002). |
 | SEC-D | Plaintext temporary files/cache artifacts across OCR, preview and restore paths. | CLOSED (static/unit) / DEVICE | `decryptFileVerified()` has zero production callers (preview uses in-memory `decryptBytes`; verifier uses in-memory `DigestCountingDiscardStream`). `VaultBackupExportCoordinator.discardOrphans()` runs from `AppShell`. `AtomicFileMove` & `VaultBlobCipher` clean temp files on `Throwable` (PR #94, `1036fe8`). Process-death flash/OS verification remains DEVICE. |
-| SEC-E | OCR extracted text persistence and at-rest protection. | DEVICE / TO-VERIFY | `VaultSnapshotRoundTripTest` (`instrumented-reports`, PR #101 `51705122227`) proves SQLCipher non-plaintext header, round-trip, and wrong-key rejection on API 34 `x86_64` emulator for `IndexedFileEntity` / `fileInventoryStore` only — it does **not** persist or read back `OcrTextRecord` / `ocrTextStore`. Add an encrypted-session OCR round-trip test and verify physical-device at-rest protection before closing SEC-E. |
+| SEC-E | OCR extracted text persistence and at-rest protection. | EMULATOR-PASS / DEVICE | PR #103 (`743f501`) + PR #106 (`0fa9a31`): `VaultSnapshotRoundTripTest.ocrTextRecord_roundTripsInEncryptedSnapshot_hidesPlaintext_andRejectsWrongKey` passes on API 34 `x86_64` emulator (`main` CI `51805351203`), verifying `OcrTextRecord` round-trip, `searchReadyByExtractedText()`, absence of Latin/Devanagari sentinels and filename in raw snapshot bytes, and wrong-key rejection without key hex leak. Physical-device at-rest verification remains DEVICE. |
 | SEC-F | Sensitive filenames, paths, tokens or secrets in first-party logs. | CLOSED (first-party static source scan) | First-party source uses minimal enum-only warning logging. Does not certify transitive third-party SDKs or runtime log capture. |
 | SEC-G | Symlink boundary during backup export, archive extraction, verifier, and blob resolution. | CLOSED (unit/CI) / TOCTOU residual | Export `onEnter` no-follow (PR #80, `52ac0f2`), extract symlink rejection + `CREATE_NEW` (PR #87, `d2d3e71`), verifier `NOFOLLOW_LINKS` + `onEnter` (PR #92, `4860860`), and `VaultBlobFiles` internal/external/root symlink rejection (PR #94, `1036fe8`). Native open-time `O_NOFOLLOW` on source read remains a residual hardening item. |
 | SEC-H | SAF persisted grant storage corruption and atomic update safety. | CLOSED (unit/CI) / DEVICE | Atomic replace + temp cleanup (PR #75, `ff938f3`) and fail-closed read/parse preservation (PR #76, `2fa36f7`) merged. Picker/reboot persistence remains DEVICE. |
@@ -101,14 +106,14 @@
 | CI-01 | GitHub Actions actions pinned to full commit SHAs. | CLOSED (static) | Verified in `ci.yml` and `codeql.yml`. |
 | CI-02 | Debug/release CI signing uses ephemeral credentials. | CLOSED (CI) | Production signing key remains owner-controlled outside CI/repo. |
 | CI-03 | Debug APK artifact workflow. | CLOSED (CI) | 7-day retention internal testing artifact; `VersionCatalogPolicyTest` (PR #93, `207516f`) verifies no `upload-artifact` step uploads `apk/release` and requires exact `apk/debug/*.apk` path. |
-| CI-04 | CI reports artifact. | CLOSED (CI) | `if: always()` upload for lint/unit reports plus `instrumented-reports` (PR #101, `8f71084`). `main` `a104643` (`51701556854`): `359/359` JUnit tests passed (`0` failures/`0` errors/`0` skipped); Lint `0` errors / `0` fatal, `19` warnings (`debug` & `release`, down from `24` after PR #100). |
+| CI-04 | CI reports artifact. | CLOSED (CI) | `if: always()` upload for lint/unit reports plus `instrumented-reports` (PR #101, `8f71084`). `main` `0fa9a31` (`51805351203`): `362/362` JUnit tests passed (`0` failures/`0` errors/`0` skipped); Lint `0` errors / `0` fatal, `19` warnings (`debug` & `release`); `5/5` emulator tests passed (`0` failures/`0` errors/`0` skipped). |
 | CI-05 | Advanced CodeQL workflow (`java-kotlin`). | CLOSED (CI) | Active on `main`, PRs, and weekly schedule (`9f76d9e`). |
 | CI-06 | Default CodeQL disabled / single workflow. | CLOSED (prior audit evidence) | Confirm only intended CodeQL workflow remains active. |
 | CI-07 | Repository ruleset (`protect-main`). | CLOSED (API verified) / Governance note | Active rules (`30206497`): `pull_request`, strict `required_status_checks`, `non_fast_forward`, `deletion`, `required_review_thread_resolution`, `dismiss_stale_reviews_on_push`. `required_approving_review_count` is `0` (acceptable for solo-owner repo; raise to `>= 1` once a second reviewer is added). |
 | CI-08 | CodeQL alerts API accessibility. | OPEN-OWNER | Re-verified `2026-12-25`: token receives `HTTP 403` on `/code-scanning/alerts`; grant Code scanning read permission or verify `CODEQL-1` closed in GitHub Security UI. |
-| CI-09 | Stale Dependabot PRs. | CLOSED (verified) | Zero open Dependabot PRs on `main` (`8f71084`). |
+| CI-09 | Stale Dependabot PRs. | CLOSED (verified) | Zero open Dependabot PRs on `main` (`0fa9a31`). |
 | CI-SBOM | CycloneDX SBOM generation, validation & upload. | CLOSED (CI) | PR #78 (`14fe9e0`) + PR #97 (`11173a4`): `releaseRuntimeClasspath` only (`174` components), JSON/XML validated, SHA-256 summary, 30-day upload (`if-no-files-found: error`). |
-| GOV-01 | Previous open Draft PR queue (#72–#76, #78–#80, #85–#101). | CLOSED | All synced to `main`, CI/CodeQL verified green, review threads resolved, and squash-merged cleanly. |
+| GOV-01 | Previous open Draft PR queue (#72–#76, #78–#80, #85–#106). | CLOSED | All synced to `main`, CI/CodeQL verified green, review threads resolved, and squash-merged cleanly. |
 | GOV-02 | PR #76 original red-run evidence absent. | CLOSED (noted) | Honestly recorded above; failure-injection coverage added on `2fa36f7`. |
 
 ## Privacy, backup and product claims
@@ -126,10 +131,10 @@
 
 | ID | Feature | Status | Evidence / next action |
 |---|---|---|---|
-| F-01 | Vault setup, passphrase and biometric code paths. | DEVICE | Source/tests exist; verify actual Keystore and BiometricPrompt hardware. |
+| F-01 | Vault setup, passphrase and biometric code paths. | CLOSED (unit/CI) / DEVICE | PR #104 (`1923277`) hardened preview close/supersede/cancel races under `previewStateLock`. Verify actual Keystore and BiometricPrompt hardware via `docs/PHYSICAL_DEVICE_TEST_CHECKLIST.md`. |
 | F-02 | Auto-lock on background/ON_STOP. | CLOSED (code) / DEVICE | PR #39 evidence exists; verify real process lifecycle and configured idle timeout on device. |
 | F-03 | Lockout after repeated failures. | CLOSED (code) / OPEN residual | Five-failure policy exists; file-based reset limitation is SEC-A. |
-| F-04 | Encrypted backup snapshot and blob export. | DEVICE | Unit/source evidence exists; verify real storage and key handling on device. |
+| F-04 | Encrypted backup snapshot and blob export. | EMULATOR-PASS (snapshot) / DEVICE | PR #106 (`0fa9a31`) fixed WAL `ATTACH` `IllegalStateException` via isolated non-WAL export after `PRAGMA wal_checkpoint(FULL)`; 5x repeat regression passes on API 34 `x86_64` emulator (`51805351203`). Verify real SAF storage & key handling on physical hardware. |
 | F-05 | Restore verify-stage-swap-rollback. | CLOSED (unit/CI) / DEVICE | PRs #73 (`088ce5e`), #88 (`c8183d9`), #92 (`4860860`), and #96 (`3e17d48`) merged with green CI/CodeQL; real power-loss and device restore remain DEVICE. |
 | F-06 | Browser SAF and direct all-files access. | DEVICE / TO-VERIFY | Static source reviewed; test provider variance, denied permission, removable storage and reboot. |
 | F-07 | Internal storage and SD-card enumeration. | DEVICE | Physical removable media required. |
