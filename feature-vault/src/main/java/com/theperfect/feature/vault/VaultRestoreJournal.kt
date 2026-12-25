@@ -12,6 +12,7 @@ import java.util.Properties
  */
 class VaultRestoreJournal(
   private val journalFile: File,
+  private val deleteJournalFn: (File) -> Boolean = File::delete,
 ) {
   enum class Phase {
     PREPARED,
@@ -25,6 +26,7 @@ class VaultRestoreJournal(
     val bak: File?,
     val hadTarget: Boolean,
     val incoming: File?,
+    val rolledBack: Boolean = false,
   )
 
   data class Record(
@@ -50,6 +52,9 @@ class VaultRestoreJournal(
         setProperty("entry.$index.had_target", entry.hadTarget.toString())
         entry.bak?.let { setProperty("entry.$index.bak", it.absolutePath) }
         entry.incoming?.let { setProperty("entry.$index.incoming", it.absolutePath) }
+        if (entry.rolledBack) {
+          setProperty("entry.$index.rolled_back", "true")
+        }
       }
     }
     writeSyncedAtomically(journalFile) { props.store(it, "vault-restore-journal-v1") }
@@ -84,6 +89,12 @@ class VaultRestoreJournal(
       val hadTarget = props.getProperty("entry.$i.had_target")?.toBooleanStrictOrNull() ?: return null
       val bakPath = props.getProperty("entry.$i.bak")
       val incomingPath = props.getProperty("entry.$i.incoming")
+      val rolledBackRaw = props.getProperty("entry.$i.rolled_back")
+      val rolledBack = if (rolledBackRaw == null) {
+        false
+      } else {
+        rolledBackRaw.toBooleanStrictOrNull() ?: return null
+      }
 
       val bak = if (hadTarget) {
         val expected = targetPath + VaultRestoreSwap.BAK_SUFFIX
@@ -102,16 +113,24 @@ class VaultRestoreJournal(
         null
       }
 
-      entries += Entry(target = target, bak = bak, hadTarget = hadTarget, incoming = incoming)
+      entries += Entry(
+        target = target,
+        bak = bak,
+        hadTarget = hadTarget,
+        incoming = incoming,
+        rolledBack = rolledBack,
+      )
     }
     return Record(phase = phase, entries = entries)
   }
 
+  /**
+   * Deletes the journal file and returns `true` only when the file is confirmed absent.
+   */
   @Synchronized
-  fun clear() {
-    if (journalFile.exists()) {
-      journalFile.delete()
-    }
+  fun clear(): Boolean {
+    if (!journalFile.exists()) return true
+    return deleteJournalFn(journalFile) && !journalFile.exists()
   }
 
   /**
@@ -120,8 +139,10 @@ class VaultRestoreJournal(
    * - [Phase.PREPARED]: removes incoming sibling copies and clears the journal; live files
    *   have not yet been swapped.
    * - [Phase.SWAPPING], [Phase.VERIFYING]: restores previous live files from their
-   *   `.restore-bak` copies. If a required backup is missing, recovery stops rather than
-   *   assuming that an existing target is the original file. Recovery evidence is preserved.
+   *   `.restore-bak` copies. Each successfully rolled-back entry is checkpointed durably so a
+   *   subsequent retry after partial failure does not misreport an already-restored entry as a
+   *   missing backup. If a required backup is missing for an un-rolled-back entry, recovery stops
+   *   and preserves evidence.
    */
   @Synchronized
   fun recoverIfNeeded(
@@ -148,8 +169,9 @@ class VaultRestoreJournal(
         }
         if (cleanupFailures.isNotEmpty()) {
           RecoveryResult.RecoveryRequired("Could not remove committed restore backups: ${cleanupFailures.joinToString()}")
+        } else if (!clear()) {
+          RecoveryResult.RecoveryRequired("Could not remove completed restore journal.")
         } else {
-          clear()
           RecoveryResult.RecoveredCommitted
         }
       }
@@ -168,17 +190,22 @@ class VaultRestoreJournal(
           RecoveryResult.RecoveryRequired(
             "Could not clean prepared restore files: ${failures.joinToString()}",
           )
+        } else if (!clear()) {
+          RecoveryResult.RecoveryRequired("Could not remove prepared restore journal.")
         } else {
-          clear()
           RecoveryResult.RecoveredRolledBack
         }
       }
 
       Phase.SWAPPING, Phase.VERIFYING -> {
         val failures = mutableListOf<String>()
+        val updatedEntries = record.entries.toMutableList()
         // Roll back in reverse order for deterministic restoration.
-        for (entry in record.entries.asReversed()) {
+        for (index in updatedEntries.indices.reversed()) {
+          val entry = updatedEntries[index]
+          if (entry.rolledBack) continue
           var entryRollbackSucceeded = true
+          var incomingCleanupSucceeded = true
           try {
             val bak = entry.bak
             if (entry.hadTarget && bak != null) {
@@ -211,7 +238,17 @@ class VaultRestoreJournal(
                 }
               }
             } catch (e: Exception) {
+              incomingCleanupSucceeded = false
               failures += e.message ?: entry.incoming?.name.orEmpty()
+            }
+          }
+
+          if (entryRollbackSucceeded && incomingCleanupSucceeded) {
+            updatedEntries[index] = entry.copy(rolledBack = true)
+            try {
+              write(record.copy(entries = updatedEntries.toList()))
+            } catch (e: Exception) {
+              failures += "Could not checkpoint rollback for ${entry.target.name}: ${e.message ?: e::class.java.simpleName}"
             }
           }
         }
@@ -219,8 +256,9 @@ class VaultRestoreJournal(
         if (failures.isNotEmpty()) {
           // Keep journal, incoming files and remaining .restore-bak files intact for recovery!
           RecoveryResult.RecoveryRequired("Startup restore recovery incomplete: ${failures.joinToString("; ")}")
+        } else if (!clear()) {
+          RecoveryResult.RecoveryRequired("Could not remove rolled-back restore journal.")
         } else {
-          clear()
           RecoveryResult.RecoveredRolledBack
         }
       }
