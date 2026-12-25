@@ -23,12 +23,14 @@ data class ArchiveExtractLimits(
   val maxEntryBytes: Long = 512L * 1024L * 1024L,
   val maxTotalBytes: Long = 2L * 1024L * 1024L * 1024L,
   val maxDepth: Int = 16,
+  val maxManifestBytes: Long = 4L * 1024L,
 ) {
   init {
     require(maxEntries > 0) { "maxEntries must be positive." }
     require(maxEntryBytes > 0L) { "maxEntryBytes must be positive." }
     require(maxTotalBytes >= maxEntryBytes) { "maxTotalBytes must be >= maxEntryBytes." }
     require(maxDepth > 0) { "maxDepth must be positive." }
+    require(maxManifestBytes > 0L) { "maxManifestBytes must be positive." }
   }
 }
 
@@ -174,6 +176,11 @@ object VaultBackupArchive {
             }
             extractedFiles += dest
 
+            val entryLimit = if (normalizedKey == MANIFEST_NAME) {
+              minOf(limits.maxManifestBytes, limits.maxEntryBytes)
+            } else {
+              limits.maxEntryBytes
+            }
             var entryBytes = 0L
             outputStream.use { out ->
               while (true) {
@@ -181,7 +188,7 @@ object VaultBackupArchive {
                 if (read == -1) break
                 entryBytes += read.toLong()
                 totalBytes += read.toLong()
-                require(entryBytes <= limits.maxEntryBytes) { "Archive entry exceeds size limit." }
+                require(entryBytes <= entryLimit) { "Archive entry exceeds size limit." }
                 require(totalBytes <= limits.maxTotalBytes) { "Archive total size exceeds limit." }
                 out.write(buffer, 0, read)
               }
