@@ -3,7 +3,7 @@
 > **DRAFT. यह कानूनी सलाह नहीं है।** इसे Play Console में डालने से पहले किसी वकील से जाँच करवाएँ। जिन जगहों पर `[ ]` है, वे भरनी होंगी।
 
 **Effective date:** [DATE]
-**App:** The Perfect (working name Trims), package `com.theperfectfilemanager`
+**App:** The Perfect, package `com.theperfectfilemanager`
 **Developer:** [DEVELOPER NAME]
 **Contact:** Awasthi.sach@gmail.com
 

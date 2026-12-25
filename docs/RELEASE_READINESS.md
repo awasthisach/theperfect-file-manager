@@ -7,7 +7,7 @@
 | P0 | 14-module skeleton builds (`compile_applet` / debug APK) | SANDBOX-PASS | `docs/PHASE_0_EVIDENCE.md` | Sandbox build only; pending GitHub CI |
 | P0 | Android Lint (`lintDebug`) passes across all 14 modules | SANDBOX-PASS | `docs/PHASE_0_EVIDENCE.md` | Sandbox lint only; pending GitHub CI |
 | P0 | Static checks (manifest `allowBackup=false`, zero permissions, pinned catalog, zero Hilt) | SANDBOX-PASS (Static Check) | `docs/PHASE_0_EVIDENCE.md` | Static XML/TOML checks only (not runtime Android OS tests) |
-| P0 | GitHub Actions CI workflow (`.github/workflows/ci.yml`) passes on remote push | NOT VERIFIED | *(Pending GitHub push)* | Requires owner push to GitHub |
+| P0 | GitHub Actions CI workflow (`.github/workflows/ci.yml`) & CodeQL pass on `main` | CI-PASS | Android CI `51693502917` & CodeQL `51693502895` (`4860860`) | Includes unit tests, lintDebug/lintRelease, packaged APK `aapt2` manifest verification, CycloneDX SBOM, and emulator UI smoke |
 | P1 | `minSdk 26`, `"The Perfect"`, `:app` `com.theperfectfilemanager`, libs `com.theperfect.*`, manual `AppGraph` | SANDBOX-PASS (Static Check & Build) | `docs/PHASE_1_EVIDENCE.md` | Previously used template `com.example` / provisional `com.theperfect.app`; migrated and verified in sandbox |
 | P1 | Room `2.7.0` KSP schema export (`1.json`, `2.json`), `MIGRATION_1_2`, FK & WAL logic tests | SANDBOX-PASS (Unencrypted SQLite Logic) | `docs/PHASE_1_EVIDENCE.md` | Executed on `sqlite-bundled-jvm` (unencrypted SQLite); initial failure + fix recorded |
 | P1 | SQLCipher (`net.zetetic:sqlcipher-android:4.22.0` in `gradle/libs.versions.toml`, bumped from `4.6.1` via `e448475`) compile, lint, key-material tests & static factory check | SANDBOX-PASS / CI-PASS (Compile & Static Check) | `docs/PHASE_1_EVIDENCE.md` (historical `4.6.1`); Android CI run `51687134533` on `95873cd` (`4.22.0` + `cyclonedx-sbom`) | Does **not** prove runtime disk encryption |
@@ -17,7 +17,7 @@
 | P3 | File browser, staged import/export, SAF + MediaStore only (`OD-04`) | NOT VERIFIED | — | PLANNED |
 | P4 | Write-barrier snapshot backup & staged integrity-checked restore + crash-injection tests | NOT VERIFIED | — | PLANNED (`OD-14`: scheduled cloud backup disabled) |
 | P5 | On-device ML Kit OCR (Latin + Devanagari, honest readiness) & paged normalized search | NOT VERIFIED | — | PLANNED (`OD-12`: no AI/neural/full-OCR-body claims) |
-| P6 | Google Drive only (`OD-09` provisional default: `drive.appdata`, pending written owner confirmation), token lifecycle/revocation, resumable upload with fakes | NOT VERIFIED | — | PLANNED (`OD-09` PENDING OWNER CONFIRMATION, `OD-13`) |
+| P6 | Google Drive only (**excluded from v1**; `OD-09` provisional default: `drive.appdata`, pending written owner confirmation), token lifecycle/revocation, resumable upload with fakes | NOT VERIFIED | — | EXCLUDED FROM v1 (`OD-09` PENDING OWNER CONFIRMATION, `OD-13`, `OD-14`) |
 | P7 | Settings, exact `DATA_MAP.md` parity in-app Privacy Policy (email/URL/distribution `TBD`), accessibility | NOT VERIFIED | — | PLANNED |
 | P8 | Human legal/license review (`OD-07` `TBD`, 28 binary-only Google SDK entries: `PENDING-HUMAN-LEGAL`) & Play declaration (`OD-11`/`OD-21` deferred while `OD-20` personal use only) | NOT VERIFIED | — | **STOP — `PENDING-HUMAN-LEGAL` before any sharing** |
 | P8 | Signed release build, SBOM, exact-SHA ORT gate, physical-device journeys & real benchmarks (`OD-17`) | NOT VERIFIED | — | PLANNED (requires physical Android hardware + GitHub CI) |
@@ -28,3 +28,6 @@
 | S4 | Search UI (`SearchScreen`), `SearchUiViewModel`, honest readiness states & disabled semantic gate | SANDBOX-PASS (ViewModel & OD-12 Static Checks) | `docs/PHASE_S_4_EVIDENCE.md` | ViewModel unit tests, OD-12 static test, lint & debug APK pass in sandbox; Compose rendering tests, real model search & GitHub CI remain `NOT VERIFIED` |
 | S5 | Incremental indexing, battery/thermal pause/resume, folder exclusions, one-click delete-index, crash recovery & Room v6 (`MIGRATION_5_6`) | SANDBOX-PASS (Unit, Crash-Injection & Migration Tests) | `docs/PHASE_S_5_EVIDENCE.md` | JVM unit/crash-injection/migration tests pass in sandbox; real device battery/thermal sensors, physical SD card, SQLCipher disk encryption & GitHub CI remain `NOT VERIFIED` |
 | S6 | Cloud search plugin (`S-4` `CloudIndexProvider` SPI) | NOT VERIFIED | — | Not planned in v1; separate approval required |
+
+> **Tester / signing note (`D-07`):** CI `debug-apk` artifacts (7-day retention) are signed with an **ephemeral debug keystore** generated inside the GitHub Actions job and are **not** a production signing identity. Release APKs built in CI use an ephemeral keystore solely to verify R8/release assembly and are never uploaded.
+> **Scope note (`D-06`):** Google Drive backup is **excluded from v1** and scheduled cloud backup is disabled (`OD-14`).
