@@ -50,5 +50,5 @@ Even after all rows above are completed, public release/sharing still requires:
 - `OD-21` / `LEG-02` Google Play `MANAGE_EXTERNAL_STORAGE` declaration
 - `OD-22` / `LEG-03` Privacy Policy `[DATE]`, `[DEVELOPER NAME]`, contact details, and public URL
 - `OD-12` / `D-03` Semantic Search wording and `S-3` / `D-04` embedding model license
-- Owner decisions on `SEC-A`, `SEC-K`, `SEC-L`, `OD-09`, and `CI-08` (confirming `CODEQL-1` closed in GitHub Security UI)
+- Verify implementation against the documented v1 defaults for `SEC-A`, `SEC-K`, and `SEC-L`; keep any future Drive phase deferred pending fresh scope/security review (`OD-09`); confirm `CODEQL-1` closure in GitHub Security UI (`CI-08`)
 - Owner-controlled production signing key, GitHub Release artifact, signature verification, and SHA-256 provenance
