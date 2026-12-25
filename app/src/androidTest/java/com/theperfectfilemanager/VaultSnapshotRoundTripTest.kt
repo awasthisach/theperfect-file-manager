@@ -5,11 +5,15 @@ import com.theperfect.core.data.db.DatabaseKeyMaterial
 import com.theperfect.core.data.db.EncryptedDatabaseFactory
 import com.theperfect.core.data.db.ThePerfectDatabase
 import com.theperfect.core.data.entity.IndexedFileEntity
+import com.theperfect.core.model.search.OcrReadinessState
+import com.theperfect.core.model.search.OcrScript
+import com.theperfect.core.model.search.OcrTextRecord
 import java.io.File
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -83,5 +87,94 @@ class VaultSnapshotRoundTripTest {
       wrongKeyRejected = true
     }
     assertTrue("snapshot must not open with a wrong key", wrongKeyRejected)
+  }
+
+  @Test
+  fun ocrTextRecord_roundTripsInEncryptedSnapshot_hidesPlaintext_andRejectsWrongKey() = runBlocking {
+    val factory = EncryptedDatabaseFactory()
+    val ocrPath = "/storage/emulated/0/Documents/sec-e-ocr-check.pdf"
+    val latinSentinel = "SENTINEL_OCR_LATIN_9831"
+    val devanagariSentinel = "गोपनीय_रसीद_4421"
+    val expectedText = "$latinSentinel $devanagariSentinel"
+    val expectedScripts = setOf(OcrScript.LATIN, OcrScript.DEVANAGARI)
+
+    factory.openSession(context, DatabaseKeyMaterial.fromBytes(rightKey)).use { session ->
+      val writer = factory.create(context, DatabaseKeyMaterial.fromBytes(rightKey))
+      try {
+        writer.indexedFileDao().upsert(
+          IndexedFileEntity(
+            canonicalPath = ocrPath,
+            volumeId = "primary",
+            displayName = "sec-e-ocr-check.pdf",
+            mimeType = "application/pdf",
+            mediaType = "pdf",
+            sizeBytes = 1_024L,
+            lastModifiedEpochMs = 3_000L,
+            indexedAtEpochMs = 4_000L,
+          ),
+        )
+      } finally {
+        writer.close()
+      }
+      session.ocrTextStore.upsertOcrRecord(
+        OcrTextRecord(
+          canonicalPath = ocrPath,
+          sourceSizeBytes = 1_024L,
+          sourceLastModifiedEpochMs = 3_000L,
+          status = OcrReadinessState.READY,
+          extractedText = expectedText,
+          detectedScripts = expectedScripts,
+          pagesProcessed = 2,
+          pagesTotal = 2,
+          errorCode = null,
+          updatedAtEpochMs = 5_000L,
+        ),
+      )
+      session.exportEncryptedSnapshot(snapshotFile, rightKey)
+    }
+
+    assertTrue("OCR snapshot must exist and be non-empty", snapshotFile.length() > 0)
+    val rawBytes = snapshotFile.readBytes()
+    val header = rawBytes.copyOf(16)
+    assertFalse(
+      "OCR snapshot must not be plaintext SQLite",
+      String(header, Charsets.ISO_8859_1) == "SQLite format 3\u0000",
+    )
+    val rawUtf8 = String(rawBytes, Charsets.UTF_8)
+    assertFalse("snapshot must not expose Latin OCR text in plaintext", rawUtf8.contains(latinSentinel))
+    assertFalse("snapshot must not expose Devanagari OCR text in plaintext", rawUtf8.contains(devanagariSentinel))
+    assertFalse("snapshot must not expose canonical path in plaintext", rawUtf8.contains("sec-e-ocr-check.pdf"))
+
+    context.deleteDatabase(ThePerfectDatabase.DATABASE_NAME)
+    snapshotFile.copyTo(context.getDatabasePath(ThePerfectDatabase.DATABASE_NAME), overwrite = true)
+
+    factory.openSession(context, DatabaseKeyMaterial.fromBytes(rightKey)).use { session ->
+      val record = session.ocrTextStore.getOcrRecord(ocrPath)
+      assertNotNull("exported snapshot must retain the OcrTextRecord", record)
+      assertEquals(expectedText, record!!.extractedText)
+      assertEquals(OcrReadinessState.READY, record.status)
+      assertEquals(expectedScripts, record.detectedScripts)
+      assertEquals(2, record.pagesProcessed)
+      assertEquals(2, record.pagesTotal)
+
+      val searchHits = session.ocrTextStore.searchReadyByExtractedText("9831", limit = 10)
+      assertEquals("encrypted OCR search must return the persisted record", 1, searchHits.size)
+      assertEquals(ocrPath, searchHits[0].canonicalPath)
+    }
+
+    val wrongKeyHex = wrongKey.joinToString(separator = "") { "%02x".format(it) }
+    var wrongKeyRejected = false
+    try {
+      factory.openSession(context, DatabaseKeyMaterial.fromBytes(wrongKey)).use { session ->
+        session.ocrTextStore.getAllOcrRecords()
+      }
+    } catch (e: Exception) {
+      wrongKeyRejected = true
+      assertFalse(
+        "wrong-key exception must not leak raw key hex",
+        e.message.orEmpty().contains(wrongKeyHex, ignoreCase = true),
+      )
+    }
+    assertTrue("OCR snapshot must not open with a wrong key", wrongKeyRejected)
   }
 }
