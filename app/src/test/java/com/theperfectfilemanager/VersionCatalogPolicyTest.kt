@@ -183,14 +183,30 @@ class VersionCatalogPolicyTest {
       ".github/workflows/ci.yml must run assembleRelease",
       yaml.contains("assembleRelease"),
     )
+    // Inspect upload-artifact steps specifically so read-only manifest checks on apk/release/*.apk remain allowed.
+    val uploadSteps = yaml
+      .split(Regex("""(?m)^\s*-\s+name:"""))
+      .filter { it.contains("actions/upload-artifact") }
+    assertTrue(
+      ".github/workflows/ci.yml must contain at least one actions/upload-artifact step",
+      uploadSteps.isNotEmpty(),
+    )
+    val releaseUpload = uploadSteps.any { it.contains("apk/release", ignoreCase = true) }
     assertFalse(
       ".github/workflows/ci.yml must never upload the release APK",
-      yaml.contains("apk/release", ignoreCase = true),
+      releaseUpload,
     )
+    val apkUploadSteps = uploadSteps.filter { it.contains(".apk", ignoreCase = true) }
     assertTrue(
       ".github/workflows/ci.yml may upload only the debug APK, with 7-day retention",
-      !yaml.contains(".apk", ignoreCase = true) ||
-        (yaml.contains("apk/debug/*.apk") && yaml.contains("retention-days: 7")),
+      apkUploadSteps.all {
+        it.contains("apk/debug/*.apk") && it.contains("retention-days: 7")
+      },
+    )
+    val debugApkUpload = apkUploadSteps.any { it.contains("apk/debug/*.apk") }
+    assertTrue(
+      ".github/workflows/ci.yml must upload only the debug APK artifact",
+      debugApkUpload,
     )
   }
 }
