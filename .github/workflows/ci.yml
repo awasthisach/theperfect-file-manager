@@ -219,11 +219,25 @@ jobs:
           assert data.get("specVersion"), "Missing specVersion in CycloneDX SBOM"
           components = data.get("components", [])
           assert isinstance(components, list) and len(components) > 0, "CycloneDX SBOM has zero components"
+          coords = {(c.get("group") or "", c.get("name") or "") for c in components}
+          groups = {g for g, _ in coords}
+          assert ("net.zetetic", "sqlcipher-android") in coords, "SBOM missing net.zetetic:sqlcipher-android"
+          assert ("com.google.mlkit", "text-recognition") in coords, "SBOM missing com.google.mlkit:text-recognition"
+          forbidden_groups = {
+              "com.android.tools.utp",
+              "com.android.tools.analytics-library",
+              "io.grpc",
+              "io.netty",
+              "org.apache.httpcomponents",
+              "junit",
+          }
+          leaked = sorted(groups & forbidden_groups)
+          assert not leaked, f"SBOM contains non-runtime host/test tooling groups: {leaked}"
           ET.parse(bom_xml)
           j_sha = hashlib.sha256(bom_json.read_bytes()).hexdigest()
           x_sha = hashlib.sha256(bom_xml.read_bytes()).hexdigest()
           summary = (
-              f"### CycloneDX SBOM\n"
+              f"### CycloneDX SBOM (`releaseRuntimeClasspath`)\n"
               f"- Commit: `{os.environ.get('GITHUB_SHA', '')}`\n"
               f"- Spec: `{data.get('specVersion')}` ({len(components)} components)\n"
               f"- `bom.json` SHA-256: `{j_sha}`\n"
