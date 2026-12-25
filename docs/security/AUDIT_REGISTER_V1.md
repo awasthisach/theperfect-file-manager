@@ -1,9 +1,9 @@
-# Security & Release Audit Register v1.3
+# Security & Release Audit Register v1.4
 
 **Repository:** `awasthisach/theperfect-file-manager`
-**Register baseline:** `main` at `1036fe8` (post-PR #94)
+**Register baseline:** `main` at `bac079f` (post-PR #98)
 **Updated:** 2026-12-25
-**Scope:** Consolidated engineering register from prior audit evidence, merged PR verification, packaged APK `aapt2` inspection, CycloneDX SBOM analysis, and live source review. This is not a penetration test, legal approval, or device certification.
+**Scope:** Consolidated engineering register from prior audit evidence, merged PR verification, packaged APK `aapt2` inspection, `releaseRuntimeClasspath` CycloneDX SBOM analysis, and live source review. This is not a penetration test, legal approval, or device certification.
 
 ## Status definitions
 
@@ -15,7 +15,7 @@
 - **TO-VERIFY** — evidence is incomplete; do not infer absence or safety.
 - **NOT-REPRODUCED** — issue could not be reproduced; test evidence attached.
 
-## Merged remediation ledger (`b42771a` → `1036fe8`)
+## Merged remediation ledger (`b42771a` → `bac079f`)
 
 | PR | Commit | Change | Status |
 |---|---|---|---|
@@ -41,7 +41,11 @@
 | #91 | `a03cebb` | Packaged debug/release APK `aapt2` manifest verification (`A-04`, `A-05`, `P-01`) | MERGED (CI + CodeQL green) |
 | #93 | `207516f` | `VersionCatalogPolicyTest` step-level `actions/upload-artifact` scoping & exact debug APK path check | MERGED (CI + CodeQL green; Codex review resolved) |
 | #92 | `4860860` | Backup `manifest.txt` `format_version=1` + 4 KiB bound, `NOFOLLOW_LINKS`, verified journal `clear()`, durable `rolled_back` checkpoint retry & adversarial tests (`SEC-J`) | MERGED (CI + CodeQL green; Codex review resolved) |
-| #94 | `1036fe8` | `VaultBlobFiles` control-char/drive-prefix/symlink rejection & `Throwable` temp cleanup in `AtomicFileMove`/`VaultBlobCipher` (`SEC-I`, `SEC-D`, `SEC-G`) | MERGED (PR CI `51693575039` + CodeQL `51693575125` green) |
+| #94 | `1036fe8` | `VaultBlobFiles` control-char/drive-prefix/symlink rejection & `Throwable` temp cleanup in `AtomicFileMove`/`VaultBlobCipher` (`SEC-I`, `SEC-D`, `SEC-G`) | MERGED (CI `51694408508` + CodeQL `51694408511` green) |
+| #95 | `bb3cb6b` | Docs parity (`D-01`, `D-02`, `D-05` branding, `D-06`, `D-07`, `D-08`, `P-03`, `P-06`) & audit register v1.3 | MERGED (CI `51695492728` + CodeQL `51695492653` green) |
+| #96 | `3e17d48` | Extraction-time `4 KiB` `manifest.txt` cap (`ArchiveExtractLimits.maxManifestBytes`, case-insensitive) & cleanup regression tests | MERGED (PR CI `51696629916` + CodeQL `51696629905` green) |
+| #97 | `11173a4` | Scoped `:app` `cyclonedxDirectBom` to `releaseRuntimeClasspath` (`434` → `174` components) + CI shipped/forbidden group assertions (`I-05`) | MERGED (CI `51698296130` + CodeQL `51698296183` green) |
+| #98 | `bac079f` | `SearchUiViewModel.invalidateIndexConsumers()` immediately clears stale `results`/`hasSearched` on exclusion/deletion (`F-09`) | MERGED (PR CI `51698340851` + CodeQL `51698340849` green) |
 
 **Test-evidence note:** Earlier PR #76 did not preserve a red-run artifact on its original commit; subsequent failure-injection tests were added and verified in CI on `2fa36f7`. PR #91 initially passed cached `:app:testDebugUnitTest`; PR #92 ran `:app:testDebugUnitTest` uncached and exposed the naive `apk/release` substring check in `VersionCatalogPolicyTest`, fixed in PR #93 (`207516f`).
 
@@ -54,7 +58,7 @@
 | RESTORE-CANCEL | Broad `catch (_: Exception)` blocks in `VaultRestoreService.stage()` / `confirmAndSwap()` could swallow `CancellationException`. | CLOSED (unit/CI) | PR #88 (`c8183d9`) explicitly rethrows `CancellationException` in `stage()` (clearing staging), `swap()`, and post-swap probe catches, with regression test. |
 | SQLCIPHER-KEY-LIT | `EncryptedDatabaseFactory.exportEncryptedSnapshot()` interpolated raw hex key literal without validation/error sanitization. | CLOSED (code/policy CI) / DEVICE | PR #89 (`95873cd`) validates `>= 32`-byte non-zero key, wipes hex `CharArray` in `finally`, sanitizes attach/export/detach `RuntimeException`s into `IOException`s, preserves primary errors, and wipes `SqlCipherSnapshotProbe` `keyCopy` on factory failure. Native SQLCipher runtime test remains DEVICE. |
 | SEC-A | File-based lockout counter is resettable by clearing app data; app restart alone does not reset it. | OPEN-OWNER | Residual limitation documented in `THREAT_MODEL.md` and `OWNER_DECISIONS.md` under OD-05; evaluate Keystore-bound counter as a separately scoped enhancement. |
-| SEC-B | PBKDF2 600k (bounded 600k–1.2M in `c74c26e`) is not memory-hard. | OPEN-CODE | Documented trade-off; assess Argon2id migration separately with compatibility and recovery plan. |
+| SEC-B | PBKDF2 600k (bounded 600k–1.2M in `c74c26e`) is not memory-hard. | OPEN-CODE (assessed) | Migration design, parameter targets, license gate (`OD-07`), and compatibility plan documented in `docs/security/TECHNICAL_ASSESSMENTS_SEC_B_AND_I_03.md`. |
 | SEC-C | Broad `Throwable`/`Exception` catches across modules may swallow cancellation or fatal conditions. | CLOSED (critical paths) / TO-VERIFY non-critical | Repo-wide `git grep` audit completed across core/feature/app modules: critical paths rethrow `CancellationException` and preserve primary errors (PRs #74, #86, #88, #89, #94, FB-001, FB-002). |
 | SEC-D | Plaintext temporary files/cache artifacts across OCR, preview and restore paths. | CLOSED (static/unit) / DEVICE | `decryptFileVerified()` has zero production callers (preview uses in-memory `decryptBytes`; verifier uses in-memory `DigestCountingDiscardStream`). `VaultBackupExportCoordinator.discardOrphans()` runs from `AppShell`. `AtomicFileMove` & `VaultBlobCipher` clean temp files on `Throwable` (PR #94, `1036fe8`). Process-death flash/OS verification remains DEVICE. |
 | SEC-E | OCR extracted text persistence and at-rest protection. | DEVICE / TO-VERIFY | SQLCipher factory wiring exists; on-disk encryption and wrong-key rejection require native-device verification. |
@@ -62,7 +66,7 @@
 | SEC-G | Symlink boundary during backup export, archive extraction, verifier, and blob resolution. | CLOSED (unit/CI) / TOCTOU residual | Export `onEnter` no-follow (PR #80, `52ac0f2`), extract symlink rejection + `CREATE_NEW` (PR #87, `d2d3e71`), verifier `NOFOLLOW_LINKS` + `onEnter` (PR #92, `4860860`), and `VaultBlobFiles` internal/external/root symlink rejection (PR #94, `1036fe8`). Native open-time `O_NOFOLLOW` on source read remains a residual hardening item. |
 | SEC-H | SAF persisted grant storage corruption and atomic update safety. | CLOSED (unit/CI) / DEVICE | Atomic replace + temp cleanup (PR #75, `ff938f3`) and fail-closed read/parse preservation (PR #76, `2fa36f7`) merged. Picker/reboot persistence remains DEVICE. |
 | SEC-I | Vault blob write atomicity and temporary file cleanup. | CLOSED (unit/CI) | `AtomicFileMove` uses `fd.sync()` + `ATOMIC_MOVE` with `REPLACE_EXISTING` fallback and cleans `.tmp`/`.stage.tmp` on `Throwable`; `VaultBlobFiles` enforces containment and symlink rejection (PR #94, `1036fe8`). |
-| SEC-J | Restore journal crash recovery, manifest format validation, and staging cleanup. | CLOSED (unit/CI) / DEVICE | PR #73 (`088ce5e`), PR #88 (`c8183d9`), and PR #92 (`4860860`) add manifest `format_version=1` + 4 KiB read bound, verified `clear()`, durable `rolled_back` checkpointing for idempotent partial-rollback retry, and adversarial tests. Real power-loss recovery remains DEVICE. |
+| SEC-J | Restore journal crash recovery, manifest format validation, and staging cleanup. | CLOSED (unit/CI) / DEVICE | PR #73 (`088ce5e`), PR #88 (`c8183d9`), PR #92 (`4860860`), and PR #96 (`3e17d48`) add extraction-time and verifier-time `4 KiB` `manifest.txt` bounds, `format_version=1` validation, verified `clear()`, durable `rolled_back` checkpointing for idempotent partial-rollback retry, and adversarial tests. Real power-loss recovery remains DEVICE. |
 | SEC-K | Search access policy for SAF and privacy documentation consistency. | OPEN-OWNER | SEC-007 scope/wording requires owner decision; do not infer policy. |
 | SEC-L | Vault wipe / key destruction semantics. | OPEN-OWNER | M-1 follow-up and threat-model scope require explicit owner decision. |
 | SEC-M | Streaming decryption output contract. | CLOSED (contract documented) | PR #89 (`95873cd`) explicitly documents `decryptStream` partial-output behavior (legacy V1 `Cipher.update()` and chunked V2) and directs callers to unexposed/temporary sinks or `decryptFileVerified`. |
@@ -87,9 +91,9 @@
 |---|---|---|---|
 | I-01 | Dependency versions pinned in version catalog. | CLOSED (static) | Dynamic versions blocked in CI (`ci.yml`). |
 | I-02 | `androidx.exifinterface` pinned at 1.0.0. | CLOSED (CI) | Upgraded to stable `1.4.2` with Robolectric `4.18.1` JPEG/PNG/malformed tests in PR #79 (`65e23e9`). |
-| I-03 | Compose BOM age / compatibility (`2024.09.00`). | OPEN-CODE | Review against current Compose dependencies separately; avoid opportunistic mass upgrades. |
+| I-03 | Compose BOM age / compatibility (`2024.09.00`). | OPEN-CODE (assessed) | Upstream stable `2026.12.00` (requires Kotlin 2.2+ and `compileSdk 37.1` per Nov '26 notes) documented in `docs/security/TECHNICAL_ASSESSMENTS_SEC_B_AND_I_03.md`; defer bump to dedicated UI/device-verified PR. |
 | I-04 | SQLCipher version mismatch between docs and version catalog. | CLOSED (docs) | Current docs (`RELEASE_READINESS.md`, `REQUIREMENTS.md`, `DATA_MAP.md`) reference `4.22.0` with CI evidence (`95873cd`, run `51687134533`); dated historical records (`PHASE_1_EVIDENCE.md`, `PLATFORM_VERIFICATION.md`, `ADR-0002`) preserve `4.6.1` with dated `4.22.0` addenda (`e448475`). |
-| I-05 | Gradle/deprecation warnings and CycloneDX SBOM scoping (`bom.json` currently includes test/UTP host deps). | TO-VERIFY | `cyclonedx-gradle-plugin` `3.6.1` currently outputs 434 components including `com.android.tools.utp`/host jars; scope to runtime configurations in a future Gradle review. |
+| I-05 | CycloneDX SBOM scoping (`bom.json` previously included test/UTP host deps). | CLOSED (CI) | PR #97 (`11173a4`) configures `tasks.cyclonedxDirectBom` to `releaseRuntimeClasspath` (`434` → `174` components) and enforces shipped/forbidden group checks in `ci.yml`. |
 | CI-01 | GitHub Actions actions pinned to full commit SHAs. | CLOSED (static) | Verified in `ci.yml` and `codeql.yml`. |
 | CI-02 | Debug/release CI signing uses ephemeral credentials. | CLOSED (CI) | Production signing key remains owner-controlled outside CI/repo. |
 | CI-03 | Debug APK artifact workflow. | CLOSED (CI) | 7-day retention internal testing artifact; `VersionCatalogPolicyTest` (PR #93, `207516f`) verifies no `upload-artifact` step uploads `apk/release` and requires exact `apk/debug/*.apk` path. |
@@ -98,17 +102,17 @@
 | CI-06 | Default CodeQL disabled / single workflow. | CLOSED (prior audit evidence) | Confirm only intended CodeQL workflow remains active. |
 | CI-07 | Repository ruleset (`protect-main`). | CLOSED (API verified) | Active rules: `pull_request`, `required_status_checks`, `non_fast_forward`, `deletion`, `required_review_thread_resolution`. |
 | CI-08 | CodeQL alerts API accessibility. | OPEN-OWNER | Token receives HTTP 403 on alerts endpoints; grant App read permissions for automated alert triage. |
-| CI-09 | Stale Dependabot PRs. | CLOSED (verified) | Zero open Dependabot PRs on `main` (`1036fe8`). |
-| CI-SBOM | CycloneDX SBOM generation, validation & upload. | CLOSED (CI) | PR #78 (`14fe9e0`) validates JSON/XML, records SHA-256 summary, and uploads `cyclonedx-sbom` (30 days, `if-no-files-found: error`). |
-| GOV-01 | Previous open Draft PR queue (#72–#76, #78–#80, #85–#94). | CLOSED | All synced to `main`, CI/CodeQL verified green, review threads resolved, and squash-merged cleanly. |
+| CI-09 | Stale Dependabot PRs. | CLOSED (verified) | Zero open Dependabot PRs on `main` (`bac079f`). |
+| CI-SBOM | CycloneDX SBOM generation, validation & upload. | CLOSED (CI) | PR #78 (`14fe9e0`) + PR #97 (`11173a4`): `releaseRuntimeClasspath` only (`174` components), JSON/XML validated, SHA-256 summary, 30-day upload (`if-no-files-found: error`). |
+| GOV-01 | Previous open Draft PR queue (#72–#76, #78–#80, #85–#98). | CLOSED | All synced to `main`, CI/CodeQL verified green, review threads resolved, and squash-merged cleanly. |
 | GOV-02 | PR #76 original red-run evidence absent. | CLOSED (noted) | Honestly recorded above; failure-injection coverage added on `2fa36f7`. |
 
 ## Privacy, backup and product claims
 
 | ID | Finding / control | Status | Evidence / next action |
 |---|---|---|---|
-| P-01 | Offline/no-network claim. | CLOSED (source/SBOM/APK CI) / DEVICE | First-party source, `cyclonedx-sbom` (`bom.json`, run `51688493173`), and `aapt2` packaged-APK check (PR #91, `a03cebb`; `main` run `51693502917`) show zero networking SDKs (`okhttp`/`retrofit`/`ktor`/`volley`) and zero `INTERNET`/`ACCESS_NETWORK_STATE` permissions. Physical-device runtime traffic capture remains DEVICE. |
-| P-02 | Analytics/crash-reporting SDKs and data collection. | CLOSED (source/SBOM CI) / TO-VERIFY runtime | `bom.json` (434 components, run `51688493173`) shows zero Firebase Analytics, Crashlytics, Sentry, Bugsnag, or ads SDKs. `datatransport`, `firebase-components`/`encoders*`, and `play-services-base`/`basement`/`tasks` are present only transitively via ML Kit, and all merged ML Kit/`datatransport` manifest components are `exported=false`. Runtime initialization audit remains TO-VERIFY. |
+| P-01 | Offline/no-network claim. | CLOSED (source/SBOM/APK CI) / DEVICE | First-party source, scoped `releaseRuntimeClasspath` `cyclonedx-sbom` (`174` components, run `51697582214`), and `aapt2` packaged-APK check (PR #91, `a03cebb`; `main` run `51693502917`) show zero networking SDKs (`okhttp`/`retrofit`/`ktor`/`volley`) and zero `INTERNET`/`ACCESS_NETWORK_STATE` permissions. Physical-device runtime traffic capture remains DEVICE. |
+| P-02 | Analytics/crash-reporting SDKs and data collection. | CLOSED (source/SBOM CI) / TO-VERIFY runtime | Scoped `releaseRuntimeClasspath` `bom.json` (`174` components: `Apache-2.0: 148`, `ML Kit ToS: 9`, `Android SDK License: 4`, plus 13 internal modules and `sqlcipher-android`) shows zero Firebase Analytics, Crashlytics, Sentry, Bugsnag, ads, `LGPL`, `GPL`, or `EPL` runtime libs. `datatransport`, `firebase-components`/`encoders*`, and `play-services-base`/`basement`/`tasks` are transitive via ML Kit only, with all merged components `exported=false`. Runtime initialization audit remains TO-VERIFY. |
 | P-03 | Backup outer-container metadata may remain visible even when payload is encrypted. | CLOSED (docs) | Explicitly disclosed in both `docs/PRIVACY_POLICY_DRAFT.md` and `docs/THREAT_MODEL.md`. |
 | P-04 | Backup destination is user-selected. | CLOSED (static) | Confirmed by current architecture; device SAF flow remains DEVICE. |
 | P-05 | Privacy policy placeholders and contact details. | OPEN-OWNER | Human owner/legal review; personal-use deferral under OD-20/OD-22 does not authorize invented values. |
@@ -122,13 +126,13 @@
 | F-02 | Auto-lock on background/ON_STOP. | CLOSED (code) / DEVICE | PR #39 evidence exists; verify real process lifecycle and configured idle timeout on device. |
 | F-03 | Lockout after repeated failures. | CLOSED (code) / OPEN residual | Five-failure policy exists; file-based reset limitation is SEC-A. |
 | F-04 | Encrypted backup snapshot and blob export. | DEVICE | Unit/source evidence exists; verify real storage and key handling on device. |
-| F-05 | Restore verify-stage-swap-rollback. | CLOSED (unit/CI) / DEVICE | PRs #73 (`088ce5e`), #88 (`c8183d9`), and #92 (`4860860`) merged with green CI/CodeQL; real power-loss and device restore remain DEVICE. |
+| F-05 | Restore verify-stage-swap-rollback. | CLOSED (unit/CI) / DEVICE | PRs #73 (`088ce5e`), #88 (`c8183d9`), #92 (`4860860`), and #96 (`3e17d48`) merged with green CI/CodeQL; real power-loss and device restore remain DEVICE. |
 | F-06 | Browser SAF and direct all-files access. | DEVICE / TO-VERIFY | Static source reviewed; test provider variance, denied permission, removable storage and reboot. |
 | F-07 | Internal storage and SD-card enumeration. | DEVICE | Physical removable media required. |
 | F-08 | Latin and Devanagari OCR. | DEVICE | Device OCR tests required; validate real documents and accuracy. |
-| F-09 | Search UI behavior and result isolation. | TO-VERIFY | Complete UI interaction and privacy-isolation pass required. |
+| F-09 | Search UI behavior and result isolation. | CLOSED (unit/CI) / DEVICE | PR #98 (`bac079f`) immediately clears displayed `results`/`hasSearched` on index invalidation; concurrency & OD-12 tests pass. Physical Compose UI/TalkBack check remains DEVICE. |
 | F-10 | Semantic search. | OPEN-OWNER | Owner-approved direction exists, but product wording and readiness claims remain gated by OD-12/OD-15 and model-license review. |
-| F-11 | Settings: excluded folders, delete/index controls and privacy behavior. | TO-VERIFY | End-to-end UI/data behavior review required. |
+| F-11 | Settings: excluded folders, delete/index controls and privacy behavior. | CLOSED (unit/CI) / DEVICE | Audited `SettingsUiViewModel.kt` (cancellation rethrow, `finally` busy reset, `onIndexMutated()`, `Dispatchers.IO` prefs, PR #86 `625be72`). Physical device UI/UX check remains DEVICE. |
 | F-12 | Google Drive integration. | OPEN-OWNER | Not part of v1; OD-09 written scope confirmation required before Phase 6. |
 | F-13 | Scheduled cloud backup. | CLOSED (policy) | Disabled by OD-14; do not add in v1. |
 
