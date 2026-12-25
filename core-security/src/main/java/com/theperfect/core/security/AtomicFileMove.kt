@@ -35,9 +35,9 @@ fun writeSyncedAtomically(
       fos.fd.sync()
     }
     moveFileAtomicallyWithFallback(tmp, target)
-  } catch (e: Exception) {
+  } catch (t: Throwable) {
     tmp.delete()
-    throw e
+    throw t
   }
 }
 
@@ -80,8 +80,8 @@ internal fun moveFileAtomicallyWithFallback(
         StandardCopyOption.REPLACE_EXISTING,
       )
     }
-  } catch (e: Exception) {
+  } catch (t: Throwable) {
     source.delete()
-    throw e
+    throw t
   }
 }

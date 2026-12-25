@@ -272,9 +272,9 @@ class VaultBlobCipher(
         }
       }
       moveFileAtomicallyWithFallback(tmp, destinationFile)
-    } catch (e: Exception) {
+    } catch (t: Throwable) {
       tmp.delete()
-      throw e
+      throw t
     }
   }
 
@@ -309,9 +309,9 @@ class VaultBlobCipher(
         }
       }
       moveFileAtomicallyWithFallback(tmp, destinationFile)
-    } catch (e: Exception) {
+    } catch (t: Throwable) {
       tmp.delete()
-      throw e
+      throw t
     }
   }
 
