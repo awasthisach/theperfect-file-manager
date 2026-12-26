@@ -47,6 +47,9 @@ class VaultWipeCoordinatorTest {
     val restoreJournal = File(security, "restore_journal.properties").apply { writeText("journal") }
     val envelopes = File(security, "key_envelopes.properties").apply { writeText("envelope") }
     val lockout = File(security, "lockout_state.properties").apply { writeText("lockout") }
+    File(security, ".restore_journal.properties.tmp").writeText("journal-temp")
+    File(security, ".key_envelopes.properties.tmp").writeText("envelope-temp")
+    File(security, ".lockout_state.properties.tmp").writeText("lockout-temp")
     return Fixture(
       root = root,
       intent = File(security, "wipe_intent.properties"),
@@ -105,6 +108,9 @@ class VaultWipeCoordinatorTest {
     assertFalse(f.restoreJournal.exists())
     assertFalse(f.envelopes.exists())
     assertFalse(f.lockout.exists())
+    assertFalse(File(f.security, ".restore_journal.properties.tmp").exists())
+    assertFalse(File(f.security, ".key_envelopes.properties.tmp").exists())
+    assertFalse(File(f.security, ".lockout_state.properties.tmp").exists())
     assertFalse(f.intent.exists())
     assertTrue(events.indexOf("restore-lock") < events.indexOf("quiesce"))
     assertTrue(events.indexOf("quiesce") < events.indexOf("session-gate"))
