@@ -37,9 +37,11 @@ The repository currently includes **JVM unit tests** and **static policy tests**
 - **Unit tests:** Room schema/migration and query tests (on `sqlite-bundled-jvm`), vault session/lockout/passphrase/cipher logic tests, vault backup archive/verifier/restore-service tests, OCR render-scale/EXIF/queue tests, file inventory/indexing/resumable cursor tests, and Search ViewModel tests.
 - **Static policy tests:** Manifest security (`allowBackup=false`, permissions), version catalog pinning and unused-alias checks, bundled ML Kit no-network checks, `VaultState.Unlocked` naming checks, template cleanup checks, CI workflow checks, and README checks.
 
+**Latest main CI baseline (`c7daa28`, 2026-12-26):** `372` JVM tests and `5` API 34 emulator tests passed with `0` failures/errors/skips; Android Lint reported `38` warning records and `0` errors; CodeQL workflow succeeded. Physical-device behavior remains unverified. See `docs/RELEASE_READINESS.md` for artifact IDs and caveats.
+
 ## Status
 
-This project is under active incremental development. Do **not** treat any feature as complete or security-verified until physical-device and release-readiness gates pass (see `docs/RELEASE_READINESS.md` and `docs/OWNER_DECISIONS.md`).
+Repository-level v1 implementation for the current personal-use scope is merged to `main` and passes the documented GitHub CI/CodeQL gates. This does **not** certify physical-device behavior or authorize public distribution; see `docs/RELEASE_READINESS.md`, `docs/PHYSICAL_DEVICE_TEST_CHECKLIST.md`, and `docs/OWNER_DECISIONS.md`.
 
 - **Implemented in code (merged to `main`), pending on-device verification (`NOT VERIFIED` on physical Android hardware):**
   - Android Keystore (TEE/StrongBox) auth-bound key generation and unlock
@@ -47,7 +49,7 @@ This project is under active incremental development. Do **not** treat any featu
   - SQLCipher (`libsqlcipher.so`) on-disk encryption and wrong-key rejection
   - Local encrypted vault backup (create) and restore (passphrase required; biometric unlock must be enabled again after a restore)
   - Explicit full-Vault deletion with a durable wipe intent, exclusive session/restore/backup coordination, startup retry after interruption, and Keystore key invalidation (application-level deletion only; no forensic flash-erase claim)
-  - On-device ML Kit OCR extraction accuracy (Latin and Devanagari)
+  - On-device ML Kit OCR extraction (Latin and Devanagari; real-document accuracy and device performance remain NOT VERIFIED)
   - Physical SD card enumeration and Android storage permissions behavior
 - **Not wired / planned:**
   - Semantic search is **not wired** in the app (`isIndexStoreWired` defaults to `false`, no on-device embedding model binary/runtime is bundled, and model license review `S-3` is pending).
