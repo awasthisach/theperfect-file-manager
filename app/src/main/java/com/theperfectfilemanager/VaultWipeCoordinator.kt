@@ -39,6 +39,9 @@ internal class VaultWipeCoordinator(
     require(wipeIntentFile.absoluteFile.parentFile == securityDir.absoluteFile) {
       "Vault wipe intent must remain inside the security directory."
     }
+    require(!Files.isSymbolicLink(securityDir.toPath())) {
+      "Vault security directory must not be a symbolic link."
+    }
   }
 
   sealed interface Result {
@@ -110,6 +113,10 @@ internal class VaultWipeCoordinator(
       add(File(restoreJournalFile.parentFile, ".restore_journal.properties.tmp"))
       add(File(envelopeFile.parentFile, ".key_envelopes.properties.tmp"))
       add(File(lockoutFile.parentFile, ".lockout_state.properties.tmp"))
+      val staleIntentTemps = securityDir.listFiles()
+        ?: throw IOException("Could not enumerate Vault security directory.")
+      staleIntentTemps.filter { it.name.startsWith("vault-wipe-") && it.name.endsWith(".tmp") }
+        .forEach(::add)
     }
 
     paths.distinctBy { it.absolutePath }.forEach(::deleteRequired)
