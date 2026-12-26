@@ -27,33 +27,35 @@ object SqlCipherSnapshotProbe {
     inspect(context, file, keyBytes).integrityOk
 
   fun inspect(context: Context, file: File, keyBytes: ByteArray): SnapshotInspection {
-    SystemSqlCipherLibraryLoader.load()
-    val config = SupportSQLiteOpenHelper.Configuration.builder(context)
-      .name(file.absolutePath)
-      .callback(object : SupportSQLiteOpenHelper.Callback(1) {
-        override fun onCreate(db: SupportSQLiteDatabase) = Unit
-        override fun onUpgrade(db: SupportSQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
-      })
-      .noBackupDirectory(true)
-      .build()
-    val keyCopy = keyBytes.copyOf()
-    val helper = try {
-      SupportOpenHelperFactory(keyCopy, null, true).create(config)
-    } catch (t: Throwable) {
-      Arrays.fill(keyCopy, 0.toByte())
-      throw t
+    require(keyBytes.size >= DatabaseKeyMaterial.MIN_KEY_BYTES) {
+      "Snapshot encryption key is too short."
     }
+    SystemSqlCipherLibraryLoader.load()
+    val keyCopy = keyBytes.copyOf()
+    var db: net.zetetic.database.sqlcipher.SQLiteDatabase? = null
     return try {
-      val db = helper.readableDatabase
-      val integrityOk = db.query("PRAGMA integrity_check").use { c ->
-        c.moveToFirst() && c.getString(0) == "ok"
-      }
-      if (!integrityOk) {
+      // Open the archive snapshot directly: SupportSQLiteOpenHelper invokes Room-style
+      // version callbacks and may attempt an upgrade/downgrade. Inspection must never mutate it.
+      db = net.zetetic.database.sqlcipher.SQLiteDatabase.openDatabase(
+        file.absolutePath,
+        keyCopy,
+        null,
+        net.zetetic.database.sqlcipher.SQLiteDatabase.OPEN_READONLY,
+        null,
+      )
+      val schemaVersion = db.version
+      if (schemaVersion !in 1..ThePerfectDatabase.SCHEMA_VERSION) {
         return SnapshotInspection(integrityOk = false)
       }
+      val integrityOk = db.rawQuery("PRAGMA integrity_check", null).use { cursor ->
+        cursor.moveToFirst() && cursor.getString(0) == "ok" && !cursor.moveToNext()
+      }
+      if (!integrityOk) return SnapshotInspection(integrityOk = false)
+
       val expectedBlobs = mutableListOf<SnapshotBlobRef>()
-      db.query(
+      db.rawQuery(
         "SELECT id, storage_relative_path, size_bytes, content_sha256 FROM vault_items",
+        null,
       ).use { cursor ->
         while (cursor.moveToNext()) {
           expectedBlobs += SnapshotBlobRef(
@@ -68,7 +70,11 @@ object SqlCipherSnapshotProbe {
     } catch (_: RuntimeException) {
       SnapshotInspection(integrityOk = false)
     } finally {
-      helper.close()
+      try {
+        db?.close()
+      } finally {
+        Arrays.fill(keyCopy, 0.toByte())
+      }
     }
   }
 }
