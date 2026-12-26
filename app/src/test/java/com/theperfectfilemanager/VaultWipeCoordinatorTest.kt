@@ -50,6 +50,7 @@ class VaultWipeCoordinatorTest {
     File(security, ".restore_journal.properties.tmp").writeText("journal-temp")
     File(security, ".key_envelopes.properties.tmp").writeText("envelope-temp")
     File(security, ".lockout_state.properties.tmp").writeText("lockout-temp")
+    File(security, "vault-wipe-stale.tmp").writeText("incomplete-intent-temp")
     return Fixture(
       root = root,
       intent = File(security, "wipe_intent.properties"),
@@ -111,6 +112,7 @@ class VaultWipeCoordinatorTest {
     assertFalse(File(f.security, ".restore_journal.properties.tmp").exists())
     assertFalse(File(f.security, ".key_envelopes.properties.tmp").exists())
     assertFalse(File(f.security, ".lockout_state.properties.tmp").exists())
+    assertFalse(File(f.security, "vault-wipe-stale.tmp").exists())
     assertFalse(f.intent.exists())
     assertTrue(events.indexOf("restore-lock") < events.indexOf("quiesce"))
     assertTrue(events.indexOf("quiesce") < events.indexOf("session-gate"))
@@ -172,4 +174,21 @@ class VaultWipeCoordinatorTest {
     assertTrue(f.intent.isFile)
     assertFalse(events.contains("reset-keys"))
   }
+
+  @Test
+  fun wipe_removesSymlinkWithoutFollowingItOutsideVaultDirectory() {
+    val f = fixture()
+    val external = File(f.root, "external").apply { mkdirs() }
+    val externalSecret = File(external, "must-survive.txt").apply { writeText("outside") }
+    f.blobs.deleteRecursively()
+    java.nio.file.Files.createSymbolicLink(f.blobs.toPath(), external.toPath())
+
+    val result = coordinator(f).wipe()
+
+    assertEquals(VaultWipeCoordinator.Result.Success, result)
+    assertFalse(java.nio.file.Files.exists(f.blobs.toPath(), java.nio.file.LinkOption.NOFOLLOW_LINKS))
+    assertTrue(externalSecret.isFile)
+    assertEquals("outside", externalSecret.readText())
+  }
+
 }
