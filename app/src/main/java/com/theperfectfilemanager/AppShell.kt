@@ -489,6 +489,7 @@ private fun VaultDestination(
   vaultViewModel: VaultUiViewModel<*>,
   biometricGateway: BiometricAuthGateway?,
 ) {
+  val context = LocalContext.current
   val scope = rememberCoroutineScope()
   val vaultState by vaultViewModel.uiState.collectAsState()
 
