@@ -71,6 +71,7 @@ class VaultWipeCoordinatorTest {
     events: MutableList<String> = mutableListOf(),
     quiesce: () -> Boolean = { events += "quiesce"; true },
     delete: ((File) -> Boolean)? = null,
+    sync: (File) -> Unit = { events += "sync-directory" },
   ) = VaultWipeCoordinator(
     wipeIntentFile = f.intent,
     databaseFile = f.database,
@@ -88,7 +89,7 @@ class VaultWipeCoordinatorTest {
     resumeBackupExport = { events += "resume" },
     resetVaultKeys = { events += "reset-keys" },
     deletePath = delete,
-    syncDirectoryOverride = { events += "sync-directory" },
+    syncDirectoryOverride = sync,
   )
 
   @Test
@@ -194,6 +195,28 @@ class VaultWipeCoordinatorTest {
     assertFalse(java.nio.file.Files.exists(f.blobs.toPath(), java.nio.file.LinkOption.NOFOLLOW_LINKS))
     assertTrue(externalSecret.isFile)
     assertEquals("outside", externalSecret.readText())
+  }
+
+
+  @Test
+  fun markerDirectorySyncFailure_keepsIntentAndBlocksDestructiveWork() {
+    val f = fixture()
+    val events = mutableListOf<String>()
+    val wipe = coordinator(
+      f,
+      events,
+      sync = { throw java.io.IOException("injected directory fsync failure") },
+    )
+
+    val result = wipe.wipe()
+
+    assertTrue(result is VaultWipeCoordinator.Result.Failed)
+    assertTrue(f.intent.isFile)
+    assertTrue(f.database.isFile)
+    assertTrue(f.blobs.isDirectory)
+    assertTrue(events.contains("session-gate"))
+    assertFalse(events.contains("quiesce"))
+    assertFalse(events.contains("reset-keys"))
   }
 
 }
