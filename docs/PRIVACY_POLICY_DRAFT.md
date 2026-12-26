@@ -17,7 +17,7 @@
 
 ## 2. What the app accesses on your device
 
-- **Files and folders you choose to browse, search, or back up.** Access uses the Android system file picker (Storage Access Framework) by default.
+- **Files and folders you choose to browse or back up.** SAF is used for user-selected folder browsing and manual backup destinations. Search indexing uses the filesystem-path indexer only while optional All-Files Access is granted.
 - **All-files access (optional, personal-use build).** On Android 11 and later, you can grant this permission so the app can list folders directly and run filesystem-path search indexing. SAF v1 supports folder browsing only; it does not index SAF URIs. You can revoke All-Files Access at any time in Android settings. When revoked, visible search results are cleared and new searches are blocked, but the existing encrypted index metadata remains in the app-private database until you explicitly delete the index or wipe the Vault.
 - **Biometric unlock (optional).** If you turn it on, the app uses Android's biometric prompt. The app never sees your fingerprint or face data. Android returns only "success" or "failed".
 
