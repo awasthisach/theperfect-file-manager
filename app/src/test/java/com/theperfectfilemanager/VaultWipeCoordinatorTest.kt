@@ -70,7 +70,7 @@ class VaultWipeCoordinatorTest {
     f: Fixture,
     events: MutableList<String> = mutableListOf(),
     quiesce: () -> Boolean = { events += "quiesce"; true },
-    delete: (File) -> Boolean = { file -> file.deleteRecursively() || !file.exists() },
+    delete: ((File) -> Boolean)? = null,
   ) = VaultWipeCoordinator(
     wipeIntentFile = f.intent,
     databaseFile = f.database,
@@ -182,6 +182,8 @@ class VaultWipeCoordinatorTest {
     val externalSecret = File(external, "must-survive.txt").apply { writeText("outside") }
     f.blobs.deleteRecursively()
     java.nio.file.Files.createSymbolicLink(f.blobs.toPath(), external.toPath())
+    assertTrue(java.nio.file.Files.isSymbolicLink(f.blobs.toPath()))
+    assertTrue(externalSecret.isFile)
 
     val result = coordinator(f).wipe()
 
