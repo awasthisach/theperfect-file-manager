@@ -132,8 +132,11 @@ class FileVaultKeyEnvelopeStore(
 
   @Synchronized
   override fun clear() {
+    if (envelopeFile.exists() && !envelopeFile.delete()) {
+      throw java.io.IOException("Could not delete Vault key envelope.")
+    }
     if (envelopeFile.exists()) {
-      envelopeFile.delete()
+      throw java.io.IOException("Vault key envelope still exists after deletion.")
     }
   }
 
@@ -445,7 +448,9 @@ class VaultKeyManager(
    */
   fun resetVaultKeys() {
     keystoreKekProvider.deleteKey()
+    check(!keystoreKekProvider.hasKey()) { "Android Keystore KEK still exists after deletion." }
     envelopeStore.clear()
+    check(envelopeStore.read() == null) { "Vault key envelope still exists after reset." }
     lockoutController.recordSuccessfulUnlock()
   }
 }
