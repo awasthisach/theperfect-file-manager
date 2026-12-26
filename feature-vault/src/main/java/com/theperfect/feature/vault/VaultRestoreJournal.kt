@@ -18,6 +18,7 @@ class VaultRestoreJournal(
     PREPARED,
     SWAPPING,
     VERIFYING,
+    ROLLED_BACK,
     COMMITTED,
   }
 
@@ -197,6 +198,14 @@ class VaultRestoreJournal(
         }
       }
 
+      Phase.ROLLED_BACK -> {
+        if (!clear()) {
+          RecoveryResult.RecoveryRequired("Could not remove rolled-back restore journal.")
+        } else {
+          RecoveryResult.RecoveredRolledBack
+        }
+      }
+
       Phase.SWAPPING, Phase.VERIFYING -> {
         val failures = mutableListOf<String>()
         val updatedEntries = record.entries.toMutableList()
@@ -219,7 +228,7 @@ class VaultRestoreJournal(
                 // replacement. Never claim rollback success without evidence of the old file.
                 throw IOException("Required backup is missing; target cannot be verified: ${entry.target.name}")
               }
-            } else if (!entry.hadTarget && entry.incoming != null && entry.target.exists()) {
+            } else if (!entry.hadTarget && entry.target.exists()) {
               if (!entry.target.deleteRecursively()) {
                 throw IOException("Could not remove newly placed target: ${entry.target.name}")
               }

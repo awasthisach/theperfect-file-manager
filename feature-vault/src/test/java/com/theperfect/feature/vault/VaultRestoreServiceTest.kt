@@ -508,4 +508,55 @@ class VaultRestoreServiceTest {
     assertFalse("Staging must be cleared when stage() is cancelled", staging.exists())
     assertEquals("LIVE-DB", liveDb.readText())
   }
+
+  @Test
+  fun rolledBackJournalPhase_recoversCleanlyOnStartup() {
+    val journalFile = File(root, "restore_journal.properties")
+    val journal = VaultRestoreJournal(journalFile)
+    val bak = File(liveDb.path + VaultRestoreSwap.BAK_SUFFIX)
+    journal.write(
+      VaultRestoreJournal.Record(
+        phase = VaultRestoreJournal.Phase.ROLLED_BACK,
+        entries = listOf(
+          VaultRestoreJournal.Entry(
+            target = liveDb,
+            bak = bak,
+            hadTarget = true,
+            incoming = File(liveDb.path + ".restore-in"),
+            rolledBack = true,
+          ),
+        ),
+      ),
+    )
+
+    val result = journal.recoverIfNeeded()
+    assertEquals(VaultRestoreJournal.RecoveryResult.RecoveredRolledBack, result)
+    assertFalse("ROLLED_BACK journal must be cleared on recovery", journalFile.exists())
+    assertEquals("LIVE-DB", liveDb.readText())
+  }
+
+  @Test
+  fun verifyingRollback_deletesNewlyCreatedWalSidecarEvenWithoutIncomingFile() {
+    val journalFile = File(root, "restore_journal.properties")
+    val wal = File(liveDb.path + "-wal").apply { writeText("POST-SWAP-WAL") }
+    val journal = VaultRestoreJournal(journalFile)
+    journal.write(
+      VaultRestoreJournal.Record(
+        phase = VaultRestoreJournal.Phase.VERIFYING,
+        entries = listOf(
+          VaultRestoreJournal.Entry(
+            target = wal,
+            bak = null,
+            hadTarget = false,
+            incoming = null,
+          ),
+        ),
+      ),
+    )
+
+    val result = journal.recoverIfNeeded()
+    assertEquals(VaultRestoreJournal.RecoveryResult.RecoveredRolledBack, result)
+    assertFalse("Newly created WAL sidecar must be deleted during rollback", wal.exists())
+    assertFalse(journalFile.exists())
+  }
 }

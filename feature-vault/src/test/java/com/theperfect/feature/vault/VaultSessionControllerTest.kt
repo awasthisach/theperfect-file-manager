@@ -534,4 +534,64 @@ class VaultSessionControllerTest {
     )
     controller.close()
   }
+
+  @Test
+  fun markRestoreRecoveryRequired_locksVaultAndBlocksRefreshAndUnlock() {
+    val dir = tempFolder.newFolder("vault_runtime_recovery")
+    val controller = VaultSessionController(
+      keyManager = VaultKeyManager(
+        keystoreKekProvider = InMemoryFakeKeystore(),
+        passphraseKeyWrapper = PassphraseKeyWrapper(),
+        envelopeStore = FileVaultKeyEnvelopeStore(File(dir, "env.properties")),
+        lockoutController = PersistedVaultLockoutController(
+          FileLockoutStateStore(File(dir, "lockout.properties")),
+        ),
+      ),
+      sessionOpener = { FakeSession(it) },
+      monotonicClock = { 10_000L },
+    )
+    controller.initializeWithPassphraseOnly("runtime-recovery-passphrase-99".toCharArray())
+    controller.markRestoreRecoveryRequired()
+
+    assertTrue(controller.state.value is VaultState.RecoveryRequired)
+    assertTrue(controller.refreshState() is VaultState.RecoveryRequired)
+    assertEquals(
+      VaultUnlockOutcome.VaultNotInitialized,
+      controller.unlockWithPassphrase("runtime-recovery-passphrase-99".toCharArray()),
+    )
+    controller.close()
+  }
+
+  @Test
+  fun initializeWithPassphraseOnly_whenAlreadyInitialized_throwsAndPreservesEnvelope() {
+    val dir = tempFolder.newFolder("vault_init_guard")
+    val envFile = File(dir, "env.properties")
+    val controller = VaultSessionController(
+      keyManager = VaultKeyManager(
+        keystoreKekProvider = InMemoryFakeKeystore(),
+        passphraseKeyWrapper = PassphraseKeyWrapper(),
+        envelopeStore = FileVaultKeyEnvelopeStore(envFile),
+        lockoutController = PersistedVaultLockoutController(
+          FileLockoutStateStore(File(dir, "lockout.properties")),
+        ),
+      ),
+      sessionOpener = { FakeSession(it) },
+      monotonicClock = { 10_000L },
+    )
+    controller.initializeWithPassphraseOnly("alpha-vault-passkey-91!".toCharArray())
+    val originalEnvelopeBytes = envFile.readBytes()
+
+    var rejected = false
+    try {
+      controller.initializeWithPassphraseOnly("omega-vault-passkey-82!".toCharArray())
+    } catch (_: IllegalStateException) {
+      rejected = true
+    }
+    assertTrue("Second initializeWithPassphraseOnly must be rejected", rejected)
+    assertTrue(
+      "Existing key envelope must remain unchanged",
+      originalEnvelopeBytes.contentEquals(envFile.readBytes()),
+    )
+    controller.close()
+  }
 }

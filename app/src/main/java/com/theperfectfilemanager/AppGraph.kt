@@ -192,6 +192,7 @@ class AppGraph(
       journalFile = File(securityDir, "restore_journal.properties"),
       closeVaultSession = { vaultSessionController.lock() },
       onRestoreStateChanged = { vaultSessionController.refreshState() },
+      onRecoveryRequired = { vaultSessionController.markRestoreRecoveryRequired() },
     )
   }
 

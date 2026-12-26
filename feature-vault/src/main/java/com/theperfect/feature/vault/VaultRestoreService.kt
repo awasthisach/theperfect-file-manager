@@ -89,6 +89,7 @@ class VaultRestoreService(
   ),
   private val swapMoveFn: (File, File) -> Unit = VaultRestoreSwap::move,
   blobCipher: VaultBlobCipher = VaultBlobCipher(),
+  private val onRecoveryRequired: () -> Unit = {},
 ) {
   private val lock = Any()
   private val journal = VaultRestoreJournal(journalFile)
@@ -290,12 +291,22 @@ class VaultRestoreService(
         throw e
       } catch (rollbackFailed: VaultRollbackFailedException) {
         preserveRecoveryArtifacts = true
+        onRecoveryRequired()
         onRestoreStateChanged()
         return@synchronized VaultRestoreOutcome.RecoveryRequired(
           rollbackFailed.message ?: "Restore और rollback दोनों विफल हुए। Recovery फ़ाइलें सुरक्षित रखी गई हैं।",
         )
       } catch (_: Exception) {
-        journal.clear()
+        val rolledBackEntries = journalEntries.map { it.copy(rolledBack = true) }
+        journal.write(VaultRestoreJournal.Record(VaultRestoreJournal.Phase.ROLLED_BACK, rolledBackEntries))
+        if (!journal.clear()) {
+          preserveRecoveryArtifacts = true
+          onRecoveryRequired()
+          onRestoreStateChanged()
+          return@synchronized VaultRestoreOutcome.RecoveryRequired(
+            "Rollback पूरा हुआ पर restore journal साफ़ नहीं हो सका।",
+          )
+        }
         clearStagingLocked()
         onRestoreStateChanged()
         return@synchronized VaultRestoreOutcome.FailedRolledBack("Restore विफल हुआ; पुराना vault सुरक्षित है।")
@@ -319,12 +330,22 @@ class VaultRestoreService(
           outcome.revert()
         } catch (rollbackFailed: VaultRollbackFailedException) {
           preserveRecoveryArtifacts = true
+          onRecoveryRequired()
           onRestoreStateChanged()
           return@synchronized VaultRestoreOutcome.RecoveryRequired(
             rollbackFailed.message ?: "नए vault की जाँच और rollback दोनों विफल हुए। Recovery फ़ाइलें सुरक्षित रखी गई हैं।",
           )
         }
-        journal.clear()
+        val rolledBackEntries = journalEntries.map { it.copy(rolledBack = true) }
+        journal.write(VaultRestoreJournal.Record(VaultRestoreJournal.Phase.ROLLED_BACK, rolledBackEntries))
+        if (!journal.clear()) {
+          preserveRecoveryArtifacts = true
+          onRecoveryRequired()
+          onRestoreStateChanged()
+          return@synchronized VaultRestoreOutcome.RecoveryRequired(
+            "Rollback पूरा हुआ पर restore journal साफ़ नहीं हो सका।",
+          )
+        }
         clearStagingLocked()
         onRestoreStateChanged()
         return@synchronized VaultRestoreOutcome.FailedRolledBack(
@@ -334,7 +355,14 @@ class VaultRestoreService(
 
       journal.write(VaultRestoreJournal.Record(VaultRestoreJournal.Phase.COMMITTED, journalEntries))
       outcome.discardOldCopies()
-      journal.clear()
+      if (!journal.clear()) {
+        preserveRecoveryArtifacts = true
+        onRecoveryRequired()
+        onRestoreStateChanged()
+        return@synchronized VaultRestoreOutcome.RecoveryRequired(
+          "Restore लागू हुआ पर restore journal साफ़ नहीं हो सका।",
+        )
+      }
       lockoutController.recordSuccessfulUnlock()
       val count = pendingBlobCount
       clearStagingLocked()
