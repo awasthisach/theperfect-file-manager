@@ -33,7 +33,7 @@ internal class VaultWipeCoordinator(
   private val quiesceBackupExport: () -> Boolean,
   private val resumeBackupExport: () -> Unit,
   private val resetVaultKeys: () -> Unit,
-  private val deletePath: (File) -> Boolean = ::deleteWithoutFollowingLinks,
+  private val deletePath: ((File) -> Boolean)? = null,
 ) {
   init {
     require(wipeIntentFile.absoluteFile.parentFile == securityDir.absoluteFile) {
@@ -122,16 +122,22 @@ internal class VaultWipeCoordinator(
     if (leftovers.isNotEmpty()) {
       throw IOException("Vault wipe left undeleted application data.")
     }
-    if (!deletePath(wipeIntentFile) || wipeIntentFile.exists()) {
+    if (!deleteRequiredIntent()) {
       throw IOException("Vault wipe completed but its recovery intent could not be cleared.")
     }
   }
 
   private fun deleteRequired(file: File) {
-    if (!deletePath(file) || Files.exists(file.toPath(), LinkOption.NOFOLLOW_LINKS)) {
+    if (!delete(file) || Files.exists(file.toPath(), LinkOption.NOFOLLOW_LINKS)) {
       throw IOException("Could not delete Vault data path: ${file.name}")
     }
   }
+
+  private fun deleteRequiredIntent(): Boolean =
+    delete(wipeIntentFile) && !Files.exists(wipeIntentFile.toPath(), LinkOption.NOFOLLOW_LINKS)
+
+  private fun delete(file: File): Boolean =
+    (deletePath ?: ::deleteWithoutFollowingLinks)(file)
 
   private fun writeIntent() {
     val parent = requireNotNull(wipeIntentFile.absoluteFile.parentFile) {
