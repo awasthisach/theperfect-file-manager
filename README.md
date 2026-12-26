@@ -15,7 +15,7 @@
 - **Offline by design:** the app makes no network calls in this version.
 - **Backups are local only:** vault backups are saved and restored through the system file picker on the device. Nothing is uploaded automatically.
 - **Google Drive is not in v1.** `core-drive` is a skeleton and is not wired into the app.
-- **All-Files Access (`MANAGE_EXTERNAL_STORAGE`):** optional and declinable; declared for the personal-use build and used on Android 11+ when granted (falls back to SAF folder selection when declined, with volume-wide direct search indexing unavailable for ungranted folders). See `docs/PERMISSIONS.md`.
+- **Storage boundary:** SAF v1 supports folder browsing only. Search indexing is filesystem-path based and runs only while All-Files Access (`MANAGE_EXTERNAL_STORAGE`) is granted; SAF URI indexing is not implemented. If All-Files Access is revoked, visible search results are cleared and new searches are blocked, but the previously persisted encrypted index is not physically deleted. See `docs/PERMISSIONS.md`.
 
 ## Build
 
@@ -46,12 +46,13 @@ This project is under active incremental development. Do **not** treat any featu
   - `BiometricPrompt` authentication and lockout behavior
   - SQLCipher (`libsqlcipher.so`) on-disk encryption and wrong-key rejection
   - Local encrypted vault backup (create) and restore (passphrase required; biometric unlock must be enabled again after a restore)
+  - Explicit full-Vault deletion with a durable wipe intent, exclusive session/restore/backup coordination, startup retry after interruption, and Keystore key invalidation (application-level deletion only; no forensic flash-erase claim)
   - On-device ML Kit OCR extraction accuracy (Latin and Devanagari)
   - Physical SD card enumeration and Android storage permissions behavior
 - **Not wired / planned:**
   - Semantic search is **not wired** in the app (`isIndexStoreWired` defaults to `false`, no on-device embedding model binary/runtime is bundled, and model license review `S-3` is pending).
   - Google Drive integration is **not in v1** (scheduled cloud backup is disabled per `OD-14`).
-  - Settings/privacy policy UI completion and signed release candidate gates are still planned or unverified.
+  - Public release remains blocked on human/legal license review, the Play All-Files Access declaration, complete Privacy Policy owner details/URL, and an owner-controlled production signing key.
   - CI `debug-apk` artifacts are signed with an **ephemeral debug keystore** for internal testing only and are **not** a production signing identity.
 - **Owner actions pending (not decided in code):**
   - Privacy policy legal text (`OD-22`).
