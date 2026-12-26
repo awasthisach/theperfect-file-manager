@@ -1,15 +1,14 @@
 package com.theperfect.core.data.dao
 
 import androidx.room.Dao
-import androidx.room.Insert
-import androidx.room.OnConflictStrategy
 import androidx.room.Query
+import androidx.room.Upsert
 import com.theperfect.core.data.entity.IndexedFileEntity
 import kotlinx.coroutines.flow.Flow
 
 @Dao
 interface IndexedFileDao {
-  @Insert(onConflict = OnConflictStrategy.REPLACE)
+  @Upsert
   suspend fun upsert(entity: IndexedFileEntity)
 
   @Query("SELECT * FROM indexed_files ORDER BY canonical_path ASC")

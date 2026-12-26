@@ -4,6 +4,7 @@ import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
+import androidx.room.Upsert
 import com.theperfect.core.data.entity.ItemTagCrossRefEntity
 import com.theperfect.core.data.entity.TagEntity
 import kotlinx.coroutines.flow.Flow
@@ -20,7 +21,7 @@ interface TagDao {
   )
   fun observeTagsForItem(itemId: String): Flow<List<TagEntity>>
 
-  @Insert(onConflict = OnConflictStrategy.REPLACE)
+  @Upsert
   suspend fun upsertTag(tag: TagEntity)
 
   @Insert(onConflict = OnConflictStrategy.IGNORE)
