@@ -35,7 +35,7 @@
     <string name="vault_recovery_title">Vault को रिकवरी की ज़रूरत है</string>
     <string name="vault_recovery_keystore_invalidated">हार्डवेयर Keystore की कुंजी स्थायी रूप से अमान्य हो गई है और कोई पासफ़्रेज़ रैप सेट नहीं है।</string>
     <string name="vault_recovery_corrupted_envelope">सेव की गई Vault कुंजी का लिफ़ाफ़ा खराब है और खोला नहीं जा सकता।</string>
-    <string name="vault_recovery_restore_required">Vault restore बीच में रुक गया और सुरक्षित रूप से पूरा नहीं हो सका। आपके डेटा की सुरक्षा के लिए अनलॉक रोक दिया गया है। रिकवरी फ़ाइलें न हटाएँ; स्टोरेज समस्या ठीक करने के बाद ऐप दोबारा शुरू करें।</string>
+    <string name="vault_recovery_restore_required">Vault restore या Vault deletion बीच में रुक गया और सुरक्षित रूप से पूरा नहीं हो सका। आपके डेटा की सुरक्षा के लिए अनलॉक रोक दिया गया है। रिकवरी फ़ाइलें न हटाएँ; स्टोरेज समस्या ठीक करने के बाद ऐप दोबारा शुरू करें।</string>
     <string name="vault_error_passphrase_mismatch">पासफ़्रेज़ मेल नहीं खाते।</string>
     <string name="vault_error_weak_blank">पासफ़्रेज़ खाली या सिर्फ़ स्पेस नहीं हो सकता।</string>
     <string name="vault_error_weak_digits_pin">सिर्फ़ अंकों वाले PIN की अनुमति नहीं है। मज़बूत पासफ़्रेज़ लिखें।</string>
