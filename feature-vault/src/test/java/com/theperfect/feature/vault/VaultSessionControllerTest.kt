@@ -578,12 +578,12 @@ class VaultSessionControllerTest {
       sessionOpener = { FakeSession(it) },
       monotonicClock = { 10_000L },
     )
-    controller.initializeWithPassphraseOnly("first-strong-passphrase-99".toCharArray())
+    controller.initializeWithPassphraseOnly("alpha-vault-passkey-91!".toCharArray())
     val originalEnvelopeBytes = envFile.readBytes()
 
     var rejected = false
     try {
-      controller.initializeWithPassphraseOnly("second-strong-passphrase-99".toCharArray())
+      controller.initializeWithPassphraseOnly("omega-vault-passkey-82!".toCharArray())
     } catch (_: IllegalStateException) {
       rejected = true
     }
