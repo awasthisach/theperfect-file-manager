@@ -13,6 +13,8 @@ The Perfect is a privacy-focused, offline-first Android file manager with an enc
 
 > Note: Owner-delegated industry-standard defaults under `OD-05` were approved on `2026-12-22` (live process compromise in scope; auth-bound Keystore keys, passphrase KDF, persisted lockout, no sole PIN). Real Android Keystore TEE/StrongBox hardware execution remains `DEVICE` / `NOT VERIFIED`.
 
+**Storage permission boundary (`SEC-K`, PR #110):** SAF v1 provides folder browsing only; it does not provide search indexing by URI. The existing search indexer is filesystem-path based and is gated on All-Files Access. When that permission is revoked, the app clears visible results and blocks new searches, but previously persisted encrypted index metadata remains in the app-private database until explicit index deletion or full Vault wipe. Do not describe this as index erasure.
+
 ---
 
 ## Component-by-Component STRIDE Analysis
@@ -27,6 +29,8 @@ The Perfect is a privacy-focused, offline-first Android file manager with an enc
 | **Information Disclosure** | Vault DB or files leaked via Android Auto Backup, Recents thumbnail, Logcat, or plaintext fallback DB. | `android:allowBackup="false"` + strict exclude rules (verified statically and via `aapt2` in CI; OS-level enforcement remains `DEVICE`); `FLAG_SECURE` on vault screens (`DEVICE`); zero legacy plaintext DB fallback; never log file names, paths, keys, or tokens. |
 | **Denial of Service** | Lockout loop or Keystore key invalidation permanently bricks app without clear recovery UX. | Handle `KeyPermanentlyInvalidatedException` explicitly with honest user-facing recovery/restore guidance; bounded lockout timing per `OD-05`. |
 | **Elevation of Privilege** | Bypassing vault lock state via deep link, activity recreation, or direct component export. | Single exported launcher activity only (`MainActivity`, plus `ProfileInstallReceiver` guarded by `android.permission.DUMP` verified via `aapt2` on release APK); all secondary routes check vault lock state inside repository/domain layer, not only UI navigation. |
+
+**Full Vault wipe (`SEC-L`, PR #111):** the unlocked-Vault UI requires explicit confirmation. The coordinator writes and fsyncs a durable intent before deletion, serializes against restore operations, quiesces backup staging/flush before taking the exclusive session gate, blocks new unlock/setup, removes the encrypted database and SQLite sidecars, blobs, local staging, restore journal/rollback and security temp files, invalidates the Android Keystore KEK, and verifies paths before clearing/fsyncing the intent. Startup replays a pending wipe before restore recovery. A partial failure retains the intent and keeps the Vault fail-closed. Exported backups outside app-private storage remain untouched. This is application-level deletion/key invalidation, not forensic flash sanitization; physical power-loss and hardware Keystore behavior remain `DEVICE`.
 
 ---
 
