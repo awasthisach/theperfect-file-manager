@@ -13,7 +13,7 @@
 - **Free:** the app has no price and no in-app purchases.
 - **No ads:** the app shows no advertising and contains no ad SDK (checked in the repository audit).
 - **Offline by design:** the app makes no network calls in this version.
-- **Backups are local only:** vault backups are saved and restored through the system file picker on the device. Nothing is uploaded automatically.
+- **Backups are user-directed:** the app writes encrypted backups to the SAF destination the user selects and does not independently upload or sync them. If the selected document provider is cloud-backed, that provider may upload/sync the file under its own terms.
 - **Google Drive is not in v1.** `core-drive` is a skeleton and is not wired into the app.
 - **Storage boundary:** SAF v1 supports folder browsing only. Search indexing is filesystem-path based and runs only while All-Files Access (`MANAGE_EXTERNAL_STORAGE`) is granted; SAF URI indexing is not implemented. If All-Files Access is revoked, visible search results are cleared and new searches are blocked, but the previously persisted encrypted index is not physically deleted. See `docs/PERMISSIONS.md`.
 
