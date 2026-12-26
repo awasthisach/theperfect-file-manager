@@ -35,6 +35,12 @@ internal class VaultWipeCoordinator(
   private val resetVaultKeys: () -> Unit,
   private val deletePath: (File) -> Boolean = ::deleteWithoutFollowingLinks,
 ) {
+  init {
+    require(wipeIntentFile.absoluteFile.parentFile == securityDir.absoluteFile) {
+      "Vault wipe intent must remain inside the security directory."
+    }
+  }
+
   sealed interface Result {
     data object Success : Result
     data object NoPendingWipe : Result
@@ -56,11 +62,21 @@ internal class VaultWipeCoordinator(
       else validateIntent()
 
       val action = {
-        if (useSessionGate) {
-          // Keep the same lock order as restore: restore mutex before session lifecycle monitor.
-          withSessionGate { performWipe() }
-        } else {
-          performWipe()
+        var backupQuiesced = false
+        try {
+          // Backup staging itself enters the session monitor, so quiesce it before acquiring
+          // that monitor. Restore already takes restore-lock before session-lock.
+          backupQuiesced = true
+          if (!quiesceBackupExport()) {
+            if (useSessionGate) {
+              withSessionGate { throw IOException("Backup export could not be quiesced; Vault wipe was not completed.") }
+            }
+            throw IOException("Backup export could not be quiesced; Vault wipe was not completed.")
+          }
+          if (useSessionGate) withSessionGate { performWipeAfterQuiesce() }
+          else performWipeAfterQuiesce()
+        } finally {
+          if (backupQuiesced) resumeBackupExport()
         }
       }
       withRestoreLock(action)
@@ -70,48 +86,38 @@ internal class VaultWipeCoordinator(
     }
   }
 
-  private fun performWipe() {
-    var backupQuiesced = false
-    try {
-      backupQuiesced = true
-      if (!quiesceBackupExport()) {
-        throw IOException("Backup export could not be quiesced; Vault wipe was not completed.")
-      }
+  private fun performWipeAfterQuiesce() {
+    val paths = buildList {
+      add(databaseFile)
+      listOf("-wal", "-shm", "-journal", ".restore-bak", ".restore-in")
+        .forEach { add(File(databaseFile.path + it)) }
+      add(blobsDir)
+      add(File(blobsDir.path + ".restore-bak"))
+      add(File(blobsDir.path + ".restore-in"))
+      add(backupStagingDir)
+      add(backupPendingDir)
+      add(restoreStagingDir)
+      add(restoreJournalFile)
+      add(File(restoreJournalFile.path + ".restore-bak"))
+      add(File(restoreJournalFile.path + ".restore-in"))
+      add(envelopeFile)
+      add(File(envelopeFile.path + ".restore-bak"))
+      add(File(envelopeFile.path + ".restore-in"))
+    }
 
-      val paths = buildList {
-        add(databaseFile)
-        listOf("-wal", "-shm", "-journal", ".restore-bak", ".restore-in")
-          .forEach { add(File(databaseFile.path + it)) }
-        add(blobsDir)
-        add(File(blobsDir.path + ".restore-bak"))
-        add(File(blobsDir.path + ".restore-in"))
-        add(backupStagingDir)
-        add(backupPendingDir)
-        add(restoreStagingDir)
-        add(restoreJournalFile)
-        add(File(restoreJournalFile.path + ".restore-bak"))
-        add(File(restoreJournalFile.path + ".restore-in"))
-        add(envelopeFile)
-        add(File(envelopeFile.path + ".restore-bak"))
-        add(File(envelopeFile.path + ".restore-in"))
-      }
+    paths.distinctBy { it.absolutePath }.forEach(::deleteRequired)
+    // Delete the non-exportable Android Keystore KEK only after encrypted data cleanup has
+    // succeeded. If key deletion fails, the intent remains and startup retries.
+    resetVaultKeys()
+    deleteRequired(envelopeFile)
+    deleteRequired(lockoutFile)
 
-      paths.distinctBy { it.absolutePath }.forEach(::deleteRequired)
-      // Delete the non-exportable Android Keystore KEK only after encrypted data cleanup has
-      // succeeded. If key deletion fails, the intent remains and startup retries.
-      resetVaultKeys()
-      deleteRequired(envelopeFile)
-      deleteRequired(lockoutFile)
-
-      val leftovers = paths.filter { it.exists() } + listOf(envelopeFile, lockoutFile).filter { it.exists() }
-      if (leftovers.isNotEmpty()) {
-        throw IOException("Vault wipe left undeleted application data.")
-      }
-      if (!deletePath(wipeIntentFile) || wipeIntentFile.exists()) {
-        throw IOException("Vault wipe completed but its recovery intent could not be cleared.")
-      }
-    } finally {
-      if (backupQuiesced) resumeBackupExport()
+    val leftovers = paths.filter { it.exists() } + listOf(envelopeFile, lockoutFile).filter { it.exists() }
+    if (leftovers.isNotEmpty()) {
+      throw IOException("Vault wipe left undeleted application data.")
+    }
+    if (!deletePath(wipeIntentFile) || wipeIntentFile.exists()) {
+      throw IOException("Vault wipe completed but its recovery intent could not be cleared.")
     }
   }
 
