@@ -52,14 +52,18 @@ internal class VaultWipeCoordinator(
 
   /** Replays an interrupted wipe before restore recovery or vault unlock can start. */
   fun recoverPendingWipeIfNeeded(): Result {
-    if (!wipeIntentFile.exists()) return Result.NoPendingWipe
+    if (!Files.exists(wipeIntentFile.toPath(), LinkOption.NOFOLLOW_LINKS)) return Result.NoPendingWipe
     return execute(useSessionGate = false, createIntent = false)
   }
 
   private fun execute(useSessionGate: Boolean, createIntent: Boolean): Result {
     return try {
-      if (createIntent) writeIntent()
-      else validateIntent()
+      if (createIntent) {
+        if (Files.exists(wipeIntentFile.toPath(), LinkOption.NOFOLLOW_LINKS)) validateIntent()
+        else writeIntent()
+      } else {
+        validateIntent()
+      }
 
       val action = {
         var backupQuiesced = false
@@ -112,7 +116,9 @@ internal class VaultWipeCoordinator(
     deleteRequired(envelopeFile)
     deleteRequired(lockoutFile)
 
-    val leftovers = paths.filter { it.exists() } + listOf(envelopeFile, lockoutFile).filter { it.exists() }
+    val leftovers = (paths + listOf(envelopeFile, lockoutFile)).filter {
+      Files.exists(it.toPath(), LinkOption.NOFOLLOW_LINKS)
+    }
     if (leftovers.isNotEmpty()) {
       throw IOException("Vault wipe left undeleted application data.")
     }
@@ -122,7 +128,7 @@ internal class VaultWipeCoordinator(
   }
 
   private fun deleteRequired(file: File) {
-    if (file.exists() && (!deletePath(file) || file.exists())) {
+    if (!deletePath(file) || Files.exists(file.toPath(), LinkOption.NOFOLLOW_LINKS)) {
       throw IOException("Could not delete Vault data path: ${file.name}")
     }
   }
@@ -161,7 +167,9 @@ internal class VaultWipeCoordinator(
   }
 
   private fun validateIntent() {
-    if (!wipeIntentFile.isFile || wipeIntentFile.readText(Charsets.UTF_8) != INTENT_CONTENT) {
+    if (!Files.isRegularFile(wipeIntentFile.toPath(), LinkOption.NOFOLLOW_LINKS) ||
+      wipeIntentFile.readText(Charsets.UTF_8) != INTENT_CONTENT
+    ) {
       throw IOException("Vault wipe recovery intent is invalid; manual recovery is required.")
     }
   }
