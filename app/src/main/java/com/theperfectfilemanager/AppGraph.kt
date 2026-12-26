@@ -171,7 +171,7 @@ class AppGraph(
     )
   }
 
-  fun wipeVault(): VaultWipeCoordinator.Result = vaultWipeCoordinator.wipe()
+  internal fun wipeVault(): VaultWipeCoordinator.Result = vaultWipeCoordinator.wipe()
 
 
   private val vaultLockoutController: PersistedVaultLockoutController by lazy {
