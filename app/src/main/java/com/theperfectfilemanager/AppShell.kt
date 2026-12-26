@@ -312,6 +312,7 @@ fun ThePerfectAppShell(
 
         composable(route = AppShellRoutes.VAULT) {
           VaultDestination(
+            appGraph = appGraph,
             vaultViewModel = vaultViewModel,
             biometricGateway = biometricGateway,
           )
@@ -484,6 +485,7 @@ private fun BrowserDestination(
 
 @Composable
 private fun VaultDestination(
+  appGraph: AppGraph,
   vaultViewModel: VaultUiViewModel<*>,
   biometricGateway: BiometricAuthGateway?,
 ) {
@@ -537,6 +539,23 @@ private fun VaultDestination(
     },
     onClosePreview = vaultViewModel::closeItemPreview,
     onClearError = vaultViewModel::clearError,
+    onWipeVault = {
+      scope.launch {
+        val result = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+          appGraph.wipeVault()
+        }
+        val message = if (result is VaultWipeCoordinator.Result.Success) {
+          R.string.vault_wipe_success
+        } else {
+          R.string.vault_wipe_failed
+        }
+        android.widget.Toast.makeText(
+          context,
+          context.getString(message),
+          android.widget.Toast.LENGTH_LONG,
+        ).show()
+      }
+    },
   )
 }
 
