@@ -107,6 +107,9 @@ internal class VaultWipeCoordinator(
       add(envelopeFile)
       add(File(envelopeFile.path + ".restore-bak"))
       add(File(envelopeFile.path + ".restore-in"))
+      add(File(restoreJournalFile.parentFile, ".restore_journal.properties.tmp"))
+      add(File(envelopeFile.parentFile, ".key_envelopes.properties.tmp"))
+      add(File(lockoutFile.parentFile, ".lockout_state.properties.tmp"))
     }
 
     paths.distinctBy { it.absolutePath }.forEach(::deleteRequired)
