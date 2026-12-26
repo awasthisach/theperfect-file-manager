@@ -156,7 +156,7 @@ class AndroidOcrPageDecoder(
       var sample = 1
       val largest = max(width, height).toLong()
       val cap = maxDimensionPx.toLong()
-      while (largest / sample > cap) {
+      while ((largest + sample - 1L) / sample > cap && sample <= Int.MAX_VALUE / 2) {
         sample *= 2
       }
       return sample
