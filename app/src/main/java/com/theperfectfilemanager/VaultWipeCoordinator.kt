@@ -56,11 +56,14 @@ internal class VaultWipeCoordinator(
       else validateIntent()
 
       val action = {
-        withRestoreLock {
+        if (useSessionGate) {
+          // Keep the same lock order as restore: restore mutex before session lifecycle monitor.
+          withSessionGate { performWipe() }
+        } else {
           performWipe()
         }
       }
-      if (useSessionGate) withSessionGate(action) else action()
+      withRestoreLock(action)
       Result.Success
     } catch (error: Exception) {
       Result.Failed(error.message ?: error.javaClass.simpleName)
