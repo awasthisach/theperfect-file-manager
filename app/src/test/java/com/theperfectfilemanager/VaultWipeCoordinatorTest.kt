@@ -106,8 +106,8 @@ class VaultWipeCoordinatorTest {
     assertFalse(f.envelopes.exists())
     assertFalse(f.lockout.exists())
     assertFalse(f.intent.exists())
-    assertTrue(events.indexOf("session-gate") < events.indexOf("restore-lock"))
     assertTrue(events.indexOf("restore-lock") < events.indexOf("quiesce"))
+    assertTrue(events.indexOf("quiesce") < events.indexOf("session-gate"))
     assertTrue(events.indexOf("quiesce") < events.indexOf("reset-keys"))
     assertEquals("resume", events.last())
   }
