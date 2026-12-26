@@ -178,6 +178,14 @@ class EncryptedVaultSession internal constructor(
       }
       try {
         db.query("SELECT sqlcipher_export('snapshot')").use { it.moveToFirst() }
+        // sqlcipher_export copies schema objects and rows, but not SQLite database header
+        // metadata such as user_version. Preserve Room's schema version in the snapshot.
+        db.execSQL("PRAGMA snapshot.user_version = $dbVersion")
+        val exportedVersion = db.query("PRAGMA snapshot.user_version").use { cursor ->
+          check(cursor.moveToFirst()) { "Snapshot schema version is unavailable." }
+          cursor.getInt(0)
+        }
+        check(exportedVersion == dbVersion) { "Snapshot schema version was not preserved." }
         exportSucceeded = true
       } catch (e: RuntimeException) {
         throw java.io.IOException("Failed to export encrypted SQLCipher snapshot.${sanitizedSqliteErrorTag(e)}")
