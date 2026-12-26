@@ -281,4 +281,109 @@ class VaultBackupVerifierTest {
     assertTrue("Expected extraction-time IllegalArgumentException for oversized manifest", rejected)
     assertTrue("Staging directory must remain empty after rejection", staging.listFiles().orEmpty().isEmpty())
   }
+
+  @Test
+  fun extraDatabaseSidecarOrUnexpectedRootFile_isRejectedBeforeSnapshotProbe() {
+    val badEntries = listOf(
+      "db/vault_snapshot.db-wal" to "wal-bytes",
+      "db/vault_snapshot.db-journal" to "journal-bytes",
+      "keys/extra.properties" to "k=v",
+      "unexpected.txt" to "junk",
+    )
+    for ((extraName, extraBody) in badEntries) {
+      val dir = createTempDirectory("verifier-extra-entry").toFile()
+      val env = File(dir, "env.properties")
+      FileVaultKeyEnvelopeStore(env).write(VaultKeyEnvelopes(passphraseWrappedDek = wrappedDek()))
+      val raw = ByteArrayOutputStream().apply {
+        java.util.zip.ZipOutputStream(this).use { zip ->
+          zip.putNextEntry(java.util.zip.ZipEntry("manifest.txt"))
+          zip.write("format_version=1\n".toByteArray(Charsets.UTF_8))
+          zip.closeEntry()
+          zip.putNextEntry(java.util.zip.ZipEntry("db/vault_snapshot.db"))
+          zip.write("fake-snapshot".toByteArray(Charsets.UTF_8))
+          zip.closeEntry()
+          zip.putNextEntry(java.util.zip.ZipEntry("keys/key_envelopes.properties"))
+          zip.write(env.readBytes())
+          zip.closeEntry()
+          zip.putNextEntry(java.util.zip.ZipEntry(extraName))
+          zip.write(extraBody.toByteArray(Charsets.UTF_8))
+          zip.closeEntry()
+        }
+      }.toByteArray()
+      var rejected = false
+      try {
+        VaultBackupVerifier { _, _ -> error("snapshot probe must not run for extra entry '$extraName'") }
+          .verify(ByteArrayInputStream(raw), File(dir, "staging"), passphrase.toCharArray())
+      } catch (_: VaultBackupRestoreException) {
+        rejected = true
+      }
+      assertTrue("Expected rejection for extra archive entry '$extraName'", rejected)
+    }
+  }
+
+  @Test
+  fun ambiguousManifestFormats_areRejectedBeforeSnapshotProbe() {
+    val badManifests = listOf(
+      "format_version=99\nformat_version=1\n",
+      "format_version=+1\n",
+      "format_version=01\n",
+      "format_version=1\nextra_key=foo\n",
+      "format_version:1\n",
+    )
+    for (body in badManifests) {
+      val dir = createTempDirectory("verifier-ambig-manifest").toFile()
+      val env = File(dir, "env.properties")
+      FileVaultKeyEnvelopeStore(env).write(VaultKeyEnvelopes(passphraseWrappedDek = wrappedDek()))
+      val raw = ByteArrayOutputStream().apply {
+        java.util.zip.ZipOutputStream(this).use { zip ->
+          zip.putNextEntry(java.util.zip.ZipEntry("manifest.txt"))
+          zip.write(body.toByteArray(Charsets.UTF_8))
+          zip.closeEntry()
+          zip.putNextEntry(java.util.zip.ZipEntry("db/vault_snapshot.db"))
+          zip.write("fake-snapshot".toByteArray(Charsets.UTF_8))
+          zip.closeEntry()
+          zip.putNextEntry(java.util.zip.ZipEntry("keys/key_envelopes.properties"))
+          zip.write(env.readBytes())
+          zip.closeEntry()
+        }
+      }.toByteArray()
+      var rejected = false
+      try {
+        VaultBackupVerifier { _, _ -> error("snapshot probe must not run for ambiguous manifest '$body'") }
+          .verify(ByteArrayInputStream(raw), File(dir, "staging"), passphrase.toCharArray())
+      } catch (_: VaultBackupRestoreException) {
+        rejected = true
+      }
+      assertTrue("Expected rejection for ambiguous manifest '$body'", rejected)
+    }
+  }
+
+  @Test
+  fun oversizedKeyEnvelope_isRejectedAtExtractionBeforeSnapshotProbe() {
+    val dir = createTempDirectory("verifier-huge-env").toFile()
+    val oversizedEnv = "pw.kdf=PBKDF2WithHmacSHA256\n# " + "B".repeat(20 * 1024) + "\n"
+    val raw = ByteArrayOutputStream().apply {
+      java.util.zip.ZipOutputStream(this).use { zip ->
+        zip.putNextEntry(java.util.zip.ZipEntry("manifest.txt"))
+        zip.write("format_version=1\n".toByteArray(Charsets.UTF_8))
+        zip.closeEntry()
+        zip.putNextEntry(java.util.zip.ZipEntry("db/vault_snapshot.db"))
+        zip.write("fake-snapshot".toByteArray(Charsets.UTF_8))
+        zip.closeEntry()
+        zip.putNextEntry(java.util.zip.ZipEntry("keys/key_envelopes.properties"))
+        zip.write(oversizedEnv.toByteArray(Charsets.UTF_8))
+        zip.closeEntry()
+      }
+    }.toByteArray()
+    val staging = File(dir, "staging")
+    var rejected = false
+    try {
+      VaultBackupVerifier { _, _ -> error("snapshot probe must not run for oversized envelope") }
+        .verify(ByteArrayInputStream(raw), staging, passphrase.toCharArray())
+    } catch (_: IllegalArgumentException) {
+      rejected = true
+    }
+    assertTrue("Expected extraction-time IllegalArgumentException for oversized key envelope", rejected)
+    assertTrue("Staging directory must remain empty after rejection", staging.listFiles().orEmpty().isEmpty())
+  }
 }

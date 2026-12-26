@@ -44,10 +44,27 @@ class FileVaultKeyEnvelopeStore(
 
   @Synchronized
   override fun read(): VaultKeyEnvelopes? {
-    if (!envelopeFile.exists()) return null
+    val path = envelopeFile.toPath()
+    if (!envelopeFile.exists() && !java.nio.file.Files.isSymbolicLink(path)) return null
+    if (!java.nio.file.Files.isRegularFile(path, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
+      throw CorruptedKeyEnvelopeException("Key envelope path is not a regular file.")
+    }
+    val bytes = java.nio.file.Files.newInputStream(path, java.nio.file.LinkOption.NOFOLLOW_LINKS).use { input ->
+      val buffer = ByteArray(MAX_ENVELOPE_BYTES + 1)
+      var total = 0
+      while (total < buffer.size) {
+        val read = input.read(buffer, total, buffer.size - total)
+        if (read == -1) break
+        total += read
+      }
+      if (total > MAX_ENVELOPE_BYTES) {
+        throw CorruptedKeyEnvelopeException("Key envelope exceeds maximum allowed size.")
+      }
+      buffer.copyOf(total)
+    }
     val props = Properties()
     try {
-      envelopeFile.inputStream().use { props.load(it) }
+      bytes.inputStream().use { props.load(it) }
     } catch (e: IllegalArgumentException) {
       throw CorruptedKeyEnvelopeException("Malformed key envelope properties.", e)
     }
@@ -141,6 +158,7 @@ class FileVaultKeyEnvelopeStore(
   }
 
   companion object {
+    const val MAX_ENVELOPE_BYTES: Int = 16 * 1024
     private const val KEY_SCHEMA_VERSION = "schema_version"
     private const val KEY_KS_ALIAS = "ks.alias"
     private const val KEY_KS_IV = "ks.iv"

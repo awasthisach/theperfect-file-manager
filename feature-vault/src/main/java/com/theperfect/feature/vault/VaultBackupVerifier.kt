@@ -17,7 +17,6 @@ import java.nio.file.LinkOption
 import java.security.MessageDigest
 import java.util.Arrays
 import java.util.Locale
-import java.util.Properties
 
 class VaultBackupRestoreException(message: String, cause: Throwable? = null) : IllegalStateException(message, cause)
 
@@ -38,6 +37,7 @@ internal class VaultBackupVerifier(
       require(stagingDir.list().isNullOrEmpty()) { "Staging directory must be empty." }
       stagingDir.mkdirs()
       VaultBackupArchive.extract(input, stagingDir)
+      validateArchiveLayout(stagingDir)
       val manifestFile = File(stagingDir, VaultBackupArchive.MANIFEST_NAME)
       validateManifest(manifestFile)
       val snapshot = File(stagingDir, "db/vault_snapshot.db")
@@ -46,6 +46,9 @@ internal class VaultBackupVerifier(
         !Files.isRegularFile(envelopeFile.toPath(), LinkOption.NOFOLLOW_LINKS)
       ) {
         throw VaultBackupRestoreException("Backup में ज़रूरी फ़ाइलें नहीं हैं।")
+      }
+      if (Files.size(envelopeFile.toPath()) > MAX_ENVELOPE_BYTES) {
+        throw VaultBackupRestoreException("Backup key envelope exceeds maximum allowed size.")
       }
       val wrapped = FileVaultKeyEnvelopeStore(envelopeFile).read()?.passphraseWrappedDek
         ?: throw VaultBackupRestoreException("Backup में passphrase envelope नहीं है।")
@@ -67,12 +70,55 @@ internal class VaultBackupVerifier(
     }
   }
 
+  private fun validateArchiveLayout(stagingDir: File) {
+    val topEntries = stagingDir.listFiles()
+      ?: throw VaultBackupRestoreException("Backup staging directory could not be read.")
+    val allowedTop = setOf(VaultBackupArchive.MANIFEST_NAME, "db", "keys", "blobs")
+    for (entry in topEntries) {
+      val path = entry.toPath()
+      if (Files.isSymbolicLink(path) || entry.name !in allowedTop) {
+        throw VaultBackupRestoreException("Backup में अनपेक्षित फ़ाइल या फ़ोल्डर मिला।")
+      }
+      when (entry.name) {
+        VaultBackupArchive.MANIFEST_NAME -> {
+          if (!Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) {
+            throw VaultBackupRestoreException("Backup manifest invalid.")
+          }
+        }
+        "db" -> validateSingleRegularFileDir(entry, "vault_snapshot.db")
+        "keys" -> validateSingleRegularFileDir(entry, "key_envelopes.properties")
+        "blobs" -> {
+          if (!Files.isDirectory(path, LinkOption.NOFOLLOW_LINKS)) {
+            throw VaultBackupRestoreException("Backup में असुरक्षित blob directory मिला।")
+          }
+        }
+      }
+    }
+  }
+
+  private fun validateSingleRegularFileDir(dir: File, expectedFileName: String) {
+    val dirPath = dir.toPath()
+    if (!Files.isDirectory(dirPath, LinkOption.NOFOLLOW_LINKS)) {
+      throw VaultBackupRestoreException("Backup में ज़रूरी फ़ोल्डर अवैध है।")
+    }
+    val children = dir.listFiles()
+      ?: throw VaultBackupRestoreException("Backup फ़ोल्डर पढ़ा नहीं जा सका।")
+    if (children.size != 1) {
+      throw VaultBackupRestoreException("Backup में अनपेक्षित अतिरिक्त फ़ाइलें मिलीं।")
+    }
+    val child = children[0]
+    val childPath = child.toPath()
+    if (child.name != expectedFileName || !Files.isRegularFile(childPath, LinkOption.NOFOLLOW_LINKS)) {
+      throw VaultBackupRestoreException("Backup में अनपेक्षित या असुरक्षित फ़ाइल मिली।")
+    }
+  }
+
   private fun validateManifest(manifestFile: File) {
     if (!Files.isRegularFile(manifestFile.toPath(), LinkOption.NOFOLLOW_LINKS)) {
       throw VaultBackupRestoreException("Backup manifest missing or invalid.")
     }
     val bytes = try {
-      manifestFile.inputStream().use { input ->
+      Files.newInputStream(manifestFile.toPath(), LinkOption.NOFOLLOW_LINKS).use { input ->
         val buffer = ByteArray(MAX_MANIFEST_BYTES + 1)
         var total = 0
         while (total < buffer.size) {
@@ -90,15 +136,11 @@ internal class VaultBackupVerifier(
     } catch (e: Exception) {
       throw VaultBackupRestoreException("Backup manifest could not be parsed.", e)
     }
-    val props = Properties()
-    try {
-      bytes.inputStream().use { props.load(it) }
-    } catch (e: Exception) {
-      throw VaultBackupRestoreException("Backup manifest could not be parsed.", e)
-    }
-    val rawVersion = props.getProperty(KEY_FORMAT_VERSION)?.trim()
-    val version = rawVersion?.toIntOrNull()
-    if (version != VaultBackupArchive.FORMAT_VERSION) {
+    val lines = bytes.toString(Charsets.UTF_8)
+      .split(Regex("\\r?\\n"))
+      .filter { it.isNotEmpty() }
+    val expected = "$KEY_FORMAT_VERSION=${VaultBackupArchive.FORMAT_VERSION}"
+    if (lines.size != 1 || lines[0] != expected) {
       throw VaultBackupRestoreException("Unsupported backup format version.")
     }
   }
@@ -211,5 +253,6 @@ internal class VaultBackupVerifier(
   private companion object {
     const val KEY_FORMAT_VERSION = "format_version"
     const val MAX_MANIFEST_BYTES = 4 * 1024
+    const val MAX_ENVELOPE_BYTES = FileVaultKeyEnvelopeStore.MAX_ENVELOPE_BYTES.toLong()
   }
 }

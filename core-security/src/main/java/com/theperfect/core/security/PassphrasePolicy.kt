@@ -211,12 +211,15 @@ class PassphraseKeyWrapper(
       Arrays.fill(passphrase, '\u0000')
       throw VaultTamperException("Unsupported KDF algorithm in passphrase envelope.")
     }
-    if (wrapped.iterations !in MIN_ITERATIONS_FLOOR..MAX_ITERATIONS_CEILING || wrapped.salt.size < SALT_BYTES) {
+    if (wrapped.iterations !in MIN_ITERATIONS_FLOOR..MAX_ITERATIONS_CEILING ||
+      wrapped.salt.size !in SALT_BYTES..MAX_SALT_BYTES
+    ) {
       Arrays.fill(passphrase, '\u0000')
       throw VaultTamperException("Invalid KDF parameters in passphrase envelope.")
     }
+    val expectedCiphertextBytes = VaultCryptoConstants.MASTER_DEK_BYTES + VaultCryptoConstants.GCM_TAG_BYTES
     if (wrapped.iv.size != VaultCryptoConstants.GCM_IV_BYTES ||
-      wrapped.ciphertextWithTag.size <= VaultCryptoConstants.GCM_TAG_BYTES
+      wrapped.ciphertextWithTag.size != expectedCiphertextBytes
     ) {
       Arrays.fill(passphrase, '\u0000')
       throw VaultTamperException("Malformed passphrase envelope.")
@@ -267,6 +270,7 @@ class PassphraseKeyWrapper(
     // Set to 2x DEFAULT_ITERATIONS; all historical envelopes and backups created by this app use 600,000.
     const val MAX_ITERATIONS_CEILING: Int = 1_200_000
     const val SALT_BYTES: Int = 16
+    const val MAX_SALT_BYTES: Int = 64
     private val PASSPHRASE_WRAP_AAD: ByteArray = "the_perfect_vault_dek_v1|passphrase".toByteArray(Charsets.UTF_8)
   }
 }
