@@ -8,6 +8,8 @@ import com.google.mlkit.vision.text.TextRecognizer
 import com.google.mlkit.vision.text.devanagari.DevanagariTextRecognizerOptions
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions
 import com.theperfect.core.model.search.OcrScript
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -24,18 +26,61 @@ class MlKitBundledTextRecognizer private constructor(
 ) : ScriptTextRecognizer {
 
   override val isBundledOnDevice: Boolean = true
+  private val activeTasks = AtomicInteger(0)
+  private val closeRequested = AtomicBoolean(false)
+  private val delegateClosed = AtomicBoolean(false)
 
   override suspend fun recognize(page: OcrPageHandle): String {
     val bitmapPage = requireNotNull(page as? OcrPageHandle.BitmapPageHandle) {
       "MlKitBundledTextRecognizer requires an Android BitmapPageHandle."
     }
-    val inputImage = InputImage.fromBitmap(bitmapPage.bitmap, bitmapPage.rotationDegrees)
-    val result: Text = delegate.process(inputImage).awaitResult()
+    check(!closeRequested.get()) { "MlKitBundledTextRecognizer is closed." }
+    activeTasks.incrementAndGet()
+    if (closeRequested.get()) {
+      finishTask()
+      throw IllegalStateException("MlKitBundledTextRecognizer is closed.")
+    }
+    check(bitmapPage.retain()) { "BitmapPageHandle has already been released." }
+    val task = try {
+      val inputImage = InputImage.fromBitmap(bitmapPage.bitmap, bitmapPage.rotationDegrees)
+      delegate.process(inputImage)
+    } catch (t: Throwable) {
+      bitmapPage.release()
+      finishTask()
+      throw t
+    }
+    val released = AtomicBoolean(false)
+    fun releaseOnce() {
+      if (released.compareAndSet(false, true)) {
+        bitmapPage.release()
+        finishTask()
+      }
+    }
+    try {
+      task.addOnCompleteListener { releaseOnce() }
+    } catch (t: Throwable) {
+      releaseOnce()
+      throw t
+    }
+    val result: Text = task.awaitResult()
     return result.text
   }
 
+  private fun finishTask() {
+    if (activeTasks.decrementAndGet() == 0 && closeRequested.get()) {
+      closeDelegateIfIdle()
+    }
+  }
+
+  private fun closeDelegateIfIdle() {
+    if (activeTasks.get() == 0 && delegateClosed.compareAndSet(false, true)) {
+      delegate.close()
+    }
+  }
+
   override fun close() {
-    delegate.close()
+    closeRequested.set(true)
+    closeDelegateIfIdle()
   }
 
   companion object {

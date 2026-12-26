@@ -450,4 +450,26 @@ class OnDeviceOcrProcessorTest {
       callerDispatcher.close()
     }
   }
+
+  @Test
+  fun pageLease_defersRecycleUntilAllRetainersRelease() {
+    var recycleCalls = 0
+    val lease = PageLease { recycleCalls += 1 }
+    assertTrue(lease.retain())
+    // Decoder releases early (e.g., coroutine cancellation).
+    lease.release()
+    assertEquals("Must not recycle while ML Kit task still holds a lease", 0, recycleCalls)
+    // Async ML Kit task completes later.
+    lease.release()
+    assertEquals("Must recycle once final retainer releases", 1, recycleCalls)
+    assertFalse("Must not allow retain after final release", lease.retain())
+  }
+
+  @Test
+  fun computeSampleSize_preventsTwoXOvershoot() {
+    assertEquals(2, AndroidOcrPageDecoder.computeSampleSize(4095, 4095, 2048))
+    assertEquals(2, AndroidOcrPageDecoder.computeSampleSize(4096, 3072, 2048))
+    assertEquals(4, AndroidOcrPageDecoder.computeSampleSize(4097, 1000, 2048))
+    assertEquals(1, AndroidOcrPageDecoder.computeSampleSize(2048, 2048, 2048))
+  }
 }
