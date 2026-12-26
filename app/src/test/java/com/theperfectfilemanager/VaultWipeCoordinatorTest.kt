@@ -120,7 +120,8 @@ class VaultWipeCoordinatorTest {
     assertTrue(events.indexOf("restore-lock") < events.indexOf("quiesce"))
     assertTrue(events.indexOf("quiesce") < events.indexOf("session-gate"))
     assertTrue(events.indexOf("quiesce") < events.indexOf("reset-keys"))
-    assertEquals(2, events.count { it == "sync-directory" })
+    assertTrue(events.count { it == "sync-directory" } >= 2)
+    assertEquals("sync-directory", events[events.lastIndex - 1])
     assertEquals("resume", events.last())
   }
 
@@ -217,6 +218,27 @@ class VaultWipeCoordinatorTest {
     assertTrue(events.contains("session-gate"))
     assertFalse(events.contains("quiesce"))
     assertFalse(events.contains("reset-keys"))
+  }
+
+
+  @Test
+  fun dataDirectorySyncFailure_keepsIntentAndPreventsKeyDestruction() {
+    val f = fixture()
+    var syncCount = 0
+    val wipe = coordinator(
+      f,
+      sync = {
+        syncCount += 1
+        if (syncCount == 2) throw java.io.IOException("injected data directory fsync failure")
+      },
+    )
+
+    val result = wipe.wipe()
+
+    assertTrue(result is VaultWipeCoordinator.Result.Failed)
+    assertTrue(f.intent.isFile)
+    assertFalse(f.database.exists())
+    assertTrue(f.blobs.isDirectory)
   }
 
 }
