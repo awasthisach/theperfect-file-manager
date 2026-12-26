@@ -135,9 +135,6 @@ internal class VaultBackupExportCoordinator(
     (stateLock as java.lang.Object).notifyAll()
   }
 
-  private fun deleteAndVerify(file: File): Boolean =
-    (file.deleteRecursively() || !file.exists()) && !file.exists()
-
   fun discardPending() {
     val file = synchronized(stateLock) {
       if (quiescing || flushingInProgress) return
