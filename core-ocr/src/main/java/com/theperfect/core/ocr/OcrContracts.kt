@@ -35,7 +35,7 @@ internal class PageLease(private val onFinalRelease: () -> Unit) {
  * without invoking unimplemented android.graphics.Bitmap stubs.
  */
 sealed interface OcrPageHandle {
-  data class BitmapPageHandle(
+  class BitmapPageHandle(
     val bitmap: Bitmap,
     val rotationDegrees: Int = 0,
   ) : OcrPageHandle {
@@ -50,6 +50,17 @@ sealed interface OcrPageHandle {
     internal fun release() {
       lease.release()
     }
+
+    override fun equals(other: Any?): Boolean {
+      if (this === other) return true
+      if (other !is BitmapPageHandle) return false
+      return bitmap == other.bitmap && rotationDegrees == other.rotationDegrees
+    }
+
+    override fun hashCode(): Int = 31 * bitmap.hashCode() + rotationDegrees
+
+    override fun toString(): String =
+      "BitmapPageHandle(rotationDegrees=$rotationDegrees)"
   }
 
   data class FixturePageHandle(

@@ -40,7 +40,10 @@ class MlKitBundledTextRecognizer private constructor(
       finishTask()
       throw IllegalStateException("MlKitBundledTextRecognizer is closed.")
     }
-    check(bitmapPage.retain()) { "BitmapPageHandle has already been released." }
+    if (!bitmapPage.retain()) {
+      finishTask()
+      throw IllegalStateException("BitmapPageHandle has already been released.")
+    }
     val task = try {
       val inputImage = InputImage.fromBitmap(bitmapPage.bitmap, bitmapPage.rotationDegrees)
       delegate.process(inputImage)
