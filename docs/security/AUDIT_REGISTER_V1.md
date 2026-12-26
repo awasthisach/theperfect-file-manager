@@ -59,9 +59,11 @@
 | #108 | `4d7b683` | Removed unreachable duplicate `CancellationException` catch in `VaultUiViewModel` (no intended behavior change) | MERGED (post-merge Android CI `51836625807` + CodeQL `51836625769` green) |
 | #109 | `9d80625` | Reconciled release-readiness, audit, owner-decision and physical-device documentation to the post-#108 baseline | MERGED (documentation-only) |
 | #110 | `049c6e0` | SEC-K: clear visible search results and block new search after All-Files Access revocation; retain on-disk index honestly; SAF browsing-only scope | MERGED (PR CI `51866211895` + CodeQL `51866211855` green) |
-| #111 | `c7daa28` | SEC-L: crash-recoverable full Vault wipe with durable intent, restore/backup/session exclusion, verified data/key cleanup, UI confirmation and restart retry | MERGED (PR CI `51895713458` + CodeQL `51895713418` green) |
+| #111 | `c7daa28` | SEC-L: crash-recoverable full Vault wipe with durable intent, restore/backup/session exclusion, verified data/key cleanup, UI confirmation and restart retry | MERGED (PR CI `51895713458` + CodeQL `51895713418`; main Android CI `51896656775` + CodeQL `51896656792` all green) |
 
 **Test-evidence note:** Earlier PR #76 did not preserve a red-run artifact on its original commit; subsequent failure-injection tests were added and verified in CI on `2fa36f7`. PR #91 initially passed cached `:app:testDebugUnitTest`; PR #92 ran `:app:testDebugUnitTest` uncached and exposed the naive `apk/release` substring check in `VersionCatalogPolicyTest`, fixed in PR #93 (`207516f`).
+
+**Current baseline verification (`c7daa28`, 2026-12-26):** Android CI `51896656775` and CodeQL `51896656792` completed successfully. CI artifacts report `372` JVM tests (`0` failures/errors/skips), `5` API 34 emulator tests (`0` failures/errors/skips), `38` lint warnings (`0` errors), and a CycloneDX SBOM with `174` components / `175` dependency entries. Physical-device and Security UI alert-closure verification remain separate gates.
 ## Security and storage
 
 | ID | Finding / control | Status | Evidence / next action |
