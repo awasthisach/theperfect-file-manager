@@ -3,13 +3,17 @@ package com.theperfectfilemanager
 import androidx.test.platform.app.InstrumentationRegistry
 import com.theperfect.core.data.db.DatabaseKeyMaterial
 import com.theperfect.core.data.db.EncryptedDatabaseFactory
+import com.theperfect.core.data.db.SqlCipherSnapshotProbe
 import com.theperfect.core.data.db.ThePerfectDatabase
+import com.theperfect.core.model.VaultFolder
+import com.theperfect.core.model.VaultItemRecord
 import com.theperfect.core.model.search.IndexableMediaType
 import com.theperfect.core.model.search.IndexedFileMetadata
 import com.theperfect.core.model.search.OcrReadinessState
 import com.theperfect.core.model.search.OcrScript
 import com.theperfect.core.model.search.OcrTextRecord
 import java.io.File
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -23,6 +27,7 @@ class VaultSnapshotRoundTripTest {
   private val context = InstrumentationRegistry.getInstrumentation().targetContext
   private val snapshotFile = File(context.cacheDir, "vault_snapshot_roundtrip.db")
   private val ocrSnapshotFile = File(context.cacheDir, "vault_ocr_snapshot_roundtrip.db")
+  private val probeSnapshotFile = File(context.cacheDir, "vault_probe_snapshot_roundtrip.db")
   private val rightKey = ByteArray(32) { (it + 1).toByte() }
   private val wrongKey = ByteArray(32) { (it + 101).toByte() }
   private val samplePath = "/storage/emulated/0/Documents/snapshot-check.txt"
@@ -39,6 +44,7 @@ class VaultSnapshotRoundTripTest {
     context.deleteDatabase(ThePerfectDatabase.DATABASE_NAME)
     deleteDbWithSidecars(snapshotFile)
     deleteDbWithSidecars(ocrSnapshotFile)
+    deleteDbWithSidecars(probeSnapshotFile)
   }
 
   @After
@@ -46,6 +52,7 @@ class VaultSnapshotRoundTripTest {
     context.deleteDatabase(ThePerfectDatabase.DATABASE_NAME)
     deleteDbWithSidecars(snapshotFile)
     deleteDbWithSidecars(ocrSnapshotFile)
+    deleteDbWithSidecars(probeSnapshotFile)
   }
 
   @Test
@@ -221,6 +228,66 @@ class VaultSnapshotRoundTripTest {
       } finally {
         deleteDbWithSidecars(snapshotOut)
       }
+    }
+  }
+
+  @Test
+  fun sqlCipherSnapshotProbe_inspectsRealV6Snapshot_readOnly_andRejectsWrongKey() = runBlocking {
+    val factory = EncryptedDatabaseFactory()
+    val folder = VaultFolder(
+      id = "folder-probe",
+      name = "Probe Folder",
+      parentId = null,
+      createdAtEpochMs = 1_000L,
+      updatedAtEpochMs = 1_000L,
+    )
+    val item = VaultItemRecord(
+      id = "item-probe-1",
+      folderId = folder.id,
+      displayName = "note.txt",
+      mimeType = "text/plain",
+      sizeBytes = 64L,
+      contentSha256 = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+      storageRelativePath = "item-probe-1.blob",
+      createdAtEpochMs = 1_100L,
+      updatedAtEpochMs = 1_100L,
+    )
+
+    factory.openSession(context, DatabaseKeyMaterial.fromBytes(rightKey)).use { session ->
+      session.catalogRepository.upsertFolder(folder)
+      session.catalogRepository.upsertItem(item)
+      session.exportEncryptedSnapshot(probeSnapshotFile, rightKey)
+    }
+
+    val inspection = SqlCipherSnapshotProbe.inspect(context, probeSnapshotFile, rightKey)
+    assertTrue("Probe must accept a valid v6 encrypted snapshot", inspection.integrityOk)
+    assertEquals(
+      "Probe must report schema version without downgrading",
+      ThePerfectDatabase.SCHEMA_VERSION,
+      inspection.schemaVersion,
+    )
+    assertEquals(1, inspection.expectedBlobs.size)
+    assertEquals(item.id, inspection.expectedBlobs[0].id)
+    assertEquals(item.storageRelativePath, inspection.expectedBlobs[0].storageRelativePath)
+    assertEquals(item.sizeBytes, inspection.expectedBlobs[0].sizeBytes)
+    assertEquals(item.contentSha256, inspection.expectedBlobs[0].contentSha256)
+
+    assertFalse(
+      "Probe must reject wrong key",
+      SqlCipherSnapshotProbe.passes(context, probeSnapshotFile, wrongKey),
+    )
+
+    // Ensure probe did not alter user_version or corrupt the snapshot for Room restore.
+    val secondInspection = SqlCipherSnapshotProbe.inspect(context, probeSnapshotFile, rightKey)
+    assertTrue(secondInspection.integrityOk)
+    assertEquals(ThePerfectDatabase.SCHEMA_VERSION, secondInspection.schemaVersion)
+
+    context.deleteDatabase(ThePerfectDatabase.DATABASE_NAME)
+    probeSnapshotFile.copyTo(context.getDatabasePath(ThePerfectDatabase.DATABASE_NAME), overwrite = true)
+    factory.openSession(context, DatabaseKeyMaterial.fromBytes(rightKey)).use { session ->
+      val restoredItems = session.catalogRepository.observeItemsInFolder(folder.id, includeTrashed = true).first()
+      assertEquals("Restored v6 snapshot must still open in Room", 1, restoredItems.size)
+      assertEquals(item.id, restoredItems[0].id)
     }
   }
 }
