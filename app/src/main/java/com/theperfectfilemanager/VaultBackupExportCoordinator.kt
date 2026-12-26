@@ -119,18 +119,18 @@ internal class VaultBackupExportCoordinator(
       }
     }
     if (interrupted) Thread.currentThread().interrupt()
-    val pending = pendingFile
-    pendingFile = null
-    val pendingDeleted = pending == null || deleteAndVerify(pending)
-    val directoryDeleted = if (!pendingDir.exists()) true else {
-      pendingDir.listFiles()?.all(::deleteAndVerify) == true &&
-        (pendingDir.listFiles()?.isEmpty() == true || deleteAndVerify(pendingDir))
-    }
-    pendingDeleted && directoryDeleted
+
+    // The wipe coordinator owns deletion and uses a no-follow filesystem walk. Do not recurse
+    // through a cache-directory symlink here.
+    val pendingPath = pendingDir.toPath()
+    !Files.isSymbolicLink(pendingPath) &&
+      (!Files.exists(pendingPath, java.nio.file.LinkOption.NOFOLLOW_LINKS) ||
+        Files.isDirectory(pendingPath, java.nio.file.LinkOption.NOFOLLOW_LINKS))
   }
 
   /** Reopens export admission after a failed wipe or after a new Vault is initialized. */
   fun resumeAfterWipe() = synchronized(stateLock) {
+    if (pendingFile?.exists() != true) pendingFile = null
     quiescing = false
     (stateLock as java.lang.Object).notifyAll()
   }
@@ -151,7 +151,8 @@ internal class VaultBackupExportCoordinator(
   fun discardOrphans() {
     synchronized(stateLock) {
       if (quiescing || stagingInProgress || flushingInProgress || pendingFile != null) return
-      if (!pendingDir.isDirectory) return
+      val path = pendingDir.toPath()
+      if (Files.isSymbolicLink(path) || !Files.isDirectory(path, java.nio.file.LinkOption.NOFOLLOW_LINKS)) return
       pendingDir.listFiles()?.forEach { it.deleteRecursively() }
     }
   }
