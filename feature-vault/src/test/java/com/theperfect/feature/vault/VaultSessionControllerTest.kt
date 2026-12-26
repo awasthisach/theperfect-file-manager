@@ -455,4 +455,83 @@ class VaultSessionControllerTest {
       controller.state.value,
     )
   }
+
+  @Test
+  fun destructiveWipeGate_blocksConcurrentUnlock_untilWipeCompletes() = runBlocking {
+    val dir = tempFolder.newFolder("vault_destructive_wipe_gate")
+    val keyManager = VaultKeyManager(
+      keystoreKekProvider = InMemoryFakeKeystore(),
+      passphraseKeyWrapper = PassphraseKeyWrapper(),
+      envelopeStore = FileVaultKeyEnvelopeStore(File(dir, "env.properties")),
+      lockoutController = PersistedVaultLockoutController(
+        FileLockoutStateStore(File(dir, "lockout.properties")),
+      ),
+    )
+    val controller = VaultSessionController(
+      keyManager = keyManager,
+      sessionOpener = { FakeSession(it) },
+      monotonicClock = { 10_000L },
+    )
+    controller.initializeWithPassphraseOnly("destructive-wipe-gate-passphrase".toCharArray())
+
+    val wipeEntered = CompletableDeferred<Unit>()
+    val finishWipe = CompletableDeferred<Unit>()
+    val wipe = async(Dispatchers.Default) {
+      controller.withDestructiveWipeGate {
+        wipeEntered.complete(Unit)
+        runBlocking { finishWipe.await() }
+        keyManager.resetVaultKeys()
+      }
+    }
+
+    try {
+      wipeEntered.await()
+      val unlock = async(Dispatchers.Default) {
+        controller.unlockWithPassphrase("destructive-wipe-gate-passphrase".toCharArray())
+      }
+      yield()
+      assertFalse("Unlock must not enter while destructive wipe holds the lifecycle gate", unlock.isCompleted)
+
+      finishWipe.complete(Unit)
+      wipe.await()
+      assertEquals(VaultUnlockOutcome.VaultNotInitialized, unlock.await())
+      assertTrue(controller.state.value is VaultState.Uninitialized)
+    } finally {
+      finishWipe.complete(Unit)
+      controller.close()
+    }
+  }
+
+  @Test
+  fun destructiveWipeFailure_keepsVaultRecoveryRequiredAndBlocksUnlock() {
+    val dir = tempFolder.newFolder("vault_destructive_wipe_failure")
+    val controller = VaultSessionController(
+      keyManager = VaultKeyManager(
+        keystoreKekProvider = InMemoryFakeKeystore(),
+        passphraseKeyWrapper = PassphraseKeyWrapper(),
+        envelopeStore = FileVaultKeyEnvelopeStore(File(dir, "env.properties")),
+        lockoutController = PersistedVaultLockoutController(
+          FileLockoutStateStore(File(dir, "lockout.properties")),
+        ),
+      ),
+      sessionOpener = { FakeSession(it) },
+      monotonicClock = { 10_000L },
+    )
+    controller.initializeWithPassphraseOnly("destructive-wipe-failure-passphrase".toCharArray())
+
+    try {
+      controller.withDestructiveWipeGate {
+        throw IllegalStateException("injected wipe failure")
+      }
+    } catch (_: IllegalStateException) {
+      // Expected: the durable coordinator keeps the intent for startup retry.
+    }
+
+    assertTrue(controller.state.value is VaultState.RecoveryRequired)
+    assertEquals(
+      VaultUnlockOutcome.VaultNotInitialized,
+      controller.unlockWithPassphrase("destructive-wipe-failure-passphrase".toCharArray()),
+    )
+    controller.close()
+  }
 }
