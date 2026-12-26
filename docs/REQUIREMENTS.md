@@ -48,7 +48,7 @@ Status definitions:
 
 | ID | Requirement | Acceptance Criteria | Status |
 |---|---|---|---|
-| REQ-P3-01 | SAF + MediaStore only (`OD-04`) | Zero `MANAGE_EXTERNAL_STORAGE` or broad legacy storage permissions; uses SAF + Photo Picker/MediaStore only | PLANNED |
+| REQ-P3-01 | SAF browsing + scoped All-Files Access search (`OD-04`, `OD-20`) | SAF is used for user-selected folder browsing; optional `MANAGE_EXTERNAL_STORAGE` is used in the personal-use build for direct folder browsing and filesystem-path search indexing. SAF URI indexing is not part of v1; Play declaration remains pending (`OD-21`). | IMPLEMENTED (personal-use scope; Play distribution STOP) |
 | REQ-P3-02 | Safe staged import/export | Stages writes to temporary files before atomic move; no direct writes to final destination paths | PLANNED |
 | REQ-P3-03 | Safe duplicate review | Explicit user selection only; never auto-select all-but-oldest | PLANNED |
 
