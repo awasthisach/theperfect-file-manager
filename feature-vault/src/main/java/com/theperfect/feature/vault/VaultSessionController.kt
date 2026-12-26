@@ -454,7 +454,7 @@ class VaultSessionController<S : Closeable>(
   }
 
   private fun computeLockedOrUninitializedState(nowElapsedMs: Long): VaultState {
-    if (wipeRecoveryRequired || startupRecoveryRequired) {
+    if (destructiveWipeInProgress || wipeRecoveryRequired || startupRecoveryRequired) {
       return VaultState.RecoveryRequired(VaultRecoveryReason.RESTORE_RECOVERY_REQUIRED)
     }
     val envelopes = try {
