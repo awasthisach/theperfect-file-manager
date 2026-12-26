@@ -490,6 +490,8 @@ private fun VaultDestination(
   biometricGateway: BiometricAuthGateway?,
 ) {
   val context = LocalContext.current
+  val wipeSuccessMessage = stringResource(R.string.vault_wipe_success)
+  val wipeFailedMessage = stringResource(R.string.vault_wipe_failed)
   val scope = rememberCoroutineScope()
   val vaultState by vaultViewModel.uiState.collectAsState()
 
@@ -546,13 +548,13 @@ private fun VaultDestination(
           appGraph.wipeVault()
         }
         val message = if (result is VaultWipeCoordinator.Result.Success) {
-          R.string.vault_wipe_success
+          wipeSuccessMessage
         } else {
-          R.string.vault_wipe_failed
+          wipeFailedMessage
         }
         android.widget.Toast.makeText(
           context,
-          context.getString(message),
+          message,
           android.widget.Toast.LENGTH_LONG,
         ).show()
       }
