@@ -227,4 +227,57 @@ class VaultKeyManagerAndPolicyTest {
     }
     assertTrue("Partial passphrase wrap must throw CorruptedKeyEnvelopeException", partialErr != null)
   }
+
+  @Test
+  fun envelopeStore_oversizedFile_throwsCorruptedKeyEnvelopeException() {
+    val dir = tempFolder.newFolder("oversized_env")
+    val hugeFile = File(dir, "huge.properties").apply {
+      writeText("schema_version=1\n# " + "X".repeat(FileVaultKeyEnvelopeStore.MAX_ENVELOPE_BYTES))
+    }
+    var err: CorruptedKeyEnvelopeException? = null
+    try {
+      FileVaultKeyEnvelopeStore(hugeFile).read()
+    } catch (e: CorruptedKeyEnvelopeException) {
+      err = e
+    }
+    assertTrue("Oversized envelope file must throw CorruptedKeyEnvelopeException", err != null)
+  }
+
+  @Test
+  fun passphraseWrapper_rejectsOversizedSaltAndUnexpectedCiphertextLength() {
+    val wrapper = PassphraseKeyWrapper()
+    val validIv = ByteArray(VaultCryptoConstants.GCM_IV_BYTES) { 1 }
+    val validCt = ByteArray(VaultCryptoConstants.MASTER_DEK_BYTES + VaultCryptoConstants.GCM_TAG_BYTES) { 2 }
+    val validSalt = ByteArray(PassphraseKeyWrapper.SALT_BYTES) { 3 }
+
+    val badSalt = PassphraseWrappedDek(
+      salt = ByteArray(PassphraseKeyWrapper.MAX_SALT_BYTES + 1) { 4 },
+      iv = validIv,
+      ciphertextWithTag = validCt,
+      iterations = PassphraseKeyWrapper.DEFAULT_ITERATIONS,
+      kdfAlgorithm = PassphraseKeyWrapper.KDF_ALGORITHM,
+    )
+    var saltErr: com.theperfect.core.model.security.VaultTamperException? = null
+    try {
+      wrapper.unwrapDek("strong-pass-2026".toCharArray(), badSalt)
+    } catch (e: com.theperfect.core.model.security.VaultTamperException) {
+      saltErr = e
+    }
+    assertTrue("Oversized salt must throw VaultTamperException", saltErr != null)
+
+    val badCt = PassphraseWrappedDek(
+      salt = validSalt,
+      iv = validIv,
+      ciphertextWithTag = ByteArray(validCt.size + 1) { 5 },
+      iterations = PassphraseKeyWrapper.DEFAULT_ITERATIONS,
+      kdfAlgorithm = PassphraseKeyWrapper.KDF_ALGORITHM,
+    )
+    var ctErr: com.theperfect.core.model.security.VaultTamperException? = null
+    try {
+      wrapper.unwrapDek("strong-pass-2026".toCharArray(), badCt)
+    } catch (e: com.theperfect.core.model.security.VaultTamperException) {
+      ctErr = e
+    }
+    assertTrue("Unexpected ciphertext length must throw VaultTamperException", ctErr != null)
+  }
 }

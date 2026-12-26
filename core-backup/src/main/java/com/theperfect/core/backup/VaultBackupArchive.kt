@@ -24,6 +24,7 @@ data class ArchiveExtractLimits(
   val maxTotalBytes: Long = 2L * 1024L * 1024L * 1024L,
   val maxDepth: Int = 16,
   val maxManifestBytes: Long = 4L * 1024L,
+  val maxEnvelopeBytes: Long = 16L * 1024L,
 ) {
   init {
     require(maxEntries > 0) { "maxEntries must be positive." }
@@ -31,6 +32,7 @@ data class ArchiveExtractLimits(
     require(maxTotalBytes >= maxEntryBytes) { "maxTotalBytes must be >= maxEntryBytes." }
     require(maxDepth > 0) { "maxDepth must be positive." }
     require(maxManifestBytes > 0L) { "maxManifestBytes must be positive." }
+    require(maxEnvelopeBytes > 0L) { "maxEnvelopeBytes must be positive." }
   }
 }
 
@@ -42,6 +44,7 @@ data class ArchiveExtractLimits(
 object VaultBackupArchive {
   const val FORMAT_VERSION: Int = 1
   const val MANIFEST_NAME: String = "manifest.txt"
+  const val ENVELOPE_ENTRY_NAME: String = "keys/key_envelopes.properties"
   private const val COPY_BUFFER_BYTES: Int = 8 * 1024
 
   fun write(out: OutputStream, entries: List<BackupEntry>) {
@@ -176,10 +179,10 @@ object VaultBackupArchive {
             }
             extractedFiles += dest
 
-            val entryLimit = if (normalizedKey == MANIFEST_NAME) {
-              minOf(limits.maxManifestBytes, limits.maxEntryBytes)
-            } else {
-              limits.maxEntryBytes
+            val entryLimit = when (normalizedKey) {
+              MANIFEST_NAME -> minOf(limits.maxManifestBytes, limits.maxEntryBytes)
+              ENVELOPE_ENTRY_NAME -> minOf(limits.maxEnvelopeBytes, limits.maxEntryBytes)
+              else -> limits.maxEntryBytes
             }
             var entryBytes = 0L
             outputStream.use { out ->
