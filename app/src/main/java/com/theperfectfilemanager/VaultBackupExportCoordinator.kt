@@ -140,7 +140,7 @@ internal class VaultBackupExportCoordinator(
 
   fun discardPending() {
     val file = synchronized(stateLock) {
-      if (flushingInProgress) return
+      if (quiescing || flushingInProgress) return
       val taken = pendingFile
       pendingFile = null
       taken
@@ -150,7 +150,7 @@ internal class VaultBackupExportCoordinator(
 
   fun discardOrphans() {
     synchronized(stateLock) {
-      if (stagingInProgress || flushingInProgress || pendingFile != null) return
+      if (quiescing || stagingInProgress || flushingInProgress || pendingFile != null) return
       if (!pendingDir.isDirectory) return
       pendingDir.listFiles()?.forEach { it.deleteRecursively() }
     }
