@@ -151,6 +151,29 @@ class AppGraph(
   }
   val vaultBlobCipher: VaultBlobCipher by lazy { VaultBlobCipher() }
 
+  internal val vaultWipeCoordinator: VaultWipeCoordinator by lazy {
+    VaultWipeCoordinator(
+      wipeIntentFile = File(securityDir, "wipe_intent.properties"),
+      databaseFile = appContext.getDatabasePath(ThePerfectDatabase.DATABASE_NAME),
+      blobsDir = vaultBlobsDir,
+      securityDir = securityDir,
+      backupStagingDir = File(appContext.cacheDir, "vault_backup_staging"),
+      backupPendingDir = File(appContext.cacheDir, "vault_backup_pending"),
+      restoreStagingDir = File(appContext.cacheDir, "vault_restore_staging"),
+      restoreJournalFile = File(securityDir, "restore_journal.properties"),
+      envelopeFile = File(securityDir, "key_envelopes.properties"),
+      lockoutFile = File(securityDir, "lockout_state.properties"),
+      withSessionGate = { action -> vaultSessionController.withDestructiveWipeGate(action) },
+      withRestoreLock = { action -> vaultRestoreService.withExclusiveMaintenance(action) },
+      quiesceBackupExport = { vaultBackupExportCoordinator.quiesceAndDiscard() },
+      resumeBackupExport = { vaultBackupExportCoordinator.resumeAfterWipe() },
+      resetVaultKeys = { vaultKeyManager.resetVaultKeys() },
+    )
+  }
+
+  fun wipeVault(): VaultWipeCoordinator.Result = vaultWipeCoordinator.wipe()
+
+
   private val vaultLockoutController: PersistedVaultLockoutController by lazy {
     PersistedVaultLockoutController(
       store = FileLockoutStateStore(File(securityDir, "lockout_state.properties")),
@@ -182,10 +205,14 @@ class AppGraph(
   }
 
   val vaultSessionController: VaultSessionController<EncryptedVaultSession> by lazy {
-    // Fail closed if startup recovery cannot establish a complete old or new vault state.
-    val restoreRecoveryRequired =
-      vaultRestoreService.recoverPendingRestoreIfNeeded(notifyStateChanged = false) is
+    // A pending wipe has priority over restore recovery: do not restore old rollback copies
+    // after a destructive wipe intent has been durably recorded.
+    val wipeRecovery = vaultWipeCoordinator.recoverPendingWipeIfNeeded()
+    val restoreRecoveryRequired = when (wipeRecovery) {
+      is VaultWipeCoordinator.Result.Failed -> true
+      else -> vaultRestoreService.recoverPendingRestoreIfNeeded(notifyStateChanged = false) is
         com.theperfect.feature.vault.VaultRestoreJournal.RecoveryResult.RecoveryRequired
+    }
     VaultSessionController(
       keyManager = vaultKeyManager,
       sessionOpener = VaultDatabaseSessionOpener { keyMaterial ->
