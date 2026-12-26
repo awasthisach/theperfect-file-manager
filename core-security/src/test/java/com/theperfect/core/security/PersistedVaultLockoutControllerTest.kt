@@ -208,4 +208,44 @@ class PersistedVaultLockoutControllerTest {
     assertEquals("0", storedProps.getProperty("lock_duration_ms"))
     assertNull(storedProps.getProperty("locked_until_epoch_ms"))
   }
+
+  @Test
+  fun corruptedStateFile_failsClosedWithMaxCooldown() {
+    val stateFile = File(tempFolder.newFolder("lockout_corrupt"), "lockout_state.properties")
+    stateFile.writeText("failed_attempts=not-a-number\nlock_duration_ms=abc\n")
+    val controller = PersistedVaultLockoutController(
+      store = FileLockoutStateStore(stateFile),
+      monotonicClock = { 10_000L },
+    )
+    val status = controller.currentStatus()
+    assertTrue(status.isLockedOut)
+    assertEquals(PersistedVaultLockoutController.MAX_COOLDOWN_MS, status.remainingLockoutMs)
+  }
+
+  @Test
+  fun intMaxFailedAttempts_saturatesWithoutResettingCooldown() {
+    val stateFile = File(tempFolder.newFolder("lockout_overflow"), "lockout_state.properties")
+    stateFile.writeText("failed_attempts=${Int.MAX_VALUE}\nlock_duration_ms=0\n")
+    val controller = PersistedVaultLockoutController(
+      store = FileLockoutStateStore(stateFile),
+      monotonicClock = { 10_000L },
+    )
+    val status = controller.recordFailedAttempt(10_000L)
+    assertEquals(Int.MAX_VALUE, status.failedAttempts)
+    assertTrue(status.isLockedOut)
+    assertEquals(PersistedVaultLockoutController.MAX_COOLDOWN_MS, status.remainingLockoutMs)
+  }
+
+  @Test
+  fun oversizedDurationAndMissingStart_clampsAndFailsClosed() {
+    val stateFile = File(tempFolder.newFolder("lockout_clamp"), "lockout_state.properties")
+    stateFile.writeText("failed_attempts=5\nlock_duration_ms=999999999999\n")
+    val controller = PersistedVaultLockoutController(
+      store = FileLockoutStateStore(stateFile),
+      monotonicClock = { 20_000L },
+    )
+    val status = controller.currentStatus()
+    assertTrue(status.isLockedOut)
+    assertEquals(PersistedVaultLockoutController.MAX_COOLDOWN_MS, status.remainingLockoutMs)
+  }
 }

@@ -1,9 +1,8 @@
 package com.theperfect.core.data.dao
 
 import androidx.room.Dao
-import androidx.room.Insert
-import androidx.room.OnConflictStrategy
 import androidx.room.Query
+import androidx.room.Upsert
 import com.theperfect.core.data.entity.VaultItemEntity
 import kotlinx.coroutines.flow.Flow
 
@@ -24,7 +23,7 @@ interface VaultItemDao {
   @Query("SELECT * FROM vault_items WHERE id = :itemId LIMIT 1")
   suspend fun getById(itemId: String): VaultItemEntity?
 
-  @Insert(onConflict = OnConflictStrategy.REPLACE)
+  @Upsert
   suspend fun upsert(item: VaultItemEntity)
 
   @Query(

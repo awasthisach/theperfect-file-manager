@@ -36,4 +36,15 @@ class FloatVectorBlobCodecTest {
     val blob = FloatVectorBlobCodec.encode(floatArrayOf(1f, 2f, 3f))
     FloatVectorBlobCodec.decode(blob, expectedDimension = 4)
   }
+
+  @Test(expected = IllegalArgumentException::class)
+  fun decode_rejectsIntOverflowDimension() {
+    // 0x4000_0001 * 4 overflows 32-bit Int to 4.
+    FloatVectorBlobCodec.decode(ByteArray(4), expectedDimension = 0x4000_0001)
+  }
+
+  @Test(expected = IllegalArgumentException::class)
+  fun encode_rejectsDimensionAboveMaxCap() {
+    FloatVectorBlobCodec.encode(FloatArray(FloatVectorBlobCodec.MAX_DIMENSION + 1) { 0f })
+  }
 }
