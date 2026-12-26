@@ -5,16 +5,63 @@ import com.theperfect.core.model.search.OcrScript
 import java.io.Closeable
 import java.io.File
 
+import java.util.concurrent.atomic.AtomicInteger
+
+/**
+ * Thread-safe ref-count guard ensuring an Android Bitmap is recycled only after both the page
+ * decoder and any in-flight async ML Kit recognition task finish referencing it (H1).
+ */
+internal class PageLease(private val onFinalRelease: () -> Unit) {
+  private val refCount = AtomicInteger(1)
+
+  fun retain(): Boolean {
+    while (true) {
+      val current = refCount.get()
+      if (current <= 0) return false
+      if (refCount.compareAndSet(current, current + 1)) return true
+    }
+  }
+
+  fun release() {
+    if (refCount.decrementAndGet() == 0) {
+      onFinalRelease()
+    }
+  }
+}
+
 /**
  * Abstraction over a decoded raster page passed to an on-device [ScriptTextRecognizer].
  * Android runtime uses [BitmapPageHandle]; JVM unit/fixture tests may use [FixturePageHandle]
  * without invoking unimplemented android.graphics.Bitmap stubs.
  */
 sealed interface OcrPageHandle {
-  data class BitmapPageHandle(
+  class BitmapPageHandle(
     val bitmap: Bitmap,
     val rotationDegrees: Int = 0,
-  ) : OcrPageHandle
+  ) : OcrPageHandle {
+    private val lease = PageLease {
+      if (!bitmap.isRecycled) {
+        bitmap.recycle()
+      }
+    }
+
+    internal fun retain(): Boolean = lease.retain()
+
+    internal fun release() {
+      lease.release()
+    }
+
+    override fun equals(other: Any?): Boolean {
+      if (this === other) return true
+      if (other !is BitmapPageHandle) return false
+      return bitmap == other.bitmap && rotationDegrees == other.rotationDegrees
+    }
+
+    override fun hashCode(): Int = 31 * bitmap.hashCode() + rotationDegrees
+
+    override fun toString(): String =
+      "BitmapPageHandle(rotationDegrees=$rotationDegrees)"
+  }
 
   data class FixturePageHandle(
     val fixturePath: String,

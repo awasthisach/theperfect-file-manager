@@ -72,12 +72,11 @@ class AndroidOcrPageDecoder(
       )
 
     val rotationDegrees = readExifRotationDegrees(file)
+    val pageHandle = OcrPageHandle.BitmapPageHandle(bitmap, rotationDegrees)
     try {
-      onPage(0, 1, OcrPageHandle.BitmapPageHandle(bitmap, rotationDegrees))
+      onPage(0, 1, pageHandle)
     } finally {
-      if (!bitmap.isRecycled) {
-        bitmap.recycle()
-      }
+      pageHandle.release()
     }
     return 1
   }
@@ -132,12 +131,11 @@ class AndroidOcrPageDecoder(
               throw t
             }
           }
+          val pageHandle = OcrPageHandle.BitmapPageHandle(bitmap)
           try {
-            onPage(pageIndex, totalPages, OcrPageHandle.BitmapPageHandle(bitmap))
+            onPage(pageIndex, totalPages, pageHandle)
           } finally {
-            if (!bitmap.isRecycled) {
-              bitmap.recycle()
-            }
+            pageHandle.release()
           }
         }
         return totalPages
@@ -156,8 +154,9 @@ class AndroidOcrPageDecoder(
       maxDimensionPx: Int,
     ): Int {
       var sample = 1
-      val largest = max(width, height)
-      while (largest / (sample * 2) >= maxDimensionPx) {
+      val largest = max(width, height).toLong()
+      val cap = maxDimensionPx.toLong()
+      while ((largest + sample - 1L) / sample > cap && sample <= Int.MAX_VALUE / 2) {
         sample *= 2
       }
       return sample
