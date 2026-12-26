@@ -2,7 +2,7 @@
 
 **Repository:** `awasthisach/theperfect-file-manager`
 **Application ID:** `com.theperfectfilemanager` (`minSdk = 26`)
-**Baseline reference:** `main` at `4d7b683` (post-PR #108, 2026-12-25; Android CI `51836625807`, CodeQL `51836625769`)
+**Baseline reference:** `main` at `c7daa28` (post-PR #111, 2026-12-26; Android CI `51896656775`, CodeQL `51896656792`)
 **Status:** **NOT VERIFIED** — emulator runs (`API 34 x86_64`) do **not** satisfy physical-device gates.
 
 > **Evidence rule:** For every row executed on real hardware, record:
@@ -37,11 +37,12 @@
 | DEV-08 | Backup & restore | Export encrypted backup to SAF destination; restore on clean Vault; tamper with snapshot/envelope/blob; test wrong passphrase. | Valid backup restores cleanly; any tampered/wrong-passphrase backup is rejected before swap. | Unit-tested (PRs #80/#87/#88/#92/#96) | **NOT VERIFIED** | — |
 | DEV-09 | Restore crash / power-loss | Interrupt restore mid-staging and mid-swap (process kill); reopen app. | Either full old Vault, full new Vault, or fail-closed recovery state — never a half-restored unlocked Vault. | Unit crash-injection tested | **NOT VERIFIED** | — |
 | DEV-10 | SAF & persisted grants | Pick folder via DocumentsUI; reboot device; move/delete folder externally; revoke access; test offline provider. | Valid grants survive reboot; revoked/missing folders surface clear error without wiping other grants. | Unit-tested (PRs #75/#76) | **NOT VERIFIED** | — |
-| DEV-11 | Storage & SD card | Test API 26–29 SAF-only mode and API 30+ `MANAGE_EXTERNAL_STORAGE` grant/deny/revoke + return from Settings + removable SD unmount/remount. | Graceful fallback to SAF on denial; no stale listing after revoke; SD unmount handled without crash. | NOT VERIFIED | **NOT VERIFIED** | — |
+| DEV-11 | Storage & SD card | Test API 26–29 SAF browsing and API 30+ `MANAGE_EXTERNAL_STORAGE` grant/deny/revoke + return from Settings + removable SD unmount/remount. | SAF folder browsing remains available; search indexing only runs with All-Files Access; revocation clears visible results and blocks new searches while persisted index metadata remains; SD unmount handled without crash. | NOT VERIFIED | **NOT VERIFIED** | — |
 | DEV-12 | OCR (Latin & Devanagari) | Run OCR on clean Hindi, mixed Hindi-English, low-res, blurred, rotated, multi-page scanned PDF, empty/corrupt files, and large image; cancel mid-run. | Record recognition quality, failure rate, latency, and peak memory; cancellation never sticks busy flag. | EMULATOR-PASS (3 static fixtures, `MlKitDeviceOcrTest`) | **NOT VERIFIED** | — |
 | DEV-13 | Search & indexing | Index large library; rapidly change queries; add excluded folder; trigger one-click delete-index; pause/resume under low battery/thermal state. | Only current query results shown; excluded/deleted items vanish immediately; thermal/battery pause works. | Unit-tested (PRs #85/#86/#98) | **NOT VERIFIED** | — |
 | DEV-14 | Privacy & network capture | Capture device traffic during launch, browsing, Vault unlock, OCR, backup/restore; inspect Android backup/device-transfer behavior and logcat. | Zero outbound app traffic; no filenames/paths/secrets in first-party logs; `allowBackup=false` verified under OS tools. | Static & `aapt2` CI-PASS | **NOT VERIFIED** | — |
 | DEV-15 | Accessibility & UI | Test TalkBack labels, keyboard/focus order, touch targets, long filenames, Hindi/English overflow, font scaling (`1.3x`–`2.0x`), rotation, and small/large screens. | Readable, navigable, and crash-free across locales and display scales. | `AppLaunchSmokeTest` only | **NOT VERIFIED** | — |
+| DEV-16 | Full Vault wipe | Unlock Vault, confirm **Delete entire Vault**, verify DB + `-wal`/`-shm`/`-journal`, blobs, backup/restore staging, restore rollback/journal/temp files, key envelope, lockout state and Keystore KEK are removed; verify exported backups are untouched. Repeat while backup/restore is active; terminate process during deletion and restart. | Wipe waits for active work, blocks unlock, durably records intent, retries before restore recovery after interruption, and ends Uninitialized only after verified deletion; no forensic flash-erase claim. | JVM/CI PASS (PR #111 wipe and recovery regression tests; emulator smoke is not a physical wipe test) | **NOT VERIFIED** | — |
 
 ## Release-blocking reminder (not certified yet)
 
@@ -50,5 +51,5 @@ Even after all rows above are completed, public release/sharing still requires:
 - `OD-21` / `LEG-02` Google Play `MANAGE_EXTERNAL_STORAGE` declaration
 - `OD-22` / `LEG-03` Privacy Policy `[DATE]`, `[DEVELOPER NAME]`, contact details, and public URL
 - `OD-12` / `D-03` Semantic Search wording and `S-3` / `D-04` embedding model license
-- Verify implementation against the documented v1 defaults for `SEC-A`, `SEC-K`, and `SEC-L`; keep any future Drive phase deferred pending fresh scope/security review (`OD-09`); confirm `CODEQL-1` closure in GitHub Security UI (`CI-08`)
+- Verify physical behavior for `SEC-A`, `SEC-K`, and `SEC-L` (SEC-K/SEC-L code and CI are closed; hardware/provider behavior remains unverified); keep any future Drive phase deferred pending fresh scope/security review (`OD-09`); confirm `CODEQL-1` closure in GitHub Security UI (`CI-08`)
 - Owner-controlled production signing key, GitHub Release artifact, signature verification, and SHA-256 provenance
