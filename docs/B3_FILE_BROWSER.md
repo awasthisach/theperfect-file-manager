@@ -7,6 +7,7 @@
 - **Hard Policy Boundaries:**
   - `S-2` / `OD-20`: API 30+ uses `MANAGE_EXTERNAL_STORAGE` (personal use only, already declared in `AndroidManifest.xml`); Play declaration (`OD-21`) remains deferred and untouched.
   - API 26–29 uses **Storage Access Framework (SAF)** fallback (`ACTION_OPEN_DOCUMENT_TREE` folder picker) with **zero** fallback to legacy `READ_EXTERNAL_STORAGE` / `WRITE_EXTERNAL_STORAGE`.
+  - **Search boundary (`SEC-K`):** SAF v1 is browsing-only. The existing filesystem-path search indexer runs only while All-Files Access is granted; SAF URI indexing is not implemented. Permission revocation clears visible results and blocks new searches but does not erase persisted encrypted index metadata.
   - Vault files are shown in the browser **only** while the Vault is unlocked; locked Vault exposes zero metadata, counts, or filenames.
   - `OD-12`: All UI text, string resources, and B3 documentation strictly use plain file-browser and on-device search wording only.
   - Zero new permissions and zero network calls.

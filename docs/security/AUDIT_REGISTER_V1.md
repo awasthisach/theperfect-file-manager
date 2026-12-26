@@ -1,7 +1,7 @@
-# Security & Release Audit Register v1.6
+# Security & Release Audit Register v1.7
 
 **Repository:** `awasthisach/theperfect-file-manager`
-**Register baseline:** `main` at `4d7b683` (post-PR #108)
+**Register baseline:** `main` at `c7daa28` (post-PR #111)
 **Updated:** 2026-12-26
 **Scope:** Consolidated engineering register from prior audit evidence, merged PR verification, packaged APK `aapt2` inspection, `releaseRuntimeClasspath` CycloneDX SBOM analysis, API 34 `x86_64` emulator reports, and live source review. This is not a penetration test, legal approval, or physical-device certification.
 
@@ -16,7 +16,7 @@
 - **TO-VERIFY** — evidence is incomplete; do not infer absence or safety.
 - **NOT-REPRODUCED** — issue could not be reproduced; test evidence attached.
 
-## Merged remediation ledger (`b42771a` → `4d7b683`)
+## Merged remediation ledger (`b42771a` → `c7daa28`)
 
 | PR | Commit | Change | Status |
 |---|---|---|---|
@@ -57,8 +57,13 @@
 | #106 | `0fa9a31` | Fixed real WAL `ATTACH` `IllegalStateException` (`SQLiteConnectionPool.reconfigure:271`) by exporting SQLCipher snapshots on an isolated non-WAL connection after `PRAGMA wal_checkpoint(FULL)` + sanitized error class/code tags + 5x repeat regression test | MERGED (main CI `51805351203` + CodeQL `51805351204` green; `5/5` emulator) |
 | #107 | `a911dd8` | Added the P6 physical-device checklist and reconciled release readiness / audit register v1.6 to the post-#106 baseline | MERGED (documentation-only; Markdown table integrity checked in PR) |
 | #108 | `4d7b683` | Removed unreachable duplicate `CancellationException` catch in `VaultUiViewModel` (no intended behavior change) | MERGED (post-merge Android CI `51836625807` + CodeQL `51836625769` green) |
+| #109 | `9d80625` | Reconciled release-readiness, audit, owner-decision and physical-device documentation to the post-#108 baseline | MERGED (documentation-only) |
+| #110 | `049c6e0` | SEC-K: clear visible search results and block new search after All-Files Access revocation; retain on-disk index honestly; SAF browsing-only scope | MERGED (PR CI `51866211895` + CodeQL `51866211855` green) |
+| #111 | `c7daa28` | SEC-L: crash-recoverable full Vault wipe with durable intent, restore/backup/session exclusion, verified data/key cleanup, UI confirmation and restart retry | MERGED (PR CI `51895713458` + CodeQL `51895713418`; main Android CI `51896656775` + CodeQL `51896656792` all green) |
 
 **Test-evidence note:** Earlier PR #76 did not preserve a red-run artifact on its original commit; subsequent failure-injection tests were added and verified in CI on `2fa36f7`. PR #91 initially passed cached `:app:testDebugUnitTest`; PR #92 ran `:app:testDebugUnitTest` uncached and exposed the naive `apk/release` substring check in `VersionCatalogPolicyTest`, fixed in PR #93 (`207516f`).
+
+**Current baseline verification (`c7daa28`, 2026-12-26):** Android CI `51896656775` and CodeQL `51896656792` completed successfully. CI artifacts report `372` JVM tests (`0` failures/errors/skips), `5` API 34 emulator tests (`0` failures/errors/skips), `38` lint warnings (`0` errors), and a CycloneDX SBOM with `174` components / `175` dependency entries. Physical-device and Security UI alert-closure verification remain separate gates.
 ## Security and storage
 
 | ID | Finding / control | Status | Evidence / next action |
@@ -77,8 +82,8 @@
 | SEC-H | SAF persisted grant storage corruption and atomic update safety. | CLOSED (unit/CI) / DEVICE | Atomic replace + temp cleanup (PR #75, `ff938f3`) and fail-closed read/parse preservation (PR #76, `2fa36f7`) merged. Picker/reboot persistence remains DEVICE. |
 | SEC-I | Vault blob write atomicity and temporary file cleanup. | CLOSED (unit/CI) | `AtomicFileMove` uses `fd.sync()` + `ATOMIC_MOVE` with `REPLACE_EXISTING` fallback and cleans `.tmp`/`.stage.tmp` on `Throwable`; `VaultBlobFiles` enforces containment and symlink rejection (PR #94, `1036fe8`). |
 | SEC-J | Restore journal crash recovery, manifest format validation, and staging cleanup. | CLOSED (unit/CI) / DEVICE | PR #73 (`088ce5e`), PR #88 (`c8183d9`), PR #92 (`4860860`), and PR #96 (`3e17d48`) add extraction-time and verifier-time `4 KiB` `manifest.txt` bounds, `format_version=1` validation, verified `clear()`, durable `rolled_back` checkpointing for idempotent partial-rollback retry, and adversarial tests. Real power-loss recovery remains DEVICE. |
-| SEC-K | Search access policy for SAF and privacy documentation consistency. | OPEN-OWNER | SEC-007 scope/wording requires owner decision; do not infer policy. |
-| SEC-L | Vault wipe / key destruction semantics. | OPEN-OWNER | M-1 follow-up and threat-model scope require explicit owner decision. |
+| SEC-K | Search access policy for SAF and privacy documentation consistency. | CLOSED (code/CI; DEVICE) | PR #110 (`049c6e0`) blocks new searches and clears visible results after All-Files Access revocation; persisted encrypted index metadata remains until explicit index deletion/full Vault wipe. SAF v1 is browsing-only; SAF URI indexing is not implemented. Physical permission/provider behavior remains DEVICE. |
+| SEC-L | Full Vault wipe / key destruction and crash recovery. | CLOSED (code/CI; DEVICE) | PR #111 (`c7daa28`) adds durable/fsynced wipe intent, restore/backup/session exclusion, verified deletion of DB + SQLite sidecars, blobs, backup/restore staging, rollback/journal/security temp files, and Android Keystore KEK invalidation. Startup retries pending wipe before restore recovery; failures fail closed. Exported backups remain untouched. Physical power-loss/hardware Keystore verification is DEVICE; no forensic flash-erase claim. |
 | SEC-M | Streaming decryption output contract. | CLOSED (contract documented) | PR #89 (`95873cd`) explicitly documents `decryptStream` partial-output behavior (legacy V1 `Cipher.update()` and chunked V2) and directs callers to unexposed/temporary sinks or `decryptFileVerified`. |
 | B2 | `SessionBoundIndexStores` omitted 5 delegating overrides. | CLOSED (unit/CI) | PR #85 (`3d4a590`) delegates all 5 methods with lock, stale-session invalidation, and concurrent-lock tests. |
 | B3/SET-001 | Settings cancellation swallowing, stuck busy flag, and wipe cleanup cancellation. | CLOSED (unit/CI) | PR #86 (`625be72`) rethrows cancellation, resets `isIndexBusy` in `finally`, preserves FB-002 `NonCancellable` exclusion purge, and adds `ensureActive()` checkpoints in `deleteEntireIndex()`. |

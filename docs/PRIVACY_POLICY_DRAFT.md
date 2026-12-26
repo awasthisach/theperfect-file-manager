@@ -17,8 +17,8 @@
 
 ## 2. What the app accesses on your device
 
-- **Files and folders you choose to browse, search, or back up.** Access uses the Android system file picker (Storage Access Framework) by default.
-- **All-files access (optional, personal-use build).** On Android 11 and later, you can grant this permission so the app can list folders directly in the folder browser and enumerate storage volumes for on-device search indexing. You can revoke it at any time in Android settings.
+- **Files and folders you choose to browse or back up.** SAF is used for user-selected folder browsing and manual backup destinations. Search indexing uses the filesystem-path indexer only while optional All-Files Access is granted.
+- **All-files access (optional, personal-use build).** On Android 11 and later, you can grant this permission so the app can list folders directly and run filesystem-path search indexing. SAF v1 supports folder browsing only; it does not index SAF URIs. You can revoke All-Files Access at any time in Android settings. When revoked, visible search results are cleared and new searches are blocked, but the existing encrypted index metadata remains in the app-private database until you explicitly delete the index or wipe the Vault.
 - **Biometric unlock (optional).** If you turn it on, the app uses Android's biometric prompt. The app never sees your fingerprint or face data. Android returns only "success" or "failed".
 
 ## 3. Data stored on your device
@@ -52,6 +52,7 @@ The app is not directed at children under 13 and does not knowingly collect pers
 
 ## 8. Deleting your data
 
+- Use **Delete entire Vault** in the unlocked Vault screen to remove the encrypted Vault database, blobs, local staging/restore artifacts and Vault key material from this app. This is application-level deletion, not forensic flash sanitization. Previously exported backup files are not deleted; delete those separately at the destination you chose.
 - Clear the app's data or uninstall the app to delete the search index, OCR text, vault contents, and settings from your device.
 - Backup files you created are stored where you chose. Delete them there.
 

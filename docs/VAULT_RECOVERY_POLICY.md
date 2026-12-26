@@ -28,10 +28,19 @@
 |---|---|---|
 | **Biometric enrollment changes or `KeyPermanentlyInvalidatedException`** | Keystore invalidates the biometric-bound KEK. Raw encrypted DB and vault files remain unreadable by the invalidated key. | If the user configured a **Vault Passphrase** or exported an **Encrypted Backup** (Phase 4), they can recover by re-wrapping the DEK with the passphrase or restoring from backup. Otherwise, data cannot be decrypted and the user must explicitly reset the vault. |
 | **User forgets Vault Passphrase (and has no valid biometric key)** | Zero backdoors exist; the app cannot bypass encryption or recover plaintext. | User can only restore from a previous backup whose passphrase they know, or explicitly erase and initialize a new vault. |
-| **Device lost, factory-reset, or app uninstalled** | Because Android Auto Backup is disabled (`android:allowBackup="false"`) and Keystore keys are non-exportable, local vault data does not transfer automatically. | User restores on a new device from an explicit user-exported encrypted backup (local SAF archive or optional `drive.appdata` Google Drive backup in Phase 6). |
+| **Device lost, factory-reset, or app uninstalled** | Because Android Auto Backup is disabled (`android:allowBackup="false"`) and Keystore keys are non-exportable, local vault data does not transfer automatically. | User restores on a new device from an explicit user-exported encrypted local SAF archive. Google Drive backup is excluded from v1; `core-drive` is an unwired skeleton. |
 
 ---
 
-## 4. Non-Claims
+## 4. Full Vault Wipe (Implemented in v1; PR #111)
+
+- The user can initiate **Delete entire Vault** from the unlocked Vault screen and must confirm the destructive action.
+- Before deletion, the app writes and fsyncs a durable wipe-intent marker. It serializes against restore staging/swap/recovery, quiesces backup staging/flush, closes the active Vault session, and blocks new unlock/setup operations.
+- The wipe removes the encrypted database and SQLite sidecars (`-wal`, `-shm`, `-journal`), encrypted Vault blobs, backup/restore staging, restore journal and rollback siblings, atomic metadata temp files, key envelope, lockout state, and the Android Keystore KEK. Parent-directory changes are fsynced before the intent is cleared.
+- A partial failure keeps the intent and leaves the Vault fail-closed. Startup retries the idempotent wipe **before** restore-journal recovery or Vault unlock.
+- Explicitly exported backup archives outside app-private storage are not deleted. They remain user-controlled and can restore a Vault if the user still has the required passphrase.
+- **Guarantee boundary:** this is application-level deletion and key invalidation, not forensic sanitization or physical flash zeroization. Physical process-kill/power-loss behavior and actual hardware Keystore invalidation remain `NOT VERIFIED` until device testing.
+
+## 5. Non-Claims
 
 - The app will **never** claim "password recovery via support", "zero-loss biometric recovery without passphrase/backup", or "cryptographic secure erase on flash storage".
