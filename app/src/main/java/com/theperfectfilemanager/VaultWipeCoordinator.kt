@@ -1,5 +1,7 @@
 package com.theperfectfilemanager
 
+import android.system.Os
+import android.system.OsConstants
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
@@ -34,6 +36,7 @@ internal class VaultWipeCoordinator(
   private val resumeBackupExport: () -> Unit,
   private val resetVaultKeys: () -> Unit,
   private val deletePath: ((File) -> Boolean)? = null,
+  private val syncDirectoryOverride: ((File) -> Unit)? = null,
 ) {
   init {
     require(wipeIntentFile.absoluteFile.parentFile == securityDir.absoluteFile) {
@@ -61,11 +64,19 @@ internal class VaultWipeCoordinator(
 
   private fun execute(useSessionGate: Boolean, createIntent: Boolean): Result {
     return try {
-      if (createIntent) {
-        if (Files.exists(wipeIntentFile.toPath(), LinkOption.NOFOLLOW_LINKS)) validateIntent()
-        else writeIntent()
-      } else {
-        validateIntent()
+      try {
+        if (createIntent) {
+          if (Files.exists(wipeIntentFile.toPath(), LinkOption.NOFOLLOW_LINKS)) validateIntent()
+          else writeIntent()
+        } else {
+          validateIntent()
+        }
+      } catch (failure: Exception) {
+        // If the marker exists but its durability/validation failed, fail closed in this process.
+        if (useSessionGate && Files.exists(wipeIntentFile.toPath(), LinkOption.NOFOLLOW_LINKS)) {
+          runCatching { withSessionGate { throw failure } }
+        }
+        throw failure
       }
 
       val action = {
@@ -132,9 +143,7 @@ internal class VaultWipeCoordinator(
     if (leftovers.isNotEmpty()) {
       throw IOException("Vault wipe left undeleted application data.")
     }
-    if (!deleteRequiredIntent()) {
-      throw IOException("Vault wipe completed but its recovery intent could not be cleared.")
-    }
+    deleteRequiredIntent()
   }
 
   private fun deleteRequired(file: File) {
@@ -143,8 +152,30 @@ internal class VaultWipeCoordinator(
     }
   }
 
-  private fun deleteRequiredIntent(): Boolean =
-    delete(wipeIntentFile) && !Files.exists(wipeIntentFile.toPath(), LinkOption.NOFOLLOW_LINKS)
+  private fun deleteRequiredIntent() {
+    if (!delete(wipeIntentFile) || Files.exists(wipeIntentFile.toPath(), LinkOption.NOFOLLOW_LINKS)) {
+      throw IOException("Vault wipe completed but its recovery intent could not be cleared.")
+    }
+    // Do not allow a new Vault to be initialized until intent removal is durable.
+    syncDirectory(securityDir)
+  }
+
+  private fun syncDirectory(directory: File) {
+    (syncDirectoryOverride ?: ::syncDirectoryWithOs)(directory)
+  }
+
+  private fun syncDirectoryWithOs(directory: File) {
+    val descriptor = Os.open(
+      directory.absolutePath,
+      OsConstants.O_RDONLY or OsConstants.O_DIRECTORY,
+      0,
+    )
+    try {
+      Os.fsync(descriptor)
+    } finally {
+      Os.close(descriptor)
+    }
+  }
 
   private fun delete(file: File): Boolean =
     (deletePath ?: ::deleteWithoutFollowingLinks)(file)
@@ -176,6 +207,8 @@ internal class VaultWipeCoordinator(
           StandardCopyOption.REPLACE_EXISTING,
         )
       }
+      // File fsync protects contents; directory fsync makes the rename durable before deletion.
+      syncDirectory(parent)
     } finally {
       if (temporary.exists()) temporary.delete()
     }
