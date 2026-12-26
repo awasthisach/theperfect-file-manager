@@ -1,7 +1,7 @@
 # Data Retention & Deletion Proposal (OD-10) — The Perfect
 
 > **STATUS: PROPOSAL ONLY — NOT DECIDED.**
-> Per `OD-10`, AI Studio does not decide retention/deletion rules. This proposal is recorded for owner review and deferred to **Phase 5** (OCR/search artifacts) and **Phase 6** (Google Drive artifacts).
+> Per `OD-10`, AI Studio does not decide item-level retention/deletion rules. This proposal remains for owner review; Google Drive retention is a future Phase 6 topic and Google Drive is excluded from v1. The implemented full-Vault wipe described below is an operational whole-vault deletion path, not an owner decision on Trash or per-item retention.
 
 ---
 
@@ -21,7 +21,16 @@
 
 ---
 
-## 2. Questions Deferred to Phase 5 / Phase 6 Owner Sign-Off
+## 2. Implemented Whole-Vault Wipe (SEC-L; not an OD-10 retention decision)
+
+- PR #111 adds a user-confirmed full-Vault wipe with a durable/fsynced intent, exclusive restore/session coordination, backup-export quiescence, verified deletion of the encrypted DB/sidecars, Vault blobs, local backup/restore staging and rollback artifacts, and Android Keystore key invalidation.
+- Interrupted or partial wipes fail closed and are retried at startup before restore recovery. Exported backup archives outside app-private storage are not deleted.
+- This is application-level deletion/key invalidation only. It does not guarantee forensic flash sanitization, and physical power-loss/hardware behavior remains `NOT VERIFIED` until device testing.
+- This implementation does not decide Trash auto-purge, item-level retention, OCR retention, or any future Google Drive retention policy.
+
+---
+
+## 3. Questions Deferred to Phase 5 / Phase 6 Owner Sign-Off
 - Should Trash auto-purge after N days (e.g., 30 days) or be strictly manual permanent delete?
 - Should OCR extracted text be deleted immediately when a vault item is moved to Trash, or only on permanent delete?
 - How many prior encrypted backups (if any) should the app suggest keeping in Google Drive under `drive.appdata`?
