@@ -140,3 +140,7 @@
   - `BiometricPrompt` hardware authentication and biometric lockout flows.
   - SQLCipher native `libsqlcipher.so` on-disk database encryption and WAL behavior on a real device.
   - On-device `FLAG_SECURE` screenshot/recents blocking and real Compose UI rendering on Android.
+
+## Current status addendum (2026-12-26; PR #111)
+
+The Vault UI now includes an explicit **Delete entire Vault** action while unlocked. Confirmation is required. The action is wired through `AppGraph.wipeVault()` to `VaultWipeCoordinator`; it writes/fsyncs a durable intent, quiesces backup export, serializes against restore and session operations, deletes Vault data/sidecars/staging and key material, and retries an interrupted wipe at startup before restore recovery. Failures retain the intent and leave the Vault fail-closed. Exported backup files are not deleted. This is application-level deletion, not forensic flash sanitization; physical-device verification remains `NOT VERIFIED`.
