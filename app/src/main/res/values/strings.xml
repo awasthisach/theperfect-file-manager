@@ -59,4 +59,10 @@
     <string name="vault_biometric_negative_use_passphrase">Use recovery passphrase</string>
     <string name="vault_unlock_biometric_action">Unlock with biometrics</string>
     <string name="vault_enable_biometric_action">Enable biometric unlock</string>
+    <string name="vault_wipe_action">Delete entire Vault</string>
+    <string name="vault_wipe_dialog_title">Permanently delete this Vault?</string>
+    <string name="vault_wipe_dialog_body">This deletes the encrypted database, Vault files, local backup/restore staging, key envelopes, and this device's Vault key. Exported backup files are not deleted. This is application-level deletion, not forensic flash sanitization. This cannot be undone.</string>
+    <string name="vault_wipe_confirm">Delete everything</string>
+    <string name="vault_wipe_success">Vault data and keys were deleted from this app.</string>
+    <string name="vault_wipe_failed">Vault deletion did not finish. The app has blocked unlock and will retry recovery on restart.</string>
 </resources>
