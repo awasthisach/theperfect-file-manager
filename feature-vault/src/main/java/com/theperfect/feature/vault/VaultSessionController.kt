@@ -84,7 +84,7 @@ class VaultSessionController<S : Closeable>(
   }
 
   fun prepareKeystoreEnrollmentCipher(): Cipher = synchronized(stateLock) {
-    check(!destructiveWipeInProgress && !wipeRecoveryRequired) { "Vault wipe recovery is required." }
+    check(!destructiveWipeInProgress && !wipeRecoveryRequired && !startupRecoveryRequired) { "Vault wipe/restore recovery is required." }
     keyManager.prepareKeystoreEnrollmentCipher()
   }
 
@@ -93,7 +93,6 @@ class VaultSessionController<S : Closeable>(
     optionalPassphrase: CharArray? = null,
     nowElapsedMs: Long = monotonicClock(),
   ): VaultState = synchronized(stateLock) {
-    check(!destructiveWipeInProgress) { "Vault wipe is in progress." }
     check(!destructiveWipeInProgress && !wipeRecoveryRequired && !startupRecoveryRequired) { "Vault wipe/restore recovery is required before initialization." }
     lockInternal(nowElapsedMs)
     val handle = keyManager.initializeWithAuthenticatedKeystoreCipher(
@@ -107,7 +106,7 @@ class VaultSessionController<S : Closeable>(
     passphrase: CharArray,
     nowElapsedMs: Long = monotonicClock(),
   ): VaultState = synchronized(stateLock) {
-    check(!startupRecoveryRequired) { "Vault restore recovery is required before initialization." }
+    check(!destructiveWipeInProgress && !wipeRecoveryRequired && !startupRecoveryRequired) { "Vault wipe/restore recovery is required before initialization." }
     lockInternal(nowElapsedMs)
     val handle = keyManager.initializeWithPassphraseOnly(passphrase)
     activateUnlockedSession(handle, VaultAuthMethod.PASSPHRASE_KDF, nowElapsedMs)
