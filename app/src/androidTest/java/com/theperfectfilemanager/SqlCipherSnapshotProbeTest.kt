@@ -7,11 +7,29 @@ import com.theperfect.core.data.db.SqlCipherSnapshotProbe
 import com.theperfect.core.data.db.ThePerfectDatabase
 import java.io.File
 import kotlinx.coroutines.runBlocking
+import net.zetetic.database.sqlcipher.SQLiteDatabase
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class SqlCipherSnapshotProbeTest {
   private val context = InstrumentationRegistry.getInstrumentation().targetContext
+
+  private fun readOnlyUserVersion(file: File, key: ByteArray): Int {
+    val database = SQLiteDatabase.openDatabase(
+      file.absolutePath,
+      key,
+      null,
+      SQLiteDatabase.OPEN_READONLY,
+      null,
+    )
+    return try {
+      assertTrue("snapshot inspection must use a read-only SQLCipher handle", database.isReadOnly)
+      database.version
+    } finally {
+      database.close()
+    }
+  }
 
   @Test
   fun schemaSixSnapshot_isInspectedWithoutMutation() = runBlocking {
@@ -30,8 +48,19 @@ class SqlCipherSnapshotProbeTest {
       }
 
       assertTrue("fixture must be a non-empty encrypted snapshot", snapshot.isFile && snapshot.length() > 0L)
+      assertEquals(
+        "exported snapshot must retain the current Room schema version",
+        ThePerfectDatabase.SCHEMA_VERSION,
+        readOnlyUserVersion(snapshot, key),
+      )
+
       val inspection = SqlCipherSnapshotProbe.inspect(context, snapshot, key)
-      assertTrue("schema-version-6 encrypted snapshot must pass read-only integrity inspection", inspection.integrityOk)
+      assertTrue("schema-version-6 encrypted snapshot must pass integrity inspection", inspection.integrityOk)
+      assertEquals(
+        "integrity inspection must not downgrade or otherwise mutate snapshot user_version",
+        ThePerfectDatabase.SCHEMA_VERSION,
+        readOnlyUserVersion(snapshot, key),
+      )
     } finally {
       snapshot.delete()
       File("${snapshot.path}-wal").delete()
