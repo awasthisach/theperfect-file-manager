@@ -150,6 +150,16 @@ internal class VaultWipeCoordinator(
     if (!delete(file) || Files.exists(file.toPath(), LinkOption.NOFOLLOW_LINKS)) {
       throw IOException("Could not delete Vault data path: ${file.name}")
     }
+    val parent = file.absoluteFile.parentFile
+    if (parent != null && Files.exists(parent.toPath(), LinkOption.NOFOLLOW_LINKS)) {
+      if (Files.isSymbolicLink(parent.toPath()) ||
+        !Files.isDirectory(parent.toPath(), LinkOption.NOFOLLOW_LINKS)
+      ) {
+        throw IOException("Vault data parent is not a safe directory: ${parent.name}")
+      }
+      // Persist each parent-directory entry change before the final wipe intent is removed.
+      syncDirectory(parent)
+    }
   }
 
   private fun deleteRequiredIntent() {
