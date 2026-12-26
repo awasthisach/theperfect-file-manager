@@ -198,6 +198,17 @@ class VaultUiViewModel<S : Closeable>(
         _uiState.update { it.copy(error = VaultUiError.PassphraseMismatch, isBusy = false) }
         return false
       }
+      val currentState = withContext(ioDispatcher) { sessionController.refreshState() }
+      if (currentState !is VaultState.Uninitialized) {
+        _uiState.update {
+          it.copy(
+            vaultState = currentState,
+            isBusy = false,
+            error = VaultUiError.OperationFailed,
+          )
+        }
+        return false
+      }
       _uiState.update { it.copy(isBusy = true, error = null) }
       val passphraseCopy = passphrase.copyOf()
       val unlockedState = try {
