@@ -80,6 +80,7 @@ fun VaultScreen(
   modifier: Modifier = Modifier,
   onUnlockWithBiometric: () -> Unit = {},
   onEnableBiometric: () -> Unit = {},
+  onWipeVault: () -> Unit = {},
 ) {
   Box(
     modifier = modifier
@@ -121,6 +122,7 @@ fun VaultScreen(
           onClosePreview = onClosePreview,
           onClearError = onClearError,
           onEnableBiometric = onEnableBiometric,
+          onWipeVault = onWipeVault,
         )
       }
       is VaultState.RecoveryRequired -> {
@@ -475,8 +477,10 @@ private fun VaultUnlockedContent(
   onClosePreview: () -> Unit,
   onClearError: () -> Unit,
   onEnableBiometric: () -> Unit,
+  onWipeVault: () -> Unit,
 ) {
   var showAddNoteDialog by remember { mutableStateOf(false) }
+  var showWipeDialog by remember { mutableStateOf(false) }
 
   Column(
     modifier = Modifier
@@ -555,6 +559,20 @@ private fun VaultUnlockedContent(
       Text(text = stringResource(R.string.vault_enable_biometric_action))
     }
 
+    OutlinedButton(
+      onClick = { showWipeDialog = true },
+      enabled = !isBusy,
+      modifier = Modifier
+        .fillMaxWidth()
+        .minimumInteractiveComponentSize()
+        .testTag("vault_wipe_button"),
+    ) {
+      Text(
+        text = stringResource(R.string.vault_wipe_action),
+        color = MaterialTheme.colorScheme.error,
+      )
+    }
+
     if (error != null) {
       VaultErrorBanner(error = error)
     }
@@ -612,6 +630,31 @@ private fun VaultUnlockedContent(
         showAddNoteDialog = false
         onAddEncryptedNote(title, content)
       },
+    )
+  }
+
+  if (showWipeDialog) {
+    AlertDialog(
+      onDismissRequest = { showWipeDialog = false },
+      title = { Text(text = stringResource(R.string.vault_wipe_dialog_title)) },
+      text = { Text(text = stringResource(R.string.vault_wipe_dialog_body)) },
+      confirmButton = {
+        TextButton(
+          onClick = {
+            showWipeDialog = false
+            onWipeVault()
+          },
+          modifier = Modifier.testTag("vault_wipe_confirm_button"),
+        ) {
+          Text(text = stringResource(R.string.vault_wipe_confirm), color = MaterialTheme.colorScheme.error)
+        }
+      },
+      dismissButton = {
+        TextButton(onClick = { showWipeDialog = false }) {
+          Text(text = stringResource(R.string.vault_cancel_action))
+        }
+      },
+      modifier = Modifier.testTag("vault_wipe_dialog"),
     )
   }
 
