@@ -70,10 +70,10 @@ internal class VaultWipeCoordinator(
   private fun performWipe() {
     var backupQuiesced = false
     try {
+      backupQuiesced = true
       if (!quiesceBackupExport()) {
         throw IOException("Backup export could not be quiesced; Vault wipe was not completed.")
       }
-      backupQuiesced = true
 
       val paths = buildList {
         add(databaseFile)
