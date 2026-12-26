@@ -35,7 +35,7 @@
     <string name="vault_recovery_title">Vault Recovery Required</string>
     <string name="vault_recovery_keystore_invalidated">The hardware Keystore key was permanently invalidated and no passphrase wrap is configured.</string>
     <string name="vault_recovery_corrupted_envelope">The persisted vault key envelope is corrupted and cannot be unlocked.</string>
-    <string name="vault_recovery_restore_required">An interrupted Vault restore could not be recovered safely. Unlocking is blocked to protect your data. Keep the recovery files intact and restart the app after resolving the storage problem.</string>
+    <string name="vault_recovery_restore_required">An interrupted Vault restore or destructive Vault wipe could not be recovered safely. Unlocking is blocked to protect your data. Keep the recovery files intact and restart the app after resolving the storage problem.</string>
     <string name="vault_error_passphrase_mismatch">Passphrases do not match.</string>
     <string name="vault_error_weak_blank">Passphrase cannot be empty or blank.</string>
     <string name="vault_error_weak_digits_pin">Digits-only PINs are not allowed. Use a strong passphrase.</string>
@@ -59,4 +59,10 @@
     <string name="vault_biometric_negative_use_passphrase">Use recovery passphrase</string>
     <string name="vault_unlock_biometric_action">Unlock with biometrics</string>
     <string name="vault_enable_biometric_action">Enable biometric unlock</string>
+    <string name="vault_wipe_action">Delete entire Vault</string>
+    <string name="vault_wipe_dialog_title">Permanently delete this Vault?</string>
+    <string name="vault_wipe_dialog_body">This deletes the encrypted database, Vault files, local backup/restore staging, key envelopes, and the device Vault key. Exported backup files are not deleted. This is application-level deletion, not forensic flash sanitization. This cannot be undone.</string>
+    <string name="vault_wipe_confirm">Delete everything</string>
+    <string name="vault_wipe_success">Vault data and keys were deleted from this app.</string>
+    <string name="vault_wipe_failed">Vault deletion did not finish. The app has blocked unlock and will retry recovery on restart.</string>
 </resources>

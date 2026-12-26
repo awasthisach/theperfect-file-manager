@@ -34,11 +34,12 @@ internal class VaultBackupExportCoordinator(
   private var stagingInProgress: Boolean = false
   private var flushingInProgress: Boolean = false
   private var pendingFile: File? = null
+  private var quiescing: Boolean = false
 
   fun stageBackup(): StageBackupResult {
     synchronized(stateLock) {
       // Keep the staged archive reserved for its outstanding SAF picker/flush operation.
-      if (stagingInProgress || flushingInProgress || pendingFile != null) {
+      if (quiescing || stagingInProgress || flushingInProgress || pendingFile != null) {
         return StageBackupResult.Busy
       }
       stagingInProgress = true
@@ -70,13 +71,14 @@ internal class VaultBackupExportCoordinator(
     } finally {
       synchronized(stateLock) {
         stagingInProgress = false
+        (stateLock as java.lang.Object).notifyAll()
       }
     }
   }
 
   fun flushPendingTo(openOutput: () -> OutputStream?): FlushBackupResult {
     val file = synchronized(stateLock) {
-      if (flushingInProgress) return FlushBackupResult.NoPendingBackup
+      if (quiescing || flushingInProgress) return FlushBackupResult.NoPendingBackup
       val taken = pendingFile ?: return FlushBackupResult.NoPendingBackup
       pendingFile = null
       flushingInProgress = true
@@ -100,13 +102,42 @@ internal class VaultBackupExportCoordinator(
       file.deleteSafely()
       synchronized(stateLock) {
         flushingInProgress = false
+        (stateLock as java.lang.Object).notifyAll()
       }
     }
   }
 
+  /** Blocks new stage/flush work and waits for any active flush to finish before deletion. */
+  fun quiesceAndDiscard(): Boolean = synchronized(stateLock) {
+    quiescing = true
+    var interrupted = false
+    while (stagingInProgress || flushingInProgress) {
+      try {
+        (stateLock as java.lang.Object).wait()
+      } catch (_: InterruptedException) {
+        interrupted = true
+      }
+    }
+    if (interrupted) Thread.currentThread().interrupt()
+
+    // The wipe coordinator owns deletion and uses a no-follow filesystem walk. Do not recurse
+    // through a cache-directory symlink here.
+    val pendingPath = pendingDir.toPath()
+    !Files.isSymbolicLink(pendingPath) &&
+      (!Files.exists(pendingPath, java.nio.file.LinkOption.NOFOLLOW_LINKS) ||
+        Files.isDirectory(pendingPath, java.nio.file.LinkOption.NOFOLLOW_LINKS))
+  }
+
+  /** Reopens export admission after a failed wipe or after a new Vault is initialized. */
+  fun resumeAfterWipe() = synchronized(stateLock) {
+    if (pendingFile?.exists() != true) pendingFile = null
+    quiescing = false
+    (stateLock as java.lang.Object).notifyAll()
+  }
+
   fun discardPending() {
     val file = synchronized(stateLock) {
-      if (flushingInProgress) return
+      if (quiescing || flushingInProgress) return
       val taken = pendingFile
       pendingFile = null
       taken
@@ -116,8 +147,9 @@ internal class VaultBackupExportCoordinator(
 
   fun discardOrphans() {
     synchronized(stateLock) {
-      if (stagingInProgress || flushingInProgress || pendingFile != null) return
-      if (!pendingDir.isDirectory) return
+      if (quiescing || stagingInProgress || flushingInProgress || pendingFile != null) return
+      val path = pendingDir.toPath()
+      if (Files.isSymbolicLink(path) || !Files.isDirectory(path, java.nio.file.LinkOption.NOFOLLOW_LINKS)) return
       pendingDir.listFiles()?.forEach { it.deleteRecursively() }
     }
   }

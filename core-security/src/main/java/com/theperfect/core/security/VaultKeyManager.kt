@@ -132,8 +132,11 @@ class FileVaultKeyEnvelopeStore(
 
   @Synchronized
   override fun clear() {
+    if (envelopeFile.exists() && !envelopeFile.delete()) {
+      throw java.io.IOException("Could not delete Vault key envelope.")
+    }
     if (envelopeFile.exists()) {
-      envelopeFile.delete()
+      throw java.io.IOException("Vault key envelope still exists after deletion.")
     }
   }
 
@@ -437,15 +440,17 @@ class VaultKeyManager(
     VaultUnlockOutcome.HardwareLockout(permanent = permanent)
 
   /**
-   * Removes the keystore key, the passphrase envelope and the lockout state.
+   * Removes the non-exportable Keystore KEK, wrapped DEK envelope, and resets persisted lockout.
    *
-   * This does NOT delete the encrypted catalog database or the encrypted blob files.
-   * They keep referencing the previous Vault key and become unreadable after a reset.
-   * A full wipe must be done by the caller; no production caller exists yet (M-1).
+   * This key-only operation does NOT delete the encrypted catalog database, SQLite sidecars,
+   * encrypted blobs, or backup/restore staging. The app's VaultWipeCoordinator must remove and
+   * verify those data paths before invoking this method.
    */
   fun resetVaultKeys() {
     keystoreKekProvider.deleteKey()
+    check(!keystoreKekProvider.hasKey()) { "Android Keystore KEK still exists after deletion." }
     envelopeStore.clear()
+    check(envelopeStore.read() == null) { "Vault key envelope still exists after reset." }
     lockoutController.recordSuccessfulUnlock()
   }
 }

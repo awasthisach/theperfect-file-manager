@@ -35,7 +35,7 @@
     <string name="vault_recovery_title">Vault को रिकवरी की ज़रूरत है</string>
     <string name="vault_recovery_keystore_invalidated">हार्डवेयर Keystore की कुंजी स्थायी रूप से अमान्य हो गई है और कोई पासफ़्रेज़ रैप सेट नहीं है।</string>
     <string name="vault_recovery_corrupted_envelope">सेव की गई Vault कुंजी का लिफ़ाफ़ा खराब है और खोला नहीं जा सकता।</string>
-    <string name="vault_recovery_restore_required">Vault restore बीच में रुक गया और सुरक्षित रूप से पूरा नहीं हो सका। आपके डेटा की सुरक्षा के लिए अनलॉक रोक दिया गया है। रिकवरी फ़ाइलें न हटाएँ; स्टोरेज समस्या ठीक करने के बाद ऐप दोबारा शुरू करें।</string>
+    <string name="vault_recovery_restore_required">Vault restore या Vault deletion बीच में रुक गया और सुरक्षित रूप से पूरा नहीं हो सका। आपके डेटा की सुरक्षा के लिए अनलॉक रोक दिया गया है। रिकवरी फ़ाइलें न हटाएँ; स्टोरेज समस्या ठीक करने के बाद ऐप दोबारा शुरू करें।</string>
     <string name="vault_error_passphrase_mismatch">पासफ़्रेज़ मेल नहीं खाते।</string>
     <string name="vault_error_weak_blank">पासफ़्रेज़ खाली या सिर्फ़ स्पेस नहीं हो सकता।</string>
     <string name="vault_error_weak_digits_pin">सिर्फ़ अंकों वाले PIN की अनुमति नहीं है। मज़बूत पासफ़्रेज़ लिखें।</string>
@@ -59,4 +59,10 @@
     <string name="vault_biometric_negative_use_passphrase">रिकवरी पासफ़्रेज़ इस्तेमाल करें</string>
     <string name="vault_unlock_biometric_action">बायोमेट्रिक से खोलें</string>
     <string name="vault_enable_biometric_action">बायोमेट्रिक अनलॉक चालू करें</string>
+    <string name="vault_wipe_action">पूरा Vault मिटाएँ</string>
+    <string name="vault_wipe_dialog_title">क्या यह Vault स्थायी रूप से मिटाना है?</string>
+    <string name="vault_wipe_dialog_body">इससे एन्क्रिप्टेड डेटाबेस, Vault फ़ाइलें, स्थानीय backup/restore staging, key envelopes और इस डिवाइस की Vault key मिटेंगी। पहले export की गई backup फ़ाइलें नहीं मिटेंगी। यह ऐप-स्तर पर deletion है, flash storage का forensic sanitization नहीं। इसे वापस नहीं किया जा सकता।</string>
+    <string name="vault_wipe_confirm">सब कुछ मिटाएँ</string>
+    <string name="vault_wipe_success">इस ऐप से Vault का डेटा और keys मिटा दी गईं।</string>
+    <string name="vault_wipe_failed">Vault deletion पूरी नहीं हुई। ऐप ने unlock रोक दिया है और restart पर recovery फिर करेगा।</string>
 </resources>

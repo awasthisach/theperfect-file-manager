@@ -102,6 +102,9 @@ class VaultRestoreService(
   private var nextAttemptId = 0L
   private var verifiedSnapshotDigests: StagedSnapshotDigests? = null
 
+  /** Serializes a full Vault wipe against staging, restore swaps, and startup journal recovery. */
+  fun <R> withExclusiveMaintenance(action: () -> R): R = synchronized(lock) { action() }
+
   fun checkLockout(): VaultLockoutStatus = lockoutController.currentStatus()
 
   /** क्या चालू vault का कोई डेटा मौजूद है। उसी स्थिति में overwrite से पहले passphrase माँगा जाता है। */

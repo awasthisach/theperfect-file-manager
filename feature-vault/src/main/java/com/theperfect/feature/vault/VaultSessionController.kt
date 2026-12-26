@@ -57,6 +57,8 @@ class VaultSessionController<S : Closeable>(
   private var lastActivityElapsedMs: Long? = null
   private var activeSessionOperations: Int = 0
   private var isSessionClosing: Boolean = false
+  private var destructiveWipeInProgress: Boolean = false
+  private var wipeRecoveryRequired: Boolean = false
 
   private val _state = MutableStateFlow(
     if (startupRecoveryRequired) {
@@ -70,6 +72,7 @@ class VaultSessionController<S : Closeable>(
   val sessionGeneration: StateFlow<Long> = _sessionGeneration.asStateFlow()
 
   fun refreshState(nowElapsedMs: Long = monotonicClock()): VaultState = synchronized(stateLock) {
+    if (destructiveWipeInProgress || wipeRecoveryRequired) return@synchronized _state.value
     if (activeKeyHandle != null) {
       if (isIdleTimedOut(nowElapsedMs)) {
         lockInternal(nowElapsedMs)
@@ -80,14 +83,17 @@ class VaultSessionController<S : Closeable>(
     _state.value
   }
 
-  fun prepareKeystoreEnrollmentCipher(): Cipher = keyManager.prepareKeystoreEnrollmentCipher()
+  fun prepareKeystoreEnrollmentCipher(): Cipher = synchronized(stateLock) {
+    check(!destructiveWipeInProgress && !wipeRecoveryRequired && !startupRecoveryRequired) { "Vault wipe/restore recovery is required." }
+    keyManager.prepareKeystoreEnrollmentCipher()
+  }
 
   fun initializeWithAuthenticatedKeystoreCipher(
     authenticatedEncryptCipher: Cipher,
     optionalPassphrase: CharArray? = null,
     nowElapsedMs: Long = monotonicClock(),
   ): VaultState = synchronized(stateLock) {
-    check(!startupRecoveryRequired) { "Vault restore recovery is required before initialization." }
+    check(!destructiveWipeInProgress && !wipeRecoveryRequired && !startupRecoveryRequired) { "Vault wipe/restore recovery is required before initialization." }
     lockInternal(nowElapsedMs)
     val handle = keyManager.initializeWithAuthenticatedKeystoreCipher(
       authenticatedEncryptCipher = authenticatedEncryptCipher,
@@ -100,7 +106,7 @@ class VaultSessionController<S : Closeable>(
     passphrase: CharArray,
     nowElapsedMs: Long = monotonicClock(),
   ): VaultState = synchronized(stateLock) {
-    check(!startupRecoveryRequired) { "Vault restore recovery is required before initialization." }
+    check(!destructiveWipeInProgress && !wipeRecoveryRequired && !startupRecoveryRequired) { "Vault wipe/restore recovery is required before initialization." }
     lockInternal(nowElapsedMs)
     val handle = keyManager.initializeWithPassphraseOnly(passphrase)
     activateUnlockedSession(handle, VaultAuthMethod.PASSPHRASE_KDF, nowElapsedMs)
@@ -111,7 +117,7 @@ class VaultSessionController<S : Closeable>(
    * Returns null and updates state honestly if Keystore key was permanently invalidated.
    */
   fun prepareKeystoreUnlockCipher(nowElapsedMs: Long = monotonicClock()): Cipher? = synchronized(stateLock) {
-    if (startupRecoveryRequired) return@synchronized null
+    if (destructiveWipeInProgress || wipeRecoveryRequired || startupRecoveryRequired) return@synchronized null
     val envelopes = try {
       keyManager.readEnvelopes()
     } catch (_: CorruptedKeyEnvelopeException) {
@@ -136,7 +142,7 @@ class VaultSessionController<S : Closeable>(
     authenticatedDecryptCipher: Cipher,
     nowElapsedMs: Long = monotonicClock(),
   ): VaultUnlockOutcome = synchronized(stateLock) {
-    if (startupRecoveryRequired) return@synchronized VaultUnlockOutcome.VaultNotInitialized
+    if (destructiveWipeInProgress || wipeRecoveryRequired || startupRecoveryRequired) return@synchronized VaultUnlockOutcome.VaultNotInitialized
     val result = keyManager.unlockWithAuthenticatedKeystoreCipher(authenticatedDecryptCipher, nowElapsedMs)
     handleUnlockResult(result.outcome, result.keyHandle, nowElapsedMs)
   }
@@ -145,7 +151,7 @@ class VaultSessionController<S : Closeable>(
     passphrase: CharArray,
     nowElapsedMs: Long = monotonicClock(),
   ): VaultUnlockOutcome = synchronized(stateLock) {
-    if (startupRecoveryRequired) return@synchronized VaultUnlockOutcome.VaultNotInitialized
+    if (destructiveWipeInProgress || wipeRecoveryRequired || startupRecoveryRequired) return@synchronized VaultUnlockOutcome.VaultNotInitialized
     val result = keyManager.unlockWithPassphrase(passphrase, nowElapsedMs)
     handleUnlockResult(result.outcome, result.keyHandle, nowElapsedMs)
   }
@@ -240,6 +246,33 @@ class VaultSessionController<S : Closeable>(
   fun lock(nowElapsedMs: Long = monotonicClock()): VaultState = synchronized(stateLock) {
     lockInternal(nowElapsedMs)
     _state.value
+  }
+
+  /** Holds the lifecycle monitor, blocks new unlock/setup attempts, and waits for active work. */
+  fun <R> withDestructiveWipeGate(action: () -> R): R = synchronized(stateLock) {
+    check(!destructiveWipeInProgress) { "Another Vault wipe is already in progress." }
+    destructiveWipeInProgress = true
+    try {
+      lockInternal(monotonicClock())
+      val result = action()
+      wipeRecoveryRequired = false
+      result
+    } catch (failure: Throwable) {
+      // The durable intent remains on disk. Keep the in-process vault fail-closed until restart
+      // replays the idempotent cleanup rather than allowing unlock against a partially wiped vault.
+      wipeRecoveryRequired = true
+      throw failure
+    } finally {
+      activeSession?.let { session -> runCatching { session.close() } }
+      activeSession = null
+      activeDatabaseKeyMaterial?.wipe()
+      activeDatabaseKeyMaterial = null
+      activeKeyHandle?.wipe()
+      activeKeyHandle = null
+      lastActivityElapsedMs = null
+      destructiveWipeInProgress = false
+      _state.value = computeLockedOrUninitializedState(monotonicClock())
+    }
   }
 
   fun currentIdleTimeoutMs(): Long = synchronized(stateLock) {
@@ -362,7 +395,7 @@ class VaultSessionController<S : Closeable>(
   }
 
   private fun requireActiveKeyHandleLocked(nowElapsedMs: Long): VaultKeyHandle {
-    if (isSessionClosing) {
+    if (destructiveWipeInProgress || isSessionClosing) {
       throw VaultLockedException("Vault session is closing.")
     }
     val handle = activeKeyHandle ?: throw VaultLockedException("Vault is locked.")
@@ -421,7 +454,7 @@ class VaultSessionController<S : Closeable>(
   }
 
   private fun computeLockedOrUninitializedState(nowElapsedMs: Long): VaultState {
-    if (startupRecoveryRequired) {
+    if (destructiveWipeInProgress || wipeRecoveryRequired || startupRecoveryRequired) {
       return VaultState.RecoveryRequired(VaultRecoveryReason.RESTORE_RECOVERY_REQUIRED)
     }
     val envelopes = try {
