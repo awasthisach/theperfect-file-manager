@@ -88,6 +88,7 @@ class VaultWipeCoordinatorTest {
     resumeBackupExport = { events += "resume" },
     resetVaultKeys = { events += "reset-keys" },
     deletePath = delete,
+    syncDirectoryOverride = { events += "sync-directory" },
   )
 
   @Test
@@ -114,9 +115,11 @@ class VaultWipeCoordinatorTest {
     assertFalse(File(f.security, ".lockout_state.properties.tmp").exists())
     assertFalse(File(f.security, "vault-wipe-stale.tmp").exists())
     assertFalse(f.intent.exists())
+    assertEquals("sync-directory", events.first())
     assertTrue(events.indexOf("restore-lock") < events.indexOf("quiesce"))
     assertTrue(events.indexOf("quiesce") < events.indexOf("session-gate"))
     assertTrue(events.indexOf("quiesce") < events.indexOf("reset-keys"))
+    assertEquals(2, events.count { it == "sync-directory" })
     assertEquals("resume", events.last())
   }
 
