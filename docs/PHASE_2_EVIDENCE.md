@@ -101,3 +101,15 @@ feature-vault/build/test-results/testDebugUnitTest/TEST-com.theperfect.feature.v
 3. **GitHub Actions CI (`./gradlew`):** Not run in sandbox; requires owner push from AI Studio to `origin/main` and verification of the resulting GitHub Actions run.
 4. **Flash / JVM Zeroization:** In-memory `Arrays.fill` wiping is best-effort only; guaranteed hardware flash or JVM GC zeroization is **never claimed**.
 5. **Unchanged Pending Decisions:** `OD-07` (`LICENSE` + binary SDKs), `OD-09` (Drive scope for Phase 6), `OD-12`/`OD-15` wording, and `S-3` model license remain untouched / `PENDING`.
+
+## SEC-L follow-up (2026-12-26; PR #111)
+
+Full Vault wipe is now implemented and CI-verified beyond the original Phase 2 evidence:
+
+- Durable, atomic, fsynced wipe-intent marker; parent-directory fsync after data-path deletion and before clearing the intent.
+- Exclusive coordination with restore journal/staging/swap, backup export staging/flush, and the Vault session lifecycle; concurrent unlock/setup is blocked.
+- Verified cleanup of the encrypted database, SQLite sidecars, Vault blobs, local backup/restore staging, restore rollback/journal siblings, atomic metadata temp files, key envelope and lockout state; Android Keystore KEK invalidation is verified by the key manager.
+- Startup replays pending wipe before restore recovery. Partial failure retains the marker and keeps the Vault fail-closed.
+- JVM regression tests cover successful wipe, failed deletion, startup retry, symlink-safe deletion, marker/data-directory fsync failures, and concurrent unlock exclusion.
+
+**Boundary:** exported backup files outside app-private storage remain untouched. This is application-level deletion/key invalidation, not forensic flash sanitization. Physical process-kill/power-loss behavior and hardware Keystore behavior remain `NOT VERIFIED` pending device testing.
